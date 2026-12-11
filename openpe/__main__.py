@@ -98,6 +98,22 @@ def _sweep(text, title, spec, window, csv_path):
     return 0
 
 
+def _power(args):
+    from .power import PowerSystemError, load_psys, plot_sld, run_case
+    try:
+        case = load_psys(args.file)
+        text, res = run_case(case, only=args.only or None)
+    except (PowerSystemError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(text)
+    if args.plot or args.show:
+        plot_sld(case.system, res.get("loadflow"), res.get("shortcircuit"), save=args.plot, show=args.show)
+        if args.plot:
+            print(f"one-line diagram written to {args.plot}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="openpe", description="OpenPE power-electronics simulator")
     sub = ap.add_subparsers(dest="cmd")
@@ -121,6 +137,12 @@ def main(argv=None):
     r.add_argument("--sweep", metavar="LABEL=START:STOP:N[:log]",
                    help="re-run for N values of a parameter and tabulate the .measure results, "
                         "e.g. --sweep R1.value=2:50:6:log")
+    pw = sub.add_parser("power", help="run power-system studies (load flow, short circuit, arc flash, ...) from a .psys file")
+    pw.add_argument("file")
+    pw.add_argument("--only", action="append", default=[], metavar="KIND",
+                    help="run only this study (loadflow, shortcircuit, arcflash, motorstart, harmonics, stability); repeatable")
+    pw.add_argument("--plot", metavar="PNG", help="save the one-line diagram")
+    pw.add_argument("--show", action="store_true", help="open the one-line diagram in a window")
     sub.add_parser("blocks", help="list control block types")
     gui = sub.add_parser("gui", help="start OpenPE Studio, the desktop GUI (default)")
     gui.add_argument("netlist", nargs="?", help="netlist to open")
@@ -157,10 +179,17 @@ def main(argv=None):
         print("\n".join(sorted(BLOCK_TYPES)))
         return 0
 
+    if args.cmd == "power":
+        return _power(args)
+
     from .designparams import apply_overrides, extract_params, params_table
     from .netlist import parse
     with open(args.netlist, encoding="utf-8") as fh:
         text = fh.read()
+    from .power.io import looks_like_psys
+    if looks_like_psys(text):
+        args.file, args.only, args.plot, args.show = args.netlist, [], args.plot, args.show
+        return _power(args)
     title = os.path.splitext(os.path.basename(args.netlist))[0]
     try:
         if args.set:

@@ -318,6 +318,76 @@ local server, which binds to `127.0.0.1` and only parses netlists.
 
 ---
 
+## Power-system analysis (ETAP-style studies)
+
+`openpe.power` adds the studies a power-system engineer runs in tools such as ETAP, on the same
+pure-Python/numpy footing as the circuit simulator.  It is **not** ETAP: see "What this does not do" below.
+
+| Study | Module | What it does |
+|---|---|---|
+| **Load flow** | `loadflow.py` | Newton-Raphson, Gauss-Seidel and fast-decoupled; transformer taps and phase shift, shunts, generator Q limits (PV to PQ switching), voltage and loading flags, losses. |
+| **Short circuit** | `shortcircuit.py` | Symmetrical components and Zbus: 3-phase, L-G, L-L and L-L-G at every bus, X/R, IEC 60909 peak current, post-fault voltages and branch / source contributions. Zero sequence follows the transformer connections (YG, Y, D) and neutral impedances. |
+| **Protection** | `protection.py` | Overcurrent relays (IEC NI/VI/EI/LTI, IEEE MI/VI/EI, definite time, instantaneous element), thermal-magnetic breakers, digitised curves, coordination check, TMS suggestion, time-current plot. |
+| **Arc flash** | `arcflash.py` | IEEE 1584-**2002** empirical model: arcing current, incident energy, boundary, PPE category; the clearing time comes from the relay curve at 100 % and 85 % of the arcing current. |
+| **Motor starting** | `motorstart.py` | Static voltage-dip study (locked-rotor impedance behind the source impedance) and dynamic start (induction-motor model and swing equation): acceleration time, inrush, minimum voltage, stall detection. |
+| **Transient stability** | `stability.py` | Classical multi-machine model (E' behind X'd, Kron reduction) for faults, clearing and line tripping, plus critical clearing time by bisection. |
+| **Harmonics** | `harmonics.py` | Frequency scan (parallel and series resonances), harmonic voltage distortion from current sources, filters, THD and IEEE 519 limits. |
+| **Economics and sizing** | `economics.py` | Economic dispatch (lambda iteration with limits), radial reliability (SAIFI, SAIDI, CAIDI, ASAI, EENS), cable voltage drop, adiabatic short-circuit withstand and selection. |
+| **One-line diagram** | `sld.py` | Automatic layout, drawn with load-flow and short-circuit results. |
+
+Systems are built in Python (`PowerSystem.add_bus / add_line / add_transformer / ...`) or in a `.psys` text file:
+
+```text
+system name="Industrial plant" base_mva=10 freq=60
+bus UTIL kv=13.8
+bus MV   kv=4.16
+utility GRID bus=UTIL mva_sc=350 xr=12
+transformer T1 from=UTIL to=MV mva=7.5 z_pct=6.5 conn=D,YG
+motor M1 bus=MV kw=1500 lrc=6
+relay FEEDER pickup=120 tms=0.12 curve=IEC-NI inst_pickup=2400
+analysis loadflow
+analysis shortcircuit
+analysis arcflash bus=MV relay=FEEDER device_kv=13.8
+analysis motorstart motor=M1
+```
+
+```bash
+python -m openpe power powersystems/industrial_plant.psys --plot sld.png        # all analysis lines
+python -m openpe power powersystems/cogen_stability.psys --only stability
+python -m openpe gui powersystems/industrial_plant.psys                          # Studio: "Power system" tab
+```
+
+```python
+import openpe.power as P
+case = P.load_psys("powersystems/industrial_plant.psys")
+sc = P.ShortCircuit(case.system)
+print(sc.fault("LV", "lg").i_ka)                                  # line-to-ground fault current, kA
+print(P.motor_start_dynamic(case.system, "M1").to_text())
+P.plot_sld(case.system, P.load_flow(case.system), sc, save="sld.png")
+```
+
+Checked in `tests/test_power.py` against closed-form values: load flow against a fixed-point solution of the
+two-bus equations, short-circuit currents against hand calculation, relay times against the standard
+equations, the arc-flash boundary at 5 J/cm2, the equal-area critical clearing time (within 3 %), the
+parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality condition.
+`examples/18_power_system_studies.py` runs the whole sequence.
+
+**What this does not do** (ETAP does, and this project does not):
+
+* No graphical one-line *editor* (the diagram is generated from the model, not drawn by hand), and no
+  device, cable or protective-device libraries with manufacturer data or ampacity tables.
+* Arc flash is the 2002 empirical model only; the 2018 electrode-configuration model is not implemented.
+  The ANSI/IEEE C37 breaker-duty multipliers (momentary / interrupting / 30-cycle) and ANSI/IEC rating checks are not.
+* Balanced (positive-sequence) load flow only: no unbalanced load flow, no optimal power flow, no
+  contingency analysis, no voltage-stability or state-estimation tools.
+* Transient stability uses the classical model: no exciter, governor, PSS or detailed dynamic models.
+  Motor acceleration uses one equivalent-circuit model with no deep-bar or saturation effects.
+* No DC systems or battery sizing, no ground-grid design (IEEE 80), no cathodic protection, no
+  protective-device sequence-of-operation, no GIS / SCADA / real-time modules, and no cable-pulling or raceway tools.
+* Verify results against the standards before relying on them for labels, PPE selection or equipment ratings.
+
+---
+
 ## Feature overview
 
 | PSIM-style feature | OpenPE implementation |
@@ -373,7 +443,7 @@ local server, which binds to `127.0.0.1` and only parses netlists.
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 160 tests, ~55 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 197 tests, ~70 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -399,6 +469,7 @@ Every script in `examples/` is self-contained and writes plots to
 | `15_losses_thermal.py` | Buck converter with MOSFET/diode loss energies: per-device loss report, efficiency vs switching frequency, junction temperature (Foster network) | Efficiency 93.6 % at 25 kHz → 83.5 % at 300 kHz |
 | `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
 | `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
+| `18_power_system_studies.py` | ETAP-style studies on one plant (`.psys`): load flow, short circuit, relay vs breaker coordination, arc flash at 480 V, motor start, one-line diagram, plus the harmonic and stability cases | 480 V bus: 38.9 kA, 20.7 cal/cm2 (PPE 3); motor start dips the MV bus 11 %, accelerates in 4.5 s |
 | `14_value_changes.py` | Standard-value design (ideal vs E12/E24/E96 resistor), a buck converter with load and reference changes during the run, and value overrides from code | E24 puts the 1 kHz cut-off at 995 Hz (−0.5 %), E12 at 1061 Hz (+6 %) |
 
 Netlist examples are in `circuits/`:
@@ -411,6 +482,7 @@ python -m openpe run circuits/opamp_sallen_key.net              # .ac
 python -m openpe run circuits/diode_iv.net --plot iv.png        # .dc
 python -m openpe run circuits/interleaved_buck.net               # .subckt + .losses
 python -m openpe blocks          # list control block types
+python -m openpe power powersystems/industrial_plant.psys --plot sld.png   # load flow, short circuit, arc flash ...
 ```
 
 <p align="center">
@@ -548,12 +620,15 @@ openpe/
   changes.py     value changes: Circuit.at / set_value and the .change directive
   eseries.py     standard component values (E6 ... E96): nearest / step
   netlist.py     text netlist parser
+  power/         ETAP-style power-system studies: load flow, short circuit, protection, arc flash, motor starting,
+                 stability, harmonics, dispatch / reliability / cables, one-line diagram, .psys files
   gui.py         OpenPE Studio desktop GUI (Tkinter + matplotlib)
   server.py      local web server for the schematic editor (/api/simulate)
   editor/        the drag-and-drop schematic editor (single HTML file, no dependencies)
-  __main__.py    command-line interface (gui, editor, run, blocks); no arguments = desktop GUI
+  __main__.py    command-line interface (gui, editor, run, power, blocks); no arguments = desktop GUI
 examples/        runnable showcase scripts (+ output/ plots)
 circuits/        example netlists
+powersystems/    example power-system (.psys) cases
 tests/           pytest suite (analytic checks of every feature, editor API, browser e2e)
 docs/            screenshots
 gui.py, main.py, run_examples.py, run_tests.py   one-click launchers (also as PyCharm run configs in .run/)

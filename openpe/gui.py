@@ -40,6 +40,7 @@ from matplotlib.ticker import EngFormatter  # noqa: E402
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CIRCUITS = os.path.join(PROJECT, "circuits")
 EXAMPLES = os.path.join(PROJECT, "examples")
+POWERSYS = os.path.join(PROJECT, "powersystems")
 COLORS = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d"]
 
 NEW_NETLIST = """* New circuit: RC low-pass filter
@@ -242,6 +243,7 @@ class Studio:
         self.fig_dc, self.canvas_dc = self._figure_tab("DC sweep")
         self._build_op_tab()
         self._build_loss_tab()
+        self._build_power_tab()
         self._build_image_tab()
         self._build_log_tab()
 
@@ -301,6 +303,81 @@ class Studio:
                                                "and give switches eon= / eoff= energies to get a loss report.")
         ttk.Label(tab, textvariable=self.loss_summary, padding=6, wraplength=700, justify="left").pack(fill="x")
 
+    def _build_power_tab(self):
+        tab = self.tab_power = ttk.Frame(self.nb)
+        self.nb.add(tab, text="Power system")
+        pan = ttk.PanedWindow(tab, orient="horizontal")
+        pan.pack(fill="both", expand=True)
+        left = ttk.Frame(pan)
+        self.power_text = tk.Text(left, wrap="none", font=self.mono, width=70, state="disabled")
+        ys = ttk.Scrollbar(left, orient="vertical", command=self.power_text.yview)
+        self.power_text.configure(yscrollcommand=ys.set)
+        ys.pack(side="right", fill="y")
+        self.power_text.pack(fill="both", expand=True)
+        self.power_canvas = tk.Canvas(pan, background="white", highlightthickness=0)
+        pan.add(left, weight=1)
+        pan.add(self.power_canvas, weight=1)
+        self.power_png = None
+        self.power_canvas.bind("<Configure>", lambda e: self._show_power_png())
+        self._set_power_text("Open a .psys file from the library (Power systems) and press Run to get load flow, "
+                             "short circuit, arc flash, motor starting ... and a one-line diagram.")
+
+    def _set_power_text(self, text):
+        self.power_text.configure(state="normal")
+        self.power_text.delete("1.0", "end")
+        self.power_text.insert("1.0", text)
+        self.power_text.configure(state="disabled")
+
+    def _show_power_png(self):
+        if getattr(self, "_closed", False) or not self.power_png:
+            return
+        try:
+            img = tk.PhotoImage(file=self.power_png)
+        except tk.TclError:
+            return
+        w, h = max(self.power_canvas.winfo_width(), 50), max(self.power_canvas.winfo_height(), 50)
+        f = max(1, -(-img.width() // w), -(-img.height() // h))
+        if f > 1:
+            img = img.subsample(f, f)
+        self._power_img = img
+        self.power_canvas.delete("all")
+        self.power_canvas.create_image(w // 2, h // 2, image=img, anchor="center")
+
+    def _run_power(self, text):
+        import tempfile
+        from .power import parse_psys, plot_sld, run_case
+        self._set_busy(True, "Running power-system studies...")
+        t0 = time.perf_counter()
+        title = os.path.splitext(os.path.basename(self.path))[0] if self.path else "system"
+
+        def work():
+            try:
+                case = parse_psys(text, title)
+                report, res = run_case(case)
+                fd, png = tempfile.mkstemp(suffix=".png", prefix="openpe_sld_")
+                os.close(fd)
+                plot_sld(case.system, res.get("loadflow"), res.get("shortcircuit"), save=png, figsize=(9, 7))
+                self.q.put(("power", report, png, time.perf_counter() - t0))
+            except Exception as exc:
+                self.q.put(("simerr", f"{type(exc).__name__}: {exc}", traceback.format_exc()))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_power(self, report, png, dt):
+        old = self.power_png
+        self.power_png = png
+        self._set_power_text(report)
+        self._set_busy(False, f"Power-system studies finished in {dt:.2f} s")
+        self.log_write(f"[{time.strftime('%H:%M:%S')}] power-system studies finished in {dt:.2f} s\n", "ok")
+        self.nb.select(self.tab_power)
+        self._show_power_png()
+        if old and old != png:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+        self._maybe_rerun()
+
     def _build_image_tab(self):
         tab = self.tab_images = ttk.Frame(self.nb)
         self.nb.add(tab, text="Script plots")
@@ -335,6 +412,11 @@ class Studio:
         s = self.tree.insert("", "end", text="Example scripts", open=True)
         for p in scripts:
             self.tree.insert(s, "end", iid="py:" + p, text=os.path.basename(p))
+        psys = sorted(glob.glob(os.path.join(POWERSYS, "*.psys")))
+        if psys:
+            q = self.tree.insert("", "end", text="Power systems", open=True)
+            for p in psys:
+                self.tree.insert(q, "end", iid="psys:" + p, text=os.path.basename(p))
         if not nets and not scripts:
             self.tree.insert("", "end", text="(project folder not found)")
 
@@ -428,9 +510,9 @@ class Studio:
 
     def _tree_open(self, _e=None):
         iid = self.tree.focus()
-        if iid.startswith("net:"):
+        if iid.startswith(("net:", "psys:")):
             if self._confirm_discard():
-                self.load(iid[4:])
+                self.load(iid.split(":", 1)[1])
         elif iid.startswith("py:"):
             self.run_script(iid[3:])
 
@@ -465,6 +547,9 @@ class Studio:
         self.pending_run = False
         from .server import simulate_netlist
         text = self.text.get("1.0", "end-1c")
+        from .power.io import looks_like_psys
+        if looks_like_psys(text):
+            return self._run_power(text)
         self._set_busy(True, "Simulating...")
         t0 = time.perf_counter()
 
@@ -484,6 +569,8 @@ class Studio:
                 kind = msg[0]
                 if kind == "sim":
                     self._show_results(msg[1], msg[2])
+                elif kind == "power":
+                    self._show_power(msg[1], msg[2], msg[3])
                 elif kind == "simerr":
                     self._set_busy(False, "Simulation failed - see Log")
                     self.log_write(msg[1] + "\n", "err")
@@ -752,7 +839,8 @@ class Studio:
         from .designparams import extract_params
         self._param_job = None
         text = self.text.get("1.0", "end-1c")
-        self.params = extract_params(text)
+        from .power.io import looks_like_psys
+        self.params = [] if looks_like_psys(text) else extract_params(text)
         for p in self.params:
             self.nominal.setdefault(p.label, p.value)
         sel = self._selected_label()

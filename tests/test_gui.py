@@ -275,3 +275,17 @@ def test_step_metrics_and_solve_for_target(app, monkeypatch):
     app.solve_dialog("overshoot V(b) = 20")                                          # not bracketed: reported in the Log
     _pump(app, lambda: not app.sim_busy, timeout=120)
     assert "not between the measurements" in app.log.get("1.0", "end")
+
+
+def test_power_system_file_runs_in_studio(app):
+    app.load(os.path.join(ROOT, "powersystems", "industrial_plant.psys"))
+    assert app.params == []                                # no design-parameter panel for power-system files
+    app.run_netlist()
+    _pump(app, lambda: app.power_png is not None and not app.busy)
+    report = app.power_text.get("1.0", "end")
+    assert "Load flow" in report and "Short circuit" in report and "PPE" in report
+    assert os.path.getsize(app.power_png) > 5000
+    assert app.nb.select() == str(app.tab_power)
+    assert "psys:" + os.path.join(ROOT, "powersystems", "industrial_plant.psys") in app.tree.get_children(
+        app.tree.get_children()[-1]) or any(i.startswith("psys:") for g in app.tree.get_children()
+                                            for i in app.tree.get_children(g))

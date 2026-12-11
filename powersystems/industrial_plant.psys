@@ -1,0 +1,30 @@
+# Industrial plant: 13.8 kV utility, 13.8/4.16 kV and 13.8/0.48 kV substations,
+# a 2 MW cogeneration set, a 1.5 MW motor and a power-factor correction capacitor.
+system name="Industrial plant" base_mva=10 freq=60
+
+bus UTIL   kv=13.8
+bus MAIN   kv=13.8
+bus MV     kv=4.16
+bus LV     kv=0.48
+bus GEN    kv=4.16
+
+utility GRID bus=UTIL mva_sc=350 xr=12 x0_ratio=1.2
+
+line   FEED from=UTIL to=MAIN r=0.08 x=0.25 unit=ohm rating_a=400
+transformer T1 from=MAIN to=MV  mva=7.5 z_pct=6.5 xr=11 conn=D,YG zn_to=2.0
+transformer T2 from=MAIN to=LV  mva=2.0 z_pct=5.75 xr=6 conn=D,YG
+line   GLINE from=GEN  to=MV  r=0.01 x=0.04 unit=pu
+
+generator COGEN bus=GEN mw=2.0 vset=1.02 mva=2.5 xd2=0.14 xd1=0.25 x0=0.06 H=2.5 qmin=-0.8 qmax=1.2
+motor    M1 bus=MV kw=1500 pf=0.88 eff=0.95 lrc=6 pf_start=0.2 h=0.7 load_h=1.1
+load     PROC bus=MV mw=2.2 mvar=1.2
+load     LIGHT bus=LV mw=1.1 mvar=0.7
+motor    M2 bus=LV kw=200 pf=0.85 eff=0.92 lrc=6.5
+shunt    PFC bus=MV mvar=1.2
+
+relay FEEDER pickup=120 tms=0.12 curve=IEC-NI inst_pickup=2400
+
+analysis loadflow
+analysis shortcircuit
+analysis arcflash bus=LV,MV equipment=switchgear relay=FEEDER device_kv=13.8
+analysis motorstart motor=M1

@@ -1,0 +1,16 @@
+# 4.16 kV bus feeding a 6-pulse drive through a 480 V transformer, with a detuned filter (tuned to h = 4.7).
+# The filter and the source impedance form a parallel resonance just below h = 5, so this case is
+# deliberately flagged by the IEEE 519 check at the drive bus: edit F5 (size, tuning, Q) or delete it to
+# compare, and use frequency_scan() (examples/18) to see the resonances.
+system name="VFD harmonics" base_mva=10 freq=60
+bus PCC kv=4.16
+bus DRV kv=0.48
+utility GRID bus=PCC mva_sc=150 xr=10
+transformer TX from=PCC to=DRV mva=2.5 z_pct=5.75 xr=7 conn=D,YG
+load  PROC bus=PCC mw=3.0 mvar=1.5
+load  DRIVE bus=DRV mw=1.5 mvar=0.9
+filter F5 bus=PCC mvar=1.5 tuned_h=4.7 q=40
+harmonic VFD bus=DRV mva=1.7 spectrum=5:20,7:14,11:9,13:7
+
+analysis loadflow
+analysis harmonics

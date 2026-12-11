@@ -289,3 +289,17 @@ def test_power_system_file_runs_in_studio(app):
     assert "psys:" + os.path.join(ROOT, "powersystems", "industrial_plant.psys") in app.tree.get_children(
         app.tree.get_children()[-1]) or any(i.startswith("psys:") for g in app.tree.get_children()
                                             for i in app.tree.get_children(g))
+
+
+def test_meters_tab_shows_instrument_readings(app):
+    app.load(os.path.join(ROOT, "circuits", "instrumented_buck.net"))
+    app.run_netlist()
+    _pump(app, lambda: app.result is not None and not app.busy)
+    text = app.meter_text.get("1.0", "end")
+    assert "voltmeter VM" in text and "power analyzer PA" in text and "indicator LED" in text
+    app.load(os.path.join(ROOT, "circuits", "rlc_step.net"))
+    app.run_netlist()
+    _pump(app, lambda: app.result is not None and not app.busy)
+    assert "no .meter lines" in app.meter_text.get("1.0", "end")
+    if os.path.exists(os.path.join(ROOT, "instrumented_buck.csv")):
+        os.remove(os.path.join(ROOT, "instrumented_buck.csv"))

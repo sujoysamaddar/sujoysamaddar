@@ -12,6 +12,7 @@ from .economics import (Component, CableType, CostCurve, LoadPoint, check_cable,
 from .harmonics import frequency_scan, harmonic_analysis, harmonic_ybus, ieee519_limits
 from .io import PowerCase, load_psys, looks_like_psys, parse_psys, run_case
 from .loadflow import LoadFlowResult, load_flow
+from .meters import LineCurrent, line_current
 from .motorstart import InductionModel, motor_start_dynamic, motor_start_static
 from .protection import (CurvePoints, OvercurrentRelay, ThermalMagneticBreaker, check_coordination, coordination_study,
                          plot_tcc, suggest_tms)

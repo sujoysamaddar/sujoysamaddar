@@ -250,6 +250,13 @@ def main(argv=None):
             print(f"warning: .losses: {exc}", file=sys.stderr)
     for m in nl.measures:
         print(f"  {' '.join(m):<30} = {_measure(mres, m):.6g}")
+    if nl.meters:
+        from .instruments import read_all, report
+        readings, meter_warns = read_all(mres, nl.meters)
+        for w in meter_warns:
+            print(f"warning: {w}", file=sys.stderr)
+        if readings:
+            print(report(readings))
     if args.summary:
         mres.summary(plot_names or None)
     if args.csv:

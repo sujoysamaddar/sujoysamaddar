@@ -318,6 +318,20 @@ local server, which binds to `127.0.0.1` and only parses netlists.
 
 ---
 
+
+**Measurement** parts (palette category *Measurement*) are instruments that become `.meter` lines when you run:
+
+| Part | Connects | Generates |
+|---|---|---|
+| Voltmeter | across two nodes | `.meter voltmeter VM1 V(a,b)` (`ac` option) |
+| Ammeter (in line) | in series | a 0 V sense source plus `.meter ammeter AM1 I(VAMAM1)` |
+| Wattmeter (in line) | current pins in series, voltage pins across the load | `.meter wattmeter WM1 V(v1,v2) I(...)` |
+| Power analyser (in line) | as the wattmeter | `.meter analyzer PA1 ... f0=50` (Vrms, Irms, P, Q, PF, THD) |
+| Oscilloscope, spectrum analyser, logic indicator, bar gauge | one probe on a net | `.meter scope`, `spectrum`, `indicator`, `gauge` |
+
+The readings appear in the Messages tab after a transient run; the **Measurement bench** example uses an ammeter, a voltmeter and an oscilloscope.
+Meters are read from transient runs only.
+
 ## Power-system analysis (ETAP-style studies)
 
 `openpe.power` adds the studies a power-system engineer runs in tools such as ETAP, on the same
@@ -334,6 +348,7 @@ pure-Python/numpy footing as the circuit simulator.  It is **not** ETAP: see "Wh
 | **Harmonics** | `harmonics.py` | Frequency scan (parallel and series resonances), harmonic voltage distortion from current sources, filters, THD and IEEE 519 limits. |
 | **Economics and sizing** | `economics.py` | Economic dispatch (lambda iteration with limits), radial reliability (SAIFI, SAIDI, CAIDI, ASAI, EENS), cable voltage drop, adiabatic short-circuit withstand and selection. |
 | **One-line diagram** | `sld.py` | Automatic layout, drawn with load-flow and short-circuit results. |
+| **Current in a line** | `meters.py` | Current meter on any line or transformer: magnitude and angle at both ends, power in, rating and loading %, and its share of a chosen three-phase fault. Set with `meter AM1 line=FEED [fault=MV]` in a `.psys` file. |
 
 Systems are built in Python (`PowerSystem.add_bus / add_line / add_transformer / ...`) or in a `.psys` text file:
 
@@ -346,6 +361,7 @@ transformer T1 from=UTIL to=MV mva=7.5 z_pct=6.5 conn=D,YG
 motor M1 bus=MV kw=1500 lrc=6
 relay FEEDER pickup=120 tms=0.12 curve=IEC-NI inst_pickup=2400
 analysis loadflow
+meter AM_FEED line=FEED fault=MV
 analysis shortcircuit
 analysis arcflash bus=MV relay=FEEDER device_kv=13.8
 analysis motorstart motor=M1
@@ -443,7 +459,7 @@ parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality con
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 197 tests, ~70 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 214 tests, ~70 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -469,6 +485,7 @@ Every script in `examples/` is self-contained and writes plots to
 | `15_losses_thermal.py` | Buck converter with MOSFET/diode loss energies: per-device loss report, efficiency vs switching frequency, junction temperature (Foster network) | Efficiency 93.6 % at 25 kHz → 83.5 % at 300 kHz |
 | `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
 | `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
+| `19_measurement_instruments.py` | Bench of `.meter` instruments on a buck converter: voltmeter, ammeter, wattmeter, power analyser with THD, scope, spectrum, energy, indicator, gauge, CSV logger | 12.00 V mean, 24 W in the load, 25 % indicator duty, 18 % THD of the ripple |
 | `18_power_system_studies.py` | ETAP-style studies on one plant (`.psys`): load flow, short circuit, relay vs breaker coordination, arc flash at 480 V, motor start, one-line diagram, plus the harmonic and stability cases | 480 V bus: 38.9 kA, 20.7 cal/cm2 (PPE 3); motor start dips the MV bus 11 %, accelerates in 4.5 s |
 | `14_value_changes.py` | Standard-value design (ideal vs E12/E24/E96 resistor), a buck converter with load and reference changes during the run, and value overrides from code | E24 puts the 1 kHz cut-off at 995 Hz (−0.5 %), E12 at 1061 Hz (+6 %) |
 
@@ -481,6 +498,7 @@ python -m openpe run circuits/ce_amplifier.net --plot ce.png    # .op + .ac + .t
 python -m openpe run circuits/opamp_sallen_key.net              # .ac
 python -m openpe run circuits/diode_iv.net --plot iv.png        # .dc
 python -m openpe run circuits/interleaved_buck.net               # .subckt + .losses
+python -m openpe run circuits/instrumented_buck.net          # .meter bench: voltmeter, analyser, scope, ...
 python -m openpe blocks          # list control block types
 python -m openpe power powersystems/industrial_plant.psys --plot sld.png   # load flow, short circuit, arc flash ...
 ```
@@ -495,6 +513,43 @@ python -m openpe power powersystems/industrial_plant.psys --plot sld.png   # loa
 </p>
 
 ---
+
+## Measurement instruments
+
+`openpe.instruments` adds a bench of virtual meters and output devices, declared in the netlist with `.meter`
+and read after the run over the `.window` (or the whole record).  Each reading is printed by the command line and
+the Studio **Meters** tab, and returned by the editor API (`meters`).
+
+| Instrument | Line | Reports |
+|---|---|---|
+| Voltmeter / ammeter | `.meter voltmeter VM V(out) [ac]` | true RMS (`ac`: AC component only), mean, peak, min, max |
+| Wattmeter | `.meter wattmeter WM V(out) I(R1)` | P, Q (magnitude), S, power factor |
+| Power analyser | `.meter analyzer PA V(out) I(R1) f0=50 [cycles=1]` | Vrms, Irms, P, Q, S, PF, crest factors, frequency, THD of V and I |
+| Oscilloscope | `.meter scope SC V(out) [trigger=0 slope=rise]` | peak-to-peak, mean, min, max, frequency, period, crossings |
+| Spectrum analyser | `.meter spectrum SA V(out) f0=50 [h=25]` | fundamental, each harmonic in % of fundamental, THD, dominant harmonic |
+| Energy meter | `.meter energy EN Rload` | mean power, energy in J and Wh over the window |
+| Logic indicator | `.meter indicator LED g threshold=0.5 [hyst=0.1]` | ON/OFF, duty cycle, transitions |
+| Bar gauge | `.meter gauge G1 V(out) min=0 max=12` | value (final 5 % of the record) and percentage of the scale |
+| Data logger | `.meter logger LG V(out) I(L1) file=out.csv [decimate=10]` | writes the samples to CSV |
+
+```text
+.meter voltmeter VM V(out)
+.meter wattmeter WM V(out) I(Rload)
+.meter analyzer  PA V(out) I(Rload) f0=25k
+.meter indicator LED g threshold=0.5
+```
+
+```python
+import openpe.instruments as I
+bench, warnings = I.read_all(res.last(2e-3), nl.meters)     # res from nl.run()
+print(I.report(bench))
+vm = I.read(res, "voltmeter VM V(out)")
+print(vm["rms"], vm["mean"])
+```
+
+A bad declaration is reported as a warning and does not stop the other instruments.  `circuits/instrumented_buck.net`
+has a full bench; `examples/19_measurement_instruments.py` plots it.  The readings are checked against analytic
+signals in `tests/test_instruments.py`.
 
 ## Netlist format
 
@@ -620,6 +675,7 @@ openpe/
   changes.py     value changes: Circuit.at / set_value and the .change directive
   eseries.py     standard component values (E6 ... E96): nearest / step
   netlist.py     text netlist parser
+  instruments.py virtual meters and output devices (voltmeter ... logger), read from Results
   power/         ETAP-style power-system studies: load flow, short circuit, protection, arc flash, motor starting,
                  stability, harmonics, dispatch / reliability / cables, one-line diagram, .psys files
   gui.py         OpenPE Studio desktop GUI (Tkinter + matplotlib)

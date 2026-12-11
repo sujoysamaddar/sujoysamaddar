@@ -43,11 +43,29 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
       const vout = Object.entries(r.res.op.voltages);
       assert(vout.length > 0, "op voltages");
     }
+    if (name.startsWith("Measurement")) {
+      assert(/\.meter voltmeter VM\d+ V\(/.test(r.text) && /\.meter ammeter AM\d+ I\(VAM/.test(r.text), `meter lines\n${r.text}`);
+      const meters = Object.fromEntries(r.res.meters.map((m) => [m.name, m]));
+      assert(near(meters.VM1.values.rms, 12, 0.05), `voltmeter across R1: ${meters.VM1.values.rms}`);
+      assert(near(Math.abs(meters.AM1.values.mean), 2, 0.02), `ammeter in line: ${meters.AM1.values.mean}`);
+      assert(near(meters.AM1.values.rms, 2, 0.02), `ammeter rms ${meters.AM1.values.rms}`);
+      console.log("measurement bench: VM1 = " + meters.VM1.values.rms.toFixed(3) + " V, AM1 = " + meters.AM1.values.rms.toFixed(3) + " A");
+    }
     if (name.startsWith("Common")) {
       const vc = r.res.op.voltages["c"];
       assert(near(vc, 9.0, 0.3), `CE collector ${vc}`);
     }
   }
+
+  // ---- 1b. the Measurement category is in the palette with every instrument
+  const palette = await page.evaluate(() => ({
+    cats: [...document.querySelectorAll(".cat")].map((x) => x.textContent),
+    types: [...document.querySelectorAll('.item[data-type]')].map((x) => x.dataset.type),
+  }));
+  assert(palette.cats.includes("Measurement"), "palette has a Measurement category");
+  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE"])
+    assert(palette.types.includes(t), `palette has ${t}`);
+  console.log("palette: Measurement instruments present");
 
   // ---- 2. build a voltage divider from scratch with the mouse
   await page.evaluate(() => OpenPE.loadDoc({ comps: [], wires: [], sim: {} }, "blank"));

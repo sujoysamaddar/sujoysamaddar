@@ -89,6 +89,7 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4p
 #tabBody { flex: 1; overflow: auto; padding: 8px; min-height: 0; }
 #tabBody pre { margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
 .plot { width: 100%; height: 150px; display: block; margin-bottom: 4px; }
+.msg-pre { white-space: pre; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; margin: 6px 0; }
 table.op { border-collapse: collapse; font-variant-numeric: tabular-nums; margin-right: 24px; display: inline-table; vertical-align: top; }
 table.op td, table.op th { border-bottom: 1px solid var(--line); padding: 2px 10px; text-align: right; }
 table.op th { color: var(--muted); font-weight: 500; text-align: left; }
@@ -276,6 +277,10 @@ const SYM = {
          '<path d="M-23-10H-15M-23 10H-15M-19 6V14" class="st thin"/>',
   gnd: '<path d="M0-10V0M-10 0H10M-6 4H6M-2 8H2" class="st"/>',
   label: '<path d="M0 0L6-7H34V7H6Z" class="st thin"/>',
+  mvm: '<path d="M-30 0H-14M14 0H30" class="st"/><circle r="14" class="st"/><text y="5" text-anchor="middle" class="sym">V</text>',
+  mam: '<path d="M-30 0H-14M14 0H30" class="st"/><circle r="14" class="st"/><text y="5" text-anchor="middle" class="sym">A</text>',
+  mbox: '<rect x="-30" y="-24" width="60" height="48" rx="4" class="st"/>',
+  mprobe: '<path d="M0 0L-8-10" class="st thin"/><circle cx="-13" cy="-16" r="8" class="st"/>',
   probe: '<path d="M0 0L-8-10" class="st thin"/><circle cx="-13" cy="-16" r="7" class="st thin"/><text x="-13" y="-12.5" text-anchor="middle" class="sym small">V</text>',
   isense: '<path d="M-30 0H30" class="st"/><circle r="9" class="st thin"/><path d="M-4 0H4M1-3L4 0L1 3M0-9V-20" class="st thin"/>',
 };
@@ -377,6 +382,34 @@ const TYPES = {
     emit: (c, N, p) => [`B${c.props.name} VSENSOR ${N[2]} ${N[0]} ${N[1]} gain=${p.gain}`] },
   PROBE: { cat: "Sensors & probes", title: "Probe (plot)", prefix: "P", svg: SYM.probe, bbox: [-20, -23, 2, 2], label: [-24, -16],
     pins: [P(0, 0, "in", "a")], props: [], show: () => "", emit: () => [] },
+  // ---------------- measurement instruments: each becomes a .meter line; series ammeters and wattmeters
+  // sense the current through a 0 V source inserted in the line (the classic SPICE ammeter)
+  VM: two({ cat: "Measurement", title: "Voltmeter", prefix: "VM", svg: SYM.mvm, bbox: [-30, -14, 30, 14], label: [0, -18],
+    props: [["ac", "AC only (yes/no)", "no", "yes|no"]], show: (p) => (p.ac === "yes" ? "AC" : ""),
+    emit: (c, N, p) => [`.meter voltmeter ${c.props.name} V(${N[0]},${N[1]})` + (p.ac === "yes" ? " ac" : "")] }),
+  AM: two({ cat: "Measurement", title: "Ammeter (in line)", prefix: "AM", svg: SYM.mam, bbox: [-30, -14, 30, 14], label: [0, -18],
+    props: [["ac", "AC only (yes/no)", "no", "yes|no"]], show: () => "",
+    emit: (c, N, p) => [`VAM${c.props.name} ${N[0]} ${N[1]} DC 0`, `.meter ammeter ${c.props.name} I(VAM${c.props.name})` + (p.ac === "yes" ? " ac" : "")] }),
+  WM: { cat: "Measurement", title: "Wattmeter (in line)", prefix: "WM", svg: SYM.mbox + '<text x="0" y="-4" text-anchor="middle" class="sym small">W</text><text x="0" y="12" text-anchor="middle" class="sym small">wattmeter</text>',
+    bbox: [-30, -24, 30, 24], label: [0, -30], pins: [P(-30, -12, "I1"), P(30, -12, "I2"), P(-30, 12, "V1"), P(30, 12, "V2")],
+    props: [], show: () => "",
+    emit: (c, N) => [`VWM${c.props.name} ${N[0]} ${N[1]} DC 0`, `.meter wattmeter ${c.props.name} V(${N[2]},${N[3]}) I(VWM${c.props.name})`] },
+  PA: { cat: "Measurement", title: "Power analyser (in line)", prefix: "PA", svg: SYM.mbox + '<text x="0" y="-4" text-anchor="middle" class="sym small">PA</text><text x="0" y="12" text-anchor="middle" class="sym small">THD</text>',
+    bbox: [-30, -24, 30, 24], label: [0, -30], pins: [P(-30, -12, "I1"), P(30, -12, "I2"), P(-30, 12, "V1"), P(30, 12, "V2")],
+    props: [["f0", "Fundamental (Hz)", "50"]], show: (p) => `${p.f0}Hz`,
+    emit: (c, N, p) => [`VPA${c.props.name} ${N[0]} ${N[1]} DC 0`, `.meter analyzer ${c.props.name} V(${N[2]},${N[3]}) I(VPA${c.props.name}) f0=${p.f0}`] },
+  SCOPE: { cat: "Measurement", title: "Oscilloscope", prefix: "SC", svg: SYM.mprobe + '<text x="-13" y="-12.5" text-anchor="middle" class="sym small">S</text>', bbox: [-20, -24, 2, 2], label: [-24, -16],
+    pins: [P(0, 0, "in", "a")], props: [], show: () => "",
+    emit: (c, N, p) => [`.meter scope ${c.props.name} V(${N[0]},0)`] },
+  SPEC: { cat: "Measurement", title: "Spectrum analyser", prefix: "SA", svg: SYM.mprobe + '<text x="-13" y="-12.5" text-anchor="middle" class="sym small">F</text>', bbox: [-20, -24, 2, 2], label: [-24, -16],
+    pins: [P(0, 0, "in", "a")], props: [["f0", "Fundamental (Hz)", "50"], ["h", "Harmonics", "10"]], show: (p) => `${p.f0}Hz`,
+    emit: (c, N, p) => [`.meter spectrum ${c.props.name} V(${N[0]},0) f0=${p.f0} h=${p.h}`] },
+  IND: { cat: "Measurement", title: "Logic indicator", prefix: "LED", svg: SYM.mprobe + '<text x="-13" y="-12.5" text-anchor="middle" class="sym small">I</text>', bbox: [-20, -24, 2, 2], label: [-24, -16],
+    pins: [P(0, 0, "in", "a")], props: [["threshold", "Threshold (V)", "2.5"]], show: (p) => `>${p.threshold}`,
+    emit: (c, N, p) => [`.meter indicator ${c.props.name} V(${N[0]},0) threshold=${p.threshold}`] },
+  GAUGE: { cat: "Measurement", title: "Bar gauge", prefix: "G", svg: SYM.mprobe + '<text x="-13" y="-12.5" text-anchor="middle" class="sym small">G</text>', bbox: [-20, -24, 2, 2], label: [-24, -16],
+    pins: [P(0, 0, "in", "a")], props: [["max", "Full scale (V)", "10"]], show: (p) => `0..${p.max}`,
+    emit: (c, N, p) => [`.meter gauge ${c.props.name} V(${N[0]},0) min=0 max=${p.max}`] },
   GND: { cat: "Connectors", title: "Ground", prefix: "GND", svg: SYM.gnd, bbox: [-10, -10, 10, 9], label: null,
     pins: [P(0, -10, "0")], props: [], noName: true, emit: () => [] },
   LABEL: { cat: "Connectors", title: "Net label", prefix: "N", svg: SYM.label, bbox: [0, -7, 34, 7], label: null,
@@ -430,7 +463,8 @@ const TYPES = {
     props: [["fs", "Sample rate", "10k"]], show: (p) => `${p.fs}Hz`,
     emit: (c, N, p) => [`B${c.props.name} ZOH ${N[1]} ${N[0]} fs=${p.fs}`] }),
 };
-const CATS = ["Passive", "Sources", "Semiconductors", "Machines", "Sensors & probes", "Connectors", "Control"];
+const CATS = ["Passive", "Sources", "Semiconductors", "Machines", "Sensors & probes", "Measurement", "Connectors", "Control"];
+const PROBE_LIKE = ["PROBE", "SCOPE", "SPEC", "IND", "GAUGE"];
 function nm(c, letter) {
   const n = String(c.props.name).replace(/\s+/g, "");
   return n.toUpperCase().startsWith(letter) ? n : letter + n;
@@ -626,14 +660,14 @@ function computeNets() {
     else if (labelOf.has(r)) name = labelOf.get(r);
     else name = kind === "s" ? "s" + ++ns : "N" + String(++np).padStart(3, "0");
     names.set(r, name);
-    const real = ps.filter((p) => !["GND", "LABEL", "PROBE"].includes(p.c.type));
+    const real = ps.filter((p) => !["GND", "LABEL", ...PROBE_LIKE].includes(p.c.type));
     if (real.length === 1 && !isGround.has(r) && !labelOf.has(r)) {
       const p = real[0];
       const T = TYPES[p.c.type];
       const isOut = T.block && T.pins[p.i].k === "s" && !isInputPin(p.c, p.i);
       if (!isOut) warnings.push(`${p.c.props.name || p.c.type}: pin "${p.n}" is not connected`);
     }
-    if (ps.some((p) => p.c.type === "PROBE") && real.length === 0 && !isGround.has(r) && !labelOf.has(r))
+    if (ps.some((p) => PROBE_LIKE.includes(p.c.type)) && real.length === 0 && !isGround.has(r) && !labelOf.has(r))
       warnings.push("A probe is not connected to anything");
   }
   // net of every wire point (for highlighting)
@@ -1503,6 +1537,19 @@ const EXAMPLES = {
     S.add("PROBE", 160, 170); S.add("PROBE", 250, 170);
     return S.done({ tran: true, dt: "2u", tend: "4m", ac: true, acstart: "10", acstop: "1meg", acpts: "20", title: "RC low-pass" });
   },
+  "Measurement bench": () => {
+    const S = new Builder();
+    const v = S.add("V", 100, 230, 0, { dc: "12" });
+    const am = S.add("AM", 190, 200, 0, {});                 // ammeter in line with the load
+    const r = S.add("R", 280, 200, 0, { value: "6" });
+    const vm = S.add("VM", 280, 150, 0, {});                 // voltmeter across the load
+    const sc = S.add("SCOPE", 250, 240, 0, {});              // oscilloscope on the load node
+    S.add("GND", 100, 270);
+    S.wire(v, 0, am, 0); S.wire(am, 1, r, 0); S.wire(v, 1, r, 1);
+    S.wire(vm, 0, r, 0); S.wire(vm, 1, r, 1);
+    S.wirePts([[250, 200], [250, 240]]);
+    return S.done({ tran: true, dt: "10u", tend: "5m", title: "Measurement bench" });
+  },
   "Buck converter (PWM)": () => {
     const S = new Builder();
     const vin = S.add("V", 100, 230, 0, { dc: "48" });
@@ -1737,6 +1784,7 @@ async function runSim(quiet = false) {
     messages.push(["ok", `Simulation finished in ${((performance.now() - t0) / 1000).toFixed(2)} s`]);
     if (res.tran && res.tran.stats) messages.push(["info", "Transient: " + Object.entries(res.tran.stats).map(([k, v]) => `${k}=${v}`).join(", ")]);
     if (res.measures) for (const [k, v] of Object.entries(res.measures)) messages.push(["info", `${k} = ${fmtEng(v)}`]);
+    if (res.meters) for (const m of res.meters) messages.push(["pre", m.text]);
     if (res.warnings) for (const w of res.warnings) messages.push(["warn", w]);
     curTab = keepTab && keepTab !== "msg" && keepTab !== "netlist" ? keepTab : res.tran ? "wave" : res.ac || res.dc ? "ac" : res.op ? "op" : "msg";
     if (res.losses && !keepTab) messages.push(["info", `Efficiency ${res.losses.efficiency != null ? (100 * res.losses.efficiency).toFixed(2) + " %" : "n/a"}, device losses ${(+res.losses.device_loss).toPrecision(4)} W (see the Losses tab)`]);
@@ -1760,7 +1808,7 @@ function renderTab() {
     body.innerHTML = `<pre>${esc(n.text)}</pre>`; return;
   }
   if (curTab === "msg") {
-    body.innerHTML = messages.length ? messages.map(([k, m]) => `<div class="${k === "err" ? "msg-err" : k === "ok" ? "msg-ok" : ""}">${k === "warn" ? "⚠ " : ""}${esc(m)}</div>`).join("")
+    body.innerHTML = messages.length ? messages.map(([k, m]) => `<div class="${k === "err" ? "msg-err" : k === "ok" ? "msg-ok" : k === "pre" ? "msg-pre" : ""}">${k === "warn" ? "⚠ " : ""}${esc(m)}</div>`).join("")
       : '<p class="hint">No messages. Press ▶ Run to simulate.</p>';
     return;
   }

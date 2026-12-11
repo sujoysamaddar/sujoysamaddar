@@ -318,6 +318,20 @@ local server, which binds to `127.0.0.1` and only parses netlists.
 
 ---
 
+
+**Measurement** parts (palette category *Measurement*) are instruments that become `.meter` lines when you run:
+
+| Part | Connects | Generates |
+|---|---|---|
+| Voltmeter | across two nodes | `.meter voltmeter VM1 V(a,b)` (`ac` option) |
+| Ammeter (in line) | in series | a 0 V sense source plus `.meter ammeter AM1 I(VAMAM1)` |
+| Wattmeter (in line) | current pins in series, voltage pins across the load | `.meter wattmeter WM1 V(v1,v2) I(...)` |
+| Power analyser (in line) | as the wattmeter | `.meter analyzer PA1 ... f0=50` (Vrms, Irms, P, Q, PF, THD) |
+| Oscilloscope, spectrum analyser, logic indicator, bar gauge | one probe on a net | `.meter scope`, `spectrum`, `indicator`, `gauge` |
+
+The readings appear in the Messages tab after a transient run; the **Measurement bench** example uses an ammeter, a voltmeter and an oscilloscope.
+Meters are read from transient runs only.
+
 ## Power-system analysis (ETAP-style studies)
 
 `openpe.power` adds the studies a power-system engineer runs in tools such as ETAP, on the same

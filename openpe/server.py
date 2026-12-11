@@ -123,9 +123,15 @@ def simulate_netlist(text, max_points=4000):
         if nl.meters:
             from .instruments import read_all
             readings, meter_warns = read_all(res.last(nl.window) if nl.window else res, nl.meters)
+            def _json_value(v):                       # NaN / inf are not valid JSON: send null
+                if isinstance(v, (float, np.floating)):
+                    return float(v) if np.isfinite(v) else None
+                if isinstance(v, (int, np.integer, bool, str)) or v is None:
+                    return v.item() if isinstance(v, np.generic) else v
+                return None
             out["meters"] = [{"name": r.name, "kind": r.kind, "text": r.text,
-                              "values": {k: v for k, v in r.values.items()
-                                         if isinstance(v, (int, float, bool, str)) or v is None}}
+                              "values": {k: _json_value(v) for k, v in r.values.items()
+                                         if isinstance(v, (int, float, np.floating, np.integer, bool, str)) or v is None}}
                              for r in readings]
             warnings.extend(meter_warns)
         if nl.measures:

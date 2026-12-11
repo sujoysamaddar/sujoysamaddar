@@ -178,6 +178,96 @@ the whole circuit) to the chosen E-series.
 
 <p align="center"><img src="docs/editor_tuner.png" width="80%" alt="Quick tuner in the schematic editor, with a value change marked on the waveform"></p>
 
+## Loss, thermal and design tools
+
+**Losses and efficiency.** Give switching devices data-sheet style loss parameters and ask for a
+report:
+
+```text
+S1 in sw g ron=15m vf=0 eon=25u eoff=35u vref=48 iref=10      ; MOSFET: energies measured at 48 V / 10 A
+D1 0 sw vf=0.45 ron=8m erec=2u vref=48 iref=10                 ; Schottky: reverse-recovery energy
+.losses in=Vin out=Rload                                        ; report after the run
+```
+
+```python
+rep = res.last(0.4e-3).loss_report(output="Rload", input="Vin")
+print(rep)                       # per device: conduction W, switching W, total, and efficiency
+rep.efficiency, rep.switching_loss, rep.to_dict()
+```
+
+* **Conduction loss:** the mean of v·i over the window, including `ron` and the on-state drop `vf`.
+* **Switching loss:** each turn-on, turn-off or recovery adds `E · (V / vref) · (I / iref)`, where V and I are
+  the actual blocking voltage and current at that commutation. The running total is the probe `Esw(S1)`.
+* **Efficiency:** the output power divided by (input power − energy stored in C/L + switching loss). The
+  stored-energy term keeps the figure correct even when the window is not a steady-state period.
+  Switching loss is a post-processed estimate that the simulated circuit does not draw, so it is added to
+  the input.
+* **Sampling error:** "other" in the report includes a sampling error that halves when the time step
+  halves. Use at least 200 steps per switching period for sub-percent figures.
+* **Junction temperature:** `res.junction_temperature("S1", stages=[(0.8, 0.002), (1.2, 0.05)], ta=40)`
+  gives Tj(t) for a Foster network of (K/W, J/K) stages, from the device's conduction power plus its
+  switching energy.
+
+OpenPE Studio shows the report in a **Losses** tab, and the browser editor in a **Losses** tab fed by the
+Analyses panel's *Loss report* option (switches and diodes have energy fields).
+
+<p align="center"><img src="docs/studio_losses.png" width="80%" alt="Losses tab of OpenPE Studio for a two-phase interleaved buck"></p>
+
+**Step-response metrics.** `res.step_info("V(out)", t_step=4e-3)` returns the rise time (10–90 %),
+delay, peak, overshoot, peak time and 2 % settling time of a step response, rising or falling.
+The same numbers are available as `.measure` lines (`rise`, `delay`, `overshoot`, `peaktime`, `settle`,
+`final`, `power`, `eff`, plus `mean`, `rms`, `min`, `max`, `pp`, `thd`):
+
+```text
+.measure overshoot V(out) 4m       ; overshoot (%) of the step that happens at 4 ms
+```
+
+**Design by target (solving).** Find the parameter value that makes a measurement reach a number:
+
+```bash
+python -m openpe run circuits/rlc_step.net --solve R1.value=2:50 --target "overshoot V(b)=20" --save tuned.net
+# R1.value = 9.11908 -> overshoot V(b) = 19.9992 (target 20, 10 runs)     analytic: 9.12 ohm
+```
+
+```python
+from openpe import solve_for
+sol = solve_for(open("circuits/rlc_step.net").read(), "R1.value", "overshoot V(b)", 20, lo=2, hi=50)
+sol.value, sol.measure, sol.text
+```
+
+The solver is the Illinois method (bisection-safe, usually 8–12 runs); add `log=True` / `:log` for ranges
+spanning decades. If the target isn't between the measurements at the ends of the range, the error shows both.
+OpenPE Studio has **Tools → Solve the selected parameter for a target value** (it searches between the Parameter
+sweep *From* and *To* boxes and writes the answer into the netlist) and a **Step metrics** button for the
+selected waveform.
+
+**Sub-circuits.** Define a block once and reuse it, with parameters and nesting:
+
+```text
+.subckt phase in out duty ph=0            ; ports, then parameters with defaults
+S1 in sw g ron=20m
+D1 0 sw vf=0.5
+L1 sw out 50u
+B1 PWM g duty freq={fsw} phase={ph}
+.ends
+X1 in out d phase ph=0                    ; instances: X<name> nodes... SUBCKT [param=value]
+X2 in out d phase ph=180                  ; elements become X1.S1, X2.L1 ... (use them in .plot / .measure)
+```
+
+`circuits/interleaved_buck.net` builds a two-phase interleaved buck this way: at D = 0.5 the ripple
+currents cancel and the output ripple falls from 133 mV to 4.4 mV (example 16).
+
+**More parts.**
+
+* `SaturableInductor(name, a, b, l0, isat, lsat)`, or `L1 a b 1m isat=2 lsat=100u` in a netlist. Flux linkage is
+  λ(i) = lsat·i + (l0 − lsat)·isat·tanh(i/isat). It conserves flux exactly, is a short at DC, has the correct
+  small-signal inductance in AC analysis, and records `L(name)` and `flux(name)`.
+* `LookupTable(out, in, xs, ys)`, or `B2 LOOKUP y x xs=0,2,4 ys=0,5,1`. It is piecewise linear and holds its end
+  values (or extrapolates with `extrapolate=1`).
+* `SVPWM(da, db, dc, va, vb, vc, vdc)`, or `B4 SVPWM da db dc va vb vc vdc=400`. It performs min-max
+  common-mode injection, so a three-phase inverter reaches Vdc/√3 per phase, 15 % more than sine PWM
+  (example 17).
+
 ## Drag-and-drop schematic editor
 
 ```bash
@@ -225,6 +315,76 @@ local server, which binds to `127.0.0.1` and only parses netlists.
   op-amp, DC motor, voltage/current sensors, probes, ground, net labels and
   17 control blocks (PWM, PI, comparator, dead time, transfer function,
   sample-and-hold...).
+
+---
+
+## Power-system analysis (ETAP-style studies)
+
+`openpe.power` adds the studies a power-system engineer runs in tools such as ETAP, on the same
+pure-Python/numpy footing as the circuit simulator.  It is **not** ETAP: see "What this does not do" below.
+
+| Study | Module | What it does |
+|---|---|---|
+| **Load flow** | `loadflow.py` | Newton-Raphson, Gauss-Seidel and fast-decoupled; transformer taps and phase shift, shunts, generator Q limits (PV to PQ switching), voltage and loading flags, losses. |
+| **Short circuit** | `shortcircuit.py` | Symmetrical components and Zbus: 3-phase, L-G, L-L and L-L-G at every bus, X/R, IEC 60909 peak current, post-fault voltages and branch / source contributions. Zero sequence follows the transformer connections (YG, Y, D) and neutral impedances. |
+| **Protection** | `protection.py` | Overcurrent relays (IEC NI/VI/EI/LTI, IEEE MI/VI/EI, definite time, instantaneous element), thermal-magnetic breakers, digitised curves, coordination check, TMS suggestion, time-current plot. |
+| **Arc flash** | `arcflash.py` | IEEE 1584-**2002** empirical model: arcing current, incident energy, boundary, PPE category; the clearing time comes from the relay curve at 100 % and 85 % of the arcing current. |
+| **Motor starting** | `motorstart.py` | Static voltage-dip study (locked-rotor impedance behind the source impedance) and dynamic start (induction-motor model and swing equation): acceleration time, inrush, minimum voltage, stall detection. |
+| **Transient stability** | `stability.py` | Classical multi-machine model (E' behind X'd, Kron reduction) for faults, clearing and line tripping, plus critical clearing time by bisection. |
+| **Harmonics** | `harmonics.py` | Frequency scan (parallel and series resonances), harmonic voltage distortion from current sources, filters, THD and IEEE 519 limits. |
+| **Economics and sizing** | `economics.py` | Economic dispatch (lambda iteration with limits), radial reliability (SAIFI, SAIDI, CAIDI, ASAI, EENS), cable voltage drop, adiabatic short-circuit withstand and selection. |
+| **One-line diagram** | `sld.py` | Automatic layout, drawn with load-flow and short-circuit results. |
+
+Systems are built in Python (`PowerSystem.add_bus / add_line / add_transformer / ...`) or in a `.psys` text file:
+
+```text
+system name="Industrial plant" base_mva=10 freq=60
+bus UTIL kv=13.8
+bus MV   kv=4.16
+utility GRID bus=UTIL mva_sc=350 xr=12
+transformer T1 from=UTIL to=MV mva=7.5 z_pct=6.5 conn=D,YG
+motor M1 bus=MV kw=1500 lrc=6
+relay FEEDER pickup=120 tms=0.12 curve=IEC-NI inst_pickup=2400
+analysis loadflow
+analysis shortcircuit
+analysis arcflash bus=MV relay=FEEDER device_kv=13.8
+analysis motorstart motor=M1
+```
+
+```bash
+python -m openpe power powersystems/industrial_plant.psys --plot sld.png        # all analysis lines
+python -m openpe power powersystems/cogen_stability.psys --only stability
+python -m openpe gui powersystems/industrial_plant.psys                          # Studio: "Power system" tab
+```
+
+```python
+import openpe.power as P
+case = P.load_psys("powersystems/industrial_plant.psys")
+sc = P.ShortCircuit(case.system)
+print(sc.fault("LV", "lg").i_ka)                                  # line-to-ground fault current, kA
+print(P.motor_start_dynamic(case.system, "M1").to_text())
+P.plot_sld(case.system, P.load_flow(case.system), sc, save="sld.png")
+```
+
+Checked in `tests/test_power.py` against closed-form values: load flow against a fixed-point solution of the
+two-bus equations, short-circuit currents against hand calculation, relay times against the standard
+equations, the arc-flash boundary at 5 J/cm2, the equal-area critical clearing time (within 3 %), the
+parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality condition.
+`examples/18_power_system_studies.py` runs the whole sequence.
+
+**What this does not do** (ETAP does, and this project does not):
+
+* No graphical one-line *editor* (the diagram is generated from the model, not drawn by hand), and no
+  device, cable or protective-device libraries with manufacturer data or ampacity tables.
+* Arc flash is the 2002 empirical model only; the 2018 electrode-configuration model is not implemented.
+  The ANSI/IEEE C37 breaker-duty multipliers (momentary / interrupting / 30-cycle) and ANSI/IEC rating checks are not.
+* Balanced (positive-sequence) load flow only: no unbalanced load flow, no optimal power flow, no
+  contingency analysis, no voltage-stability or state-estimation tools.
+* Transient stability uses the classical model: no exciter, governor, PSS or detailed dynamic models.
+  Motor acceleration uses one equivalent-circuit model with no deep-bar or saturation effects.
+* No DC systems or battery sizing, no ground-grid design (IEEE 80), no cathodic protection, no
+  protective-device sequence-of-operation, no GIS / SCADA / real-time modules, and no cable-pulling or raceway tools.
+* Verify results against the standards before relying on them for labels, PPE selection or equipment ratings.
 
 ---
 
@@ -283,7 +443,7 @@ local server, which binds to `127.0.0.1` and only parses netlists.
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 130 tests, ~35 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 197 tests, ~70 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -306,6 +466,10 @@ Every script in `examples/` is self-contained and writes plots to
 | `11_semiconductor_curves.py` | Curve tracer: diode/Zener I-V, BJT and NMOS output characteristics, CMOS inverter VTC | Inverter threshold 2.496 V (ideal 2.5 V) |
 | `12_monte_carlo_tolerance.py` | Monte Carlo of filter cut-off with 1 %/5 % parts, yield against a ±3 % spec | Yield 91.7 % (5 % caps) vs 100 % (1 % caps) |
 | `13_linear_power_supply.py` | Transformer + bridge of real diodes + reservoir capacitor + Zener/BJT series regulator | 9.08 V at 0.5 A, 34 dB ripple rejection, 21 mV/V line regulation |
+| `15_losses_thermal.py` | Buck converter with MOSFET/diode loss energies: per-device loss report, efficiency vs switching frequency, junction temperature (Foster network) | Efficiency 93.6 % at 25 kHz → 83.5 % at 300 kHz |
+| `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
+| `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
+| `18_power_system_studies.py` | ETAP-style studies on one plant (`.psys`): load flow, short circuit, relay vs breaker coordination, arc flash at 480 V, motor start, one-line diagram, plus the harmonic and stability cases | 480 V bus: 38.9 kA, 20.7 cal/cm2 (PPE 3); motor start dips the MV bus 11 %, accelerates in 4.5 s |
 | `14_value_changes.py` | Standard-value design (ideal vs E12/E24/E96 resistor), a buck converter with load and reference changes during the run, and value overrides from code | E24 puts the 1 kHz cut-off at 995 Hz (−0.5 %), E12 at 1061 Hz (+6 %) |
 
 Netlist examples are in `circuits/`:
@@ -316,7 +480,9 @@ python -m openpe run circuits/three_phase_rectifier.net
 python -m openpe run circuits/ce_amplifier.net --plot ce.png    # .op + .ac + .tran
 python -m openpe run circuits/opamp_sallen_key.net              # .ac
 python -m openpe run circuits/diode_iv.net --plot iv.png        # .dc
+python -m openpe run circuits/interleaved_buck.net               # .subckt + .losses
 python -m openpe blocks          # list control block types
+python -m openpe power powersystems/industrial_plant.psys --plot sld.png   # load flow, short circuit, arc flash ...
 ```
 
 <p align="center">
@@ -340,6 +506,7 @@ S1    in  sw  gate                ; switch: n1 n2 gate_signal [ron= roff= body_d
 D1    0   sw                      ; diode: anode cathode [vf= ron= roff=]
 Q1    a   k   g1                  ; thyristor
 L1    sw  out 100u  ic=0
+L2    a   b   1m    isat=2 lsat=100u   ; saturable inductor
 C1    out 0   220u  ic=0
 T1    p1 p2 s1 s2 2 lm=200u llk=2u    ; transformer, n = Np/Ns
 K1    a b c d 1m 4m 0.99              ; coupled inductors L1 L2 k
@@ -364,6 +531,8 @@ B6 TF       y u num=1 den=1e-3,1
 .dc V1 0 5 0.01                    ; DC sweep: source start stop step
 .ac dec 20 10 1meg                 ; AC analysis: dec|oct|lin points fstart fstop
 .window 1m                         ; measurements over the last 1 ms
+.subckt NAME ports... [p=default]  ...  .ends   ; sub-circuit;  X<name> nodes... NAME [p=value]
+.losses in=Vin out=Rload           ; loss and efficiency report (devices=S1,D1 to restrict)
 .change 4m Rload 3                 ; change a value at a time: .change time target value
 .change 0.3 M1 tload=4             ;   or  key=value
 .plot V(out),vref I(L1)            ; comma = overlay in one panel
@@ -420,8 +589,9 @@ Newton iterations, subdivided steps and CPU time.
 * Backward-Euler damping at switching instants adds a small numerical loss
   in reactive elements. It is proportional to `dt` and only visible in
   precise efficiency studies; use a smaller `dt` for those.
-* Switches are ideal (no switching-loss or thermal models). Conduction
-  loss comes from `ron`/`vf`.
+* Switches are ideal: conduction loss comes from `ron`/`vf`, and switching loss is a post-processed estimate
+  from the `eon`/`eoff`/`erec` energies (it is not fed back into the circuit). Thermal analysis is a one-way
+  Foster model driven by the device power, with no thermal feedback into `ron`.
 * Only DC machines are included. AC machines can be built from the
   provided dq transforms, sources and `PythonBlock`.
 * Semiconductor models are textbook-level: Shockley, Ebers-Moll and
@@ -443,16 +613,22 @@ openpe/
   simulator.py   MNA solver: transient (matrix caching, switch iteration, Newton), .op, .dc, .ac
   results.py     waveform analysis, plots, CSV
   analysis.py    parameter sweep, injection AC sweep, Monte Carlo, Bode helpers
+  losses.py      loss report (conduction + switching), efficiency, junction temperature
+  measures.py    named measurements (.measure): statistics, thd, step-response metrics, power, efficiency
+  tuning.py      solve_for(): find the parameter value that reaches a measured target
   designparams.py  find / change / sweep the numeric values of a netlist (design-time parameters), overrides, E-series snapping
   changes.py     value changes: Circuit.at / set_value and the .change directive
   eseries.py     standard component values (E6 ... E96): nearest / step
   netlist.py     text netlist parser
+  power/         ETAP-style power-system studies: load flow, short circuit, protection, arc flash, motor starting,
+                 stability, harmonics, dispatch / reliability / cables, one-line diagram, .psys files
   gui.py         OpenPE Studio desktop GUI (Tkinter + matplotlib)
   server.py      local web server for the schematic editor (/api/simulate)
   editor/        the drag-and-drop schematic editor (single HTML file, no dependencies)
-  __main__.py    command-line interface (gui, editor, run, blocks); no arguments = desktop GUI
+  __main__.py    command-line interface (gui, editor, run, power, blocks); no arguments = desktop GUI
 examples/        runnable showcase scripts (+ output/ plots)
 circuits/        example netlists
+powersystems/    example power-system (.psys) cases
 tests/           pytest suite (analytic checks of every feature, editor API, browser e2e)
 docs/            screenshots
 gui.py, main.py, run_examples.py, run_tests.py   one-click launchers (also as PyCharm run configs in .run/)

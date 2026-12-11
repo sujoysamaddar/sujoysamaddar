@@ -1,0 +1,14 @@
+# A 20 MVA cogeneration set exporting 12 MW to a utility over a double-circuit tie.
+# A three-phase fault at the generator terminals is cleared by opening one circuit.
+system name="Cogeneration stability" base_mva=100 freq=60
+bus UTIL kv=69
+bus PLANT kv=69
+utility GRID bus=UTIL mva_sc=2500 xr=10
+line TIE1 from=PLANT to=UTIL r=0.5 x=4.0 unit=ohm
+line TIE2 from=PLANT to=UTIL r=0.5 x=4.0 unit=ohm
+generator COGEN bus=PLANT mw=12 vset=1.0 mva=20 xd2=0.15 xd1=0.3 H=3.0
+load  AUX bus=PLANT mw=1.0 mvar=0.4
+
+analysis loadflow
+analysis shortcircuit
+analysis stability fault_bus=PLANT t_on=0.1 t_clear=0.25 trip=TIE2 t_end=3

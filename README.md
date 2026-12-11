@@ -334,6 +334,7 @@ pure-Python/numpy footing as the circuit simulator.  It is **not** ETAP: see "Wh
 | **Harmonics** | `harmonics.py` | Frequency scan (parallel and series resonances), harmonic voltage distortion from current sources, filters, THD and IEEE 519 limits. |
 | **Economics and sizing** | `economics.py` | Economic dispatch (lambda iteration with limits), radial reliability (SAIFI, SAIDI, CAIDI, ASAI, EENS), cable voltage drop, adiabatic short-circuit withstand and selection. |
 | **One-line diagram** | `sld.py` | Automatic layout, drawn with load-flow and short-circuit results. |
+| **Current in a line** | `meters.py` | Current meter on any line or transformer: magnitude and angle at both ends, power in, rating and loading %, and its share of a chosen three-phase fault. Set with `meter AM1 line=FEED [fault=MV]` in a `.psys` file. |
 
 Systems are built in Python (`PowerSystem.add_bus / add_line / add_transformer / ...`) or in a `.psys` text file:
 
@@ -346,6 +347,7 @@ transformer T1 from=UTIL to=MV mva=7.5 z_pct=6.5 conn=D,YG
 motor M1 bus=MV kw=1500 lrc=6
 relay FEEDER pickup=120 tms=0.12 curve=IEC-NI inst_pickup=2400
 analysis loadflow
+meter AM_FEED line=FEED fault=MV
 analysis shortcircuit
 analysis arcflash bus=MV relay=FEEDER device_kv=13.8
 analysis motorstart motor=M1
@@ -443,7 +445,7 @@ parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality con
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 210 tests, ~70 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 214 tests, ~70 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples

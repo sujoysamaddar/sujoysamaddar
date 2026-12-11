@@ -25,6 +25,8 @@ shunt    PFC bus=MV mvar=1.2
 relay FEEDER pickup=120 tms=0.12 curve=IEC-NI inst_pickup=2400
 
 analysis loadflow
+meter AM_FEED line=FEED fault=MV
+meter AM_T2 line=T2 fault=LV
 analysis shortcircuit
 analysis arcflash bus=LV,MV equipment=switchgear relay=FEEDER device_kv=13.8
 analysis motorstart motor=M1

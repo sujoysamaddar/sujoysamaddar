@@ -425,3 +425,63 @@ def test_one_line_diagram_and_cli(tmp_path, capsys):
     assert "Short circuit" in capsys.readouterr().out
     f.write_text("bogus X\n")
     assert main(["power", str(f)]) == 2
+
+
+# ------------------------------------------------------------------------------------ current meters in a line
+def test_line_current_matches_power_over_voltage():
+    from openpe.power import line_current
+    ps = two_bus(mw=50.0, mvar=20.0)
+    ps.branches["L"].rating_mva = 60.0
+    lf = P.load_flow(ps)
+    lc = line_current(ps, lf, "L")
+    # the 'from' end carries the power that reaches the load plus the line losses
+    s_from = math.hypot(lf.branch("L").p_from, lf.branch("L").q_from)
+    assert lc.i_from_a == pytest.approx(s_from * 1e6 / (math.sqrt(3) * 13.8e3), rel=1e-6)
+    assert lc.p_from_mw == pytest.approx(lf.branch("L").p_from, abs=1e-9)
+    assert lc.loading_pct == pytest.approx(100 * s_from / 60.0, rel=1e-6)
+    # no charging susceptance: a series element carries the same current magnitude at both ends
+    assert lc.i_to_a == pytest.approx(lc.i_from_a, rel=1e-9)
+    assert lc.angle_to_deg != pytest.approx(lc.angle_from_deg)
+
+
+def test_line_current_on_transformer_refers_to_both_voltages():
+    from openpe.power import line_current
+    ps = plant(motor=False)
+    lf = P.load_flow(ps)
+    lc = line_current(ps, lf, "T2", fault="LV")
+    assert lc.kv_from == pytest.approx(4.16) and lc.kv_to == pytest.approx(0.48)   # T2 runs MV -> LV
+    # current ratio follows the voltage ratio (ideal transformer, small losses)
+    assert lc.i_to_a / lc.i_from_a == pytest.approx(lc.kv_from / lc.kv_to, rel=0.02)   # 13.8/0.48 turns
+    assert lc.fault_a > 0 and lc.fault_bus == "LV"
+
+
+def test_psys_meter_lines_and_errors():
+    text = """system name=M base_mva=10
+bus A kv=13.8
+bus B kv=13.8
+utility G bus=A mva_sc=300
+line FEED from=A to=B r=0.1 x=0.3 unit=ohm rating_a=300
+load L bus=B mw=2 mvar=1
+meter AM1 line=FEED fault=B
+analysis loadflow
+"""
+    case = P.parse_psys(text)
+    _, res = P.run_case(case)
+    assert res["meters"][0].name == "AM1" and res["meters"][0].fault_a > 0
+    _, res2 = P.run_case(case, only=["loadflow"])
+    assert res2["meters"]
+    with pytest.raises(PowerSystemError):
+        P.parse_psys("meter AM1\n")                                 # needs line=
+    bad = P.parse_psys(text.replace("line=FEED", "line=NOPE"))
+    out, _ = P.run_case(bad)
+    assert "unknown line or transformer" in out
+
+
+def test_bundled_plant_meter_matches_hand_value():
+    case = P.load_psys(os.path.join(ROOT, "powersystems", "industrial_plant.psys"))
+    text, res = P.run_case(case, only=["loadflow"])
+    am = next(m for m in res["meters"] if m.name == "AM_FEED")
+    # 3.184 MVA at 13.8 kV: 133 A, 33 % of the 400 A rating
+    assert am.i_from_a == pytest.approx(133.2, abs=0.2)
+    assert am.loading_pct == pytest.approx(33.3, abs=0.2)
+    assert "current meter AM_FEED" in text

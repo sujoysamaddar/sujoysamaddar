@@ -105,7 +105,7 @@ def plot_sld(ps, lf=None, sc=None, save=None, show=False, title=None, figsize=No
         if lf is not None:
             r = next((b for b in lf.branches if b.name == br.name), None)
             if r:
-                label += f"\n{r.p_from:.2f} MW {r.q_from:.2f} Mvar"
+                label += f"\n{r.p_from:.2f} MW {r.q_from:.2f} Mvar\n{r.i_ka * 1000:.0f} A"
         ax.text(mx + 0.45, my, label, fontsize=7, color=ink, va="center", zorder=4,
                 bbox=dict(fc="white", ec="none", pad=1.0, alpha=0.85))
     # buses and attached equipment

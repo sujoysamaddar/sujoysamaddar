@@ -36,6 +36,7 @@ class PowerCase:
     system: PowerSystem
     analyses: list = field(default_factory=list)      # [(kind, {param: value})]
     relays: dict = field(default_factory=dict)
+    meters: list = field(default_factory=list)        # [(name, {line=, fault=})]
     title: str = ""
 
 
@@ -108,6 +109,14 @@ def _apply(case, kind, tok, lineno):
         return
     if kind == "analysis":
         case.analyses.append((tok[0].lower(), _kv(tok[1:], lineno)))
+        return
+    if kind == "meter":
+        if not tok:
+            raise PowerSystemError(f"line {lineno}: meter needs a name, e.g. meter AM1 line=FEED")
+        kw = _kv(tok[1:], lineno)
+        if "line" not in kw:
+            raise PowerSystemError(f"line {lineno}: meter {tok[0]} needs line=<line or transformer name>")
+        case.meters.append((tok[0], kw))
         return
     if kind not in ELEMENTS + ("relay",):
         raise PowerSystemError(f"line {lineno}: unknown keyword {kind!r}")
@@ -216,4 +225,16 @@ def run_case(case, only=None):
         else:
             raise PowerSystemError(f"unknown analysis {kind!r}")
         text.append("")
+    if case.meters and (not only or "meters" in only or "loadflow" in only):
+        from .meters import line_current
+        lf = results.get("loadflow") or load_flow(ps)
+        meters = []
+        for name, kw in case.meters:
+            try:
+                lc = line_current(ps, lf, kw["line"], name=name, fault=kw.get("fault"), sc=results.get("shortcircuit"))
+                meters.append(lc)
+                text.append(lc.to_text())
+            except PowerSystemError as exc:
+                text.append(f"current meter {name}: {exc}")
+        results["meters"] = meters
     return "\n".join(text).rstrip() + "\n", results

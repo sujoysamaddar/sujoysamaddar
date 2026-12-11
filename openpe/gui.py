@@ -244,6 +244,7 @@ class Studio:
         self._build_op_tab()
         self._build_loss_tab()
         self._build_power_tab()
+        self._build_meter_tab()
         self._build_image_tab()
         self._build_log_tab()
 
@@ -302,6 +303,23 @@ class Studio:
         self.loss_summary = tk.StringVar(value="Add a  .losses  line to the netlist (e.g.  .losses in=Vin out=Rload) "
                                                "and give switches eon= / eoff= energies to get a loss report.")
         ttk.Label(tab, textvariable=self.loss_summary, padding=6, wraplength=700, justify="left").pack(fill="x")
+
+    def _build_meter_tab(self):
+        tab = self.tab_meters = ttk.Frame(self.nb)
+        self.nb.add(tab, text="Meters")
+        self.meter_text = tk.Text(tab, wrap="none", font=self.mono, state="disabled")
+        ys = ttk.Scrollbar(tab, orient="vertical", command=self.meter_text.yview)
+        self.meter_text.configure(yscrollcommand=ys.set)
+        ys.pack(side="right", fill="y")
+        self.meter_text.pack(fill="both", expand=True)
+        self._set_meter_text(".meter lines (voltmeter, ammeter, wattmeter, analyzer, scope, spectrum, energy, "
+                             "indicator, gauge, logger) show their readings here after a run.")
+
+    def _set_meter_text(self, text):
+        self.meter_text.configure(state="normal")
+        self.meter_text.delete("1.0", "end")
+        self.meter_text.insert("1.0", text)
+        self.meter_text.configure(state="disabled")
 
     def _build_power_tab(self):
         tab = self.tab_power = ttk.Frame(self.nb)
@@ -622,6 +640,8 @@ class Studio:
         for k, v in (res.get("measures") or {}).items():
             if v is not None:
                 self.log_write(f"  {k} = {_fmt(v)}\n")
+        self._set_meter_text("\n\n".join(m["text"] for m in res.get("meters") or [])
+                             or "(no .meter lines in this netlist)")
         self.measure_var.set("\n".join(f"{k} = {_fmt(v) if v is not None else 'error'}"
                                         for k, v in (res.get("measures") or {}).items()))
         # waveforms

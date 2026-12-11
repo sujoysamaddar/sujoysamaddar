@@ -120,6 +120,14 @@ def simulate_netlist(text, max_points=4000):
                                                  nl.losses["output"] or None).to_dict()
             except Exception as exc:                  # a wrong name must not lose the waveforms
                 warnings.append(f".losses: {exc}")
+        if nl.meters:
+            from .instruments import read_all
+            readings, meter_warns = read_all(res.last(nl.window) if nl.window else res, nl.meters)
+            out["meters"] = [{"name": r.name, "kind": r.kind, "text": r.text,
+                              "values": {k: v for k, v in r.values.items()
+                                         if isinstance(v, (int, float, bool, str)) or v is None}}
+                             for r in readings]
+            warnings.extend(meter_warns)
         if nl.measures:
             from .measures import measure as _measure
             mres = res.last(nl.window) if nl.window else res

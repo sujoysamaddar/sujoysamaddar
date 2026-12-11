@@ -50,6 +50,7 @@ Directives:
     .ac dec|oct|lin n fstart fstop (AC small-signal analysis)
     .plot sig1 sig2,sig3 ...       (comma = overlay in the same subplot)
     .measure mean|rms|max|min|pp|thd signal [f0]
+    .meter voltmeter|ammeter|wattmeter|analyzer|scope|spectrum|energy|indicator|gauge|logger NAME ...
     .window duration               (measure over the last `duration` seconds)
     .param name=value              (use {name} anywhere later)
     .end
@@ -109,8 +110,10 @@ BLOCK_TYPES = {
 
 
 class Netlist:
-    def __init__(self, circuit, tran=None, plots=None, measures=None, analyses=None, warnings=None, losses=None):
+    def __init__(self, circuit, tran=None, plots=None, measures=None, analyses=None, warnings=None, losses=None,
+                 meters=None):
         self.circuit = circuit
+        self.meters = meters or []       # token lists from '.meter kind name signals... key=value' (see instruments.py)
         self.losses = losses             # None, or {"devices": [...], "input": [...], "output": [...]} from '.losses'
         self.warnings = warnings or []   # suspicious but legal input (e.g. '1M' = milli)
         self.tran = tran or {}
@@ -263,7 +266,7 @@ def parse(text, title=None, _subckts=None):
     params = {}
     losses = None
     c = Circuit(title or "netlist")
-    tran, plots, measures, analyses, warnings = {}, [], [], [], []
+    tran, plots, measures, analyses, warnings, meters = {}, [], [], [], [], []
     milli = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?M(?!EG)[a-zA-Z]*$")
 
     def subst(s):
@@ -326,6 +329,8 @@ def parse(text, title=None, _subckts=None):
                     tran["_window"] = parse_value(tok[1])
                 elif d == ".measure":
                     measures.append(tok[1:])
+                elif d == ".meter":
+                    meters.append(tok[1:])
                 elif d == ".title":
                     c.title = " ".join(tok[1:])
                 elif d == ".end":
@@ -427,7 +432,7 @@ def parse(text, title=None, _subckts=None):
                 raise ValueError(f"unknown element type {head!r}")
         except (IndexError, KeyError, ValueError, TypeError) as exc:
             raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
-    return Netlist(c, tran, plots, measures, analyses, warnings, losses)
+    return Netlist(c, tran, plots, measures, analyses, warnings, losses, meters=meters)
 
 
 def _split_overlay(group):

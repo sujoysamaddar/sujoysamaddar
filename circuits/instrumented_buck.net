@@ -1,0 +1,26 @@
+* Buck converter with a full set of virtual instruments (.meter)
+Vin in 0 48
+S1 in sw g
+D1 0 sw
+L1 sw out 100u
+C1 out 0 220u
+Rload out 0 6
+Rshunt sw 0 1e9
+* drive: 25 kHz PWM, 25 % duty (0.25 -> 12 V)
+B1 CONST duty value=0.25
+B2 PWM g duty freq=25k
+.tran 0.2u 8m
+.window 2m
+.plot V(out) I(L1)
+.measure mean V(out)
+.meter voltmeter VM V(out)
+.meter ammeter AM I(L1) ac
+.meter wattmeter WM V(out) I(Rload)
+.meter analyzer PA V(out) I(Rload) f0=25k
+.meter scope SC V(out)
+.meter spectrum SA V(out) f0=25k h=12
+.meter energy EN Rload
+.meter indicator LED g threshold=0.5
+.meter gauge G1 V(out) min=0 max=24
+.meter logger LG V(out) I(L1) file=instrumented_buck.csv decimate=20
+.end

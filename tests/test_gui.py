@@ -318,3 +318,20 @@ def test_theme_switch_recolours_widgets_and_plots(app):
     light = theme.palette("light")
     assert app.text.cget("background") == light["field"]
     assert app.dark_var.get() is False
+
+
+def test_waveform_hover_cursor_reads_values(app):
+    from matplotlib.backend_bases import MouseEvent
+    app.run_netlist()
+    _pump(app, lambda: app.result is not None and not app.busy)
+    app.canvas_w.draw()
+    ax = app.fig_w.axes[0]
+    t = app.result["tran"]["t"]
+    xd, yd = ax.transData.transform((t[len(t) // 2], 5.0))
+    app.canvas_w.callbacks.process("motion_notify_event", MouseEvent("motion_notify_event", app.canvas_w, xd, yd))
+    cross = app.fig_w._openpe_crosshair
+    assert cross.note is not None and len(cross.vlines) == len(app.fig_w.axes)
+    text = cross.note.get_text()
+    assert "V(b)" in text and "ms" in text                    # the time and the curve's value at that time
+    app.canvas_w.callbacks.process("figure_leave_event", type("E", (), {})())
+    assert cross.note is None

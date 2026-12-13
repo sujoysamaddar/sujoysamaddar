@@ -319,6 +319,20 @@ local server, which binds to `127.0.0.1` and only parses netlists.
 ---
 
 
+**Current and voltage direction.**  After a run, the **⇢ Flow** overlay marks the simulated circuit:
+animated arrows show the direction of conventional current through every part (the speed follows the
+magnitude), red **+** and blue **−** badges mark the higher and lower terminal, and the current is labelled
+(**I**, **I + V** or none, from the box in the control bar).  A part that carries only ripple or AC shows a
+double-headed `~rms` marker.  The overlay normally shows the settled average; **hover a waveform**, drag the
+time slider, or press **▶** to see the instantaneous directions through time (the arrows reverse as the
+current does).  Operating-point runs show the DC directions.
+
+**Charts.**  Waveform charts have gradient fills, min/max envelopes for dense switching data, a tooltip card
+with the value of every trace, and **drag to zoom / double-click to reset**; the time cursor is shared by all
+plots and the schematic.  The same look is used for the figures the Python API saves
+(`Results.plot`, `plot_spectrum`, `plot_bode`, `plot_tcc`): see `openpe.plotstyle` (`set_default("dark")`).
+Studio's plots have a hover cursor that reads every curve at that time.
+
 **Measurement** parts (palette category *Measurement*) are instruments that become `.meter` lines when you run:
 
 | Part | Connects | Generates |
@@ -459,7 +473,7 @@ parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality con
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 214 tests, ~70 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 220 tests, ~80 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -675,6 +689,8 @@ openpe/
   changes.py     value changes: Circuit.at / set_value and the .change directive
   eseries.py     standard component values (E6 ... E96): nearest / step
   netlist.py     text netlist parser
+  plotstyle.py   modern matplotlib look (light / dark) used by every saved figure
+  theme.py       OpenPE Studio themes (light / dark)
   instruments.py virtual meters and output devices (voltmeter ... logger), read from Results
   power/         ETAP-style power-system studies: load flow, short circuit, protection, arc flash, motor starting,
                  stability, harmonics, dispatch / reliability / cables, one-line diagram, .psys files

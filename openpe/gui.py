@@ -62,6 +62,89 @@ def _fmt(v, unit=""):
     return EngFormatter(unit=unit, places=4)(v) if v is not None else "-"
 
 
+class _Crosshair:
+    """Hover cursor for a figure: a dashed vertical line through every stacked axes and a small readout of each
+    curve's value at that x.  It is drawn with blitting, so moving the mouse never redraws the (large) plot."""
+
+    def __init__(self, fig, canvas, palette):
+        self.fig, self.canvas, self.palette = fig, canvas, palette        # palette: callable returning the colour dict
+        self.bg = None
+        self.vlines, self.note, self.note_ax = [], None, None
+        canvas.mpl_connect("draw_event", self._on_draw)
+        canvas.mpl_connect("motion_notify_event", self._on_move)
+        canvas.mpl_connect("figure_leave_event", lambda e: self._hide())
+        fig._openpe_crosshair = self                                      # the callbacks only keep weak references
+
+    @staticmethod
+    def _curves(ax):
+        return [ln for ln in ax.lines if not str(ln.get_label()).startswith("_") and len(ln.get_xdata()) > 1]
+
+    def _drop(self):
+        for a in self.vlines + ([self.note] if self.note is not None else []):
+            try:
+                a.remove()
+            except (ValueError, NotImplementedError, AttributeError):
+                pass
+        self.vlines, self.note, self.note_ax = [], None, None
+
+    def _on_draw(self, _event):
+        self._drop()
+        self.bg = self.canvas.copy_from_bbox(self.fig.bbox)
+
+    def _hide(self):
+        if self.vlines or self.note is not None:
+            self._drop()
+            if self.bg is not None:
+                self.canvas.restore_region(self.bg)
+                self.canvas.blit(self.fig.bbox)
+
+    def _on_move(self, event):
+        axes = [a for a in self.fig.axes if self._curves(a)]
+        if event.inaxes is None or event.xdata is None or self.bg is None or event.inaxes not in axes:
+            return self._hide()
+        import numpy as np
+        from matplotlib.lines import Line2D
+        p = self.palette()
+        ax, x = event.inaxes, float(event.xdata)
+        if len(self.vlines) != len(axes):
+            self._drop()
+            for a in axes:
+                ln = Line2D([0, 0], [0, 1], transform=a.get_xaxis_transform(), color=p["muted"], lw=1, ls=(0, (3, 3)),
+                            animated=True)
+                self.fig.add_artist(ln)
+                self.vlines.append(ln)
+        xunit = getattr(axes[-1].xaxis.get_major_formatter(), "unit", "")
+        rows = [f"{_fmt(x, xunit)}"]
+        for a in axes:
+            yunit = getattr(a.yaxis.get_major_formatter(), "unit", "")
+            for ln in self._curves(a):
+                xd, yd = np.asarray(ln.get_xdata(), float), np.asarray(ln.get_ydata(), float)
+                k = int(np.clip(np.searchsorted(xd, x), 1, len(xd) - 1))
+                k = k if abs(xd[k] - x) < abs(xd[k - 1] - x) else k - 1
+                rows.append(f"{ln.get_label()}  {_fmt(float(yd[k]), yunit)}")
+        for ln in self.vlines:
+            ln.set_xdata([x, x])
+        if self.note is None or self.note_ax is not ax:
+            if self.note is not None:
+                self.note.remove()
+            self.note = ax.annotate("", xy=(x, 1), xycoords=("data", "axes fraction"), xytext=(10, -8),
+                                    textcoords="offset points", va="top", ha="left", fontsize=8, animated=True,
+                                    bbox={"boxstyle": "round,pad=0.45", "fc": p["plot_bg"], "ec": p["border"]},
+                                    color=p["plot_fg"], zorder=10)
+            self.note_ax = ax
+        left, right = ax.get_xlim()
+        flip = (x - left) / ((right - left) or 1.0) > 0.7                  # near the right edge: put the card on the left
+        self.note.set_ha("right" if flip else "left")
+        self.note.xyann = (-10 if flip else 10, -8)
+        self.note.xy = (x, 1)
+        self.note.set_text("\n".join(rows))
+        self.canvas.restore_region(self.bg)
+        for ln in self.vlines:
+            self.fig.draw_artist(ln)
+        self.note_ax.draw_artist(self.note)
+        self.canvas.blit(self.fig.bbox)
+
+
 class Studio:
     def __init__(self, root, path=None):
         self.root = root
@@ -295,6 +378,7 @@ class Studio:
         tb.pack(side="bottom", fill="x")
         canvas.get_tk_widget().pack(fill="both", expand=True)
         fig.text(0.5, 0.5, "Run a simulation to see results here", ha="center", va="center", color="gray")
+        _Crosshair(fig, canvas, lambda: _theme.palette(self.theme_name))
         canvas.draw_idle()
         return fig, canvas
 

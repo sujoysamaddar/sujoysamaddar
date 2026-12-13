@@ -9,21 +9,21 @@
   --bg: #f4f5f7; --panel: #ffffff; --ink: #1d2330; --muted: #6b7280; --line: #d9dde4;
   --accent: #2563eb; --accent-ink: #ffffff; --wire: #0f766e; --sel: #d97706; --grid: #dfe3e9;
   --sig: #7c3aed; --err: #dc2626; --ok: #15803d; --comp: #1f2937; --hover: #eef2ff; --pin: #9ca3af;
-  --canvas: #fbfbfc;
+  --canvas: #fbfbfc; --cur: #f59e0b; --cur-ink: #b45309;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #121418; --panel: #1b1f26; --ink: #e5e7eb; --muted: #9aa3af; --line: #2e343e;
     --accent: #60a5fa; --accent-ink: #0b1220; --wire: #2dd4bf; --sel: #fbbf24; --grid: #222731;
     --sig: #a78bfa; --err: #f87171; --ok: #4ade80; --comp: #e5e7eb; --hover: #1f2a44; --pin: #6b7280;
-    --canvas: #15181d;
+    --canvas: #15181d; --cur: #fbbf24; --cur-ink: #fcd34d;
   }
 }
 :root[data-theme="dark"] {
   --bg: #121418; --panel: #1b1f26; --ink: #e5e7eb; --muted: #9aa3af; --line: #2e343e;
   --accent: #60a5fa; --accent-ink: #0b1220; --wire: #2dd4bf; --sel: #fbbf24; --grid: #222731;
   --sig: #a78bfa; --err: #f87171; --ok: #4ade80; --comp: #e5e7eb; --hover: #1f2a44; --pin: #6b7280;
-  --canvas: #15181d;
+  --canvas: #15181d; --cur: #fbbf24; --cur-ink: #fcd34d;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
@@ -111,6 +111,27 @@ svg .lbl { fill: var(--ink); font-size: 11px; }
 svg .val { fill: var(--muted); font-size: 10px; }
 svg .oplbl { fill: var(--ok); font-size: 10px; font-weight: 600; }
 svg .box { fill: rgba(37, 99, 235, .08); stroke: var(--accent); stroke-dasharray: 4 3; }
+svg .flow .flowline { stroke: var(--cur); stroke-width: 2.4; stroke-linecap: round; fill: none; stroke-dasharray: 2 7;
+  animation: flowdash linear infinite; }
+svg .flow .flowline.ac { stroke-dasharray: 1 5; animation: none; opacity: .7; }
+svg .flow .farrow { fill: var(--cur); }
+svg .flow .ftxt { font: 600 10.5px system-ui, sans-serif; fill: var(--ink); paint-order: stroke; stroke: var(--canvas); stroke-width: 3.2px; stroke-linejoin: round; }
+svg .flow .ftxt.i { fill: var(--cur-ink); }
+svg .flow .ftxt.v { fill: var(--muted); font-weight: 500; }
+svg .flow .pol.p { fill: #ef4444; } svg .flow .pol.n { fill: #3b82f6; }
+svg .flow .polt { fill: #fff; font: 700 9px system-ui, sans-serif; }
+@keyframes flowdash { to { stroke-dashoffset: -9; } }
+@media (prefers-reduced-motion: reduce) { svg .flow .flowline { animation: none; } }
+#flowbar { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 8px; align-items: center; z-index: 5;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px; font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .12); color: var(--muted); max-width: calc(100% - 24px); flex-wrap: wrap; }
+#flowbar[hidden], #flowCtl[hidden] { display: none; }
+#flowCtl { display: flex; gap: 6px; align-items: center; }
+#flowT { width: 160px; }
+#flowbar select { width: auto; padding: 2px 6px; }
+#flowTime { min-width: 92px; font-variant-numeric: tabular-nums; color: var(--ink); }
+#flowbar .pp { color: #ef4444; } #flowbar .pn { color: #3b82f6; } #flowbar .pc { color: var(--cur-ink); }
+.plot { touch-action: pan-y; cursor: crosshair; }
 @media (max-width: 760px) {
   #app { grid-template-columns: 1fr; grid-template-rows: auto 120px 1fr auto auto var(--bottom-h, 200px);
     grid-template-areas: "top" "pal" "canvas" "props" "status" "bottom"; }
@@ -143,6 +164,7 @@ svg .box { fill: rgba(37, 99, 235, .08); stroke: var(--accent); stroke-dasharray
     <button class="btn" id="bStd" title="Snap resistor, capacitor and inductor values to the chosen standard series (the selection, or everything if nothing is selected)">Std values</button>
     <select class="btn" id="bSeries" title="Standard series"><option>E6</option><option>E12</option><option selected>E24</option><option>E48</option><option>E96</option></select>
     <button class="btn" id="bAuto" title="Re-run the simulation automatically after every change">Auto-run</button>
+    <button class="btn" id="bFlow" title="Show current direction (arrows) and voltage polarity (+ / −) on the circuit after a run">⇢ Flow</button>
     <button class="btn primary" id="bRun" title="Run simulation (F5 / Ctrl+Enter)">▶ Run</button>
     <span class="sep"></span>
     <button class="btn" id="bTheme" title="Toggle light/dark">◐</button>
@@ -157,6 +179,16 @@ svg .box { fill: rgba(37, 99, 235, .08); stroke: var(--accent); stroke-dasharray
   <div id="canvasWrap">
     <svg id="svg" tabindex="0" aria-label="Schematic canvas"></svg>
     <div id="tip"></div>
+    <div id="flowbar" hidden>
+      <span id="flowCtl" hidden>
+        <button class="btn" id="bPlay" title="Play the simulation through time">▶</button>
+        <input type="range" id="flowT" min="0" max="299" value="0" step="1" title="Time cursor: arrows and polarity show the instantaneous values (hovering a waveform does the same)">
+        <button class="btn" id="bMean" title="Back to the settled average">avg</button>
+      </span>
+      <span id="flowTime"></span>
+      <select class="btn" id="flowLbl" title="Numbers shown next to each part"><option value="i">I</option><option value="iv">I + V</option><option value="off">no numbers</option></select>
+      <span><b class="pc">→</b> current (conventional) · <b class="pp">+</b> higher / <b class="pn">−</b> lower potential</span>
+    </div>
     <div id="tuner" hidden>
       <div class="th"><b id="tuTitle"></b><button class="btn" id="tuClose" title="Close (Esc)">×</button></div>
       <select id="tuProp" style="width:100%"></select>
@@ -517,7 +549,7 @@ function scheduleAutoRun() {
   }, 400);
 }
 function changed(label) {
-  netCache = null; opAnnot = null;
+  netCache = null; opAnnot = null; flowData = null; flowUi();
   scheduleAutoRun();
   try { localStorage.setItem("openpe-schematic", lastSnap); } catch (e) { /* storage unavailable */ }
   render(); renderProps(); updateButtons();
@@ -839,6 +871,7 @@ function render() {
       s += `<text class="oplbl" x="${p.x + 4}" y="${p.y - 5}">${fmtEng(opAnnot[n], "V")}</text>`;
     }
   }
+  if (flowOn && flowData) s += flowMarkup();
   // transient overlays
   if (mode.t === "place" && !mode.hidden) {
     const g = makeGhost();
@@ -859,6 +892,130 @@ function render() {
   $("#stInfo").textContent = `${nc} part${nc === 1 ? "" : "s"}, ${nw} wire${nw === 1 ? "" : "s"}, ${nets.names.size} net${nets.names.size === 1 ? "" : "s"}` +
     (sel.size ? ` · ${sel.size} selected` : "");
 }
+
+
+// ===================================================================
+// Current direction and voltage polarity ("Flow")
+// ===================================================================
+let flowOn = true, flowData = null, flowRaf = 0, flowPlaying = false, flowStart = 0;
+try { flowOn = localStorage.getItem("openpe-flow") !== "off"; } catch (e) { /* ignore */ }
+let flowLabels = "i";
+try { flowLabels = localStorage.getItem("openpe-flow-labels") || "i"; } catch (e) { /* ignore */ }
+let cursorHover = null, cursorSlider = null;                 // time cursor (s): from a waveform plot / from the slider
+const effectiveCursor = () => (cursorHover !== null ? cursorHover : cursorSlider);
+function scheduleFlowRender() { if (!flowRaf) flowRaf = requestAnimationFrame(() => { flowRaf = 0; render(); }); }
+function cursorChanged() { redrawPlots(); updateFlowTime(); if (flowOn && flowData) scheduleFlowRender(); }
+function flowStats(D) {
+  if (D._imax === undefined) {
+    let im = 0, vm = 0;
+    for (const e of Object.values(D.elements)) { im = Math.max(im, e.i_rms || 0); vm = Math.max(vm, e.v_rms || 0); }
+    D._imax = im; D._vmax = vm;
+  }
+  return D;
+}
+function flowIdx(D, t) {
+  const ts = D.t;
+  if (t === null || t === undefined || ts.length < 2) return -1;
+  let lo = 0, hi = ts.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ts[m] < t) lo = m; else hi = m; }
+  return Math.abs(ts[lo] - t) <= Math.abs(ts[hi] - t) ? lo : hi;
+}
+function flowMarkup() {
+  const D = flowStats(flowData), idx = flowIdx(D, effectiveCursor()), inst = idx >= 0;
+  const iThr = 1e-4 * D._imax, vThr = 1e-4 * D._vmax;
+  let s = '<g class="flow" pointer-events="none">';
+  for (const c of doc.comps) {
+    const T = TYPES[c.type];
+    if (T.pins.length < 2 || T.pins[0].k !== "p" || T.pins[1].k !== "p") continue;
+    const N = T.pins.map((p, i) => pinNetName(c, i));
+    let name;
+    try { name = String(T.emit(c, N, c.props)[0]).split(/\s+/)[0]; } catch (err) { continue; }
+    const e = D.elements[name];
+    if (!e || N[0] === N[1]) continue;
+    const sg = e.nodes[0] === N[0] && e.nodes[1] === N[1] ? 1 : e.nodes[0] === N[1] && e.nodes[1] === N[0] ? -1 : 0;
+    if (!sg) continue;
+    const ps = pinsOf(c), A = ps[0], B = ps[1];
+    const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+    let dx = B.x - A.x, dy = B.y - A.y;
+    const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
+    const nx = -dy, ny = dx;
+    const iv = sg * (inst ? e.i[idx] : e.i_mean), vv = sg * (inst ? e.v[idx] : e.v_mean);
+    const acI = !inst && e.i_rms > iThr && Math.abs(e.i_mean) < 0.25 * e.i_rms;
+    const acV = !inst && e.v_rms > vThr && Math.abs(e.v_mean) < 0.25 * e.v_rms;
+    const off = 13, ox = nx * off, oy = ny * off, hx0 = mx + ox, hy0 = my + oy;
+    const head = (ux, uy, px, py) => `<polygon class="farrow" points="${px + ux * 7},${py + uy * 7} ${px - ux * 4 + uy * 4.5},${py - uy * 4 - ux * 4.5} ${px - ux * 4 - uy * 4.5},${py - uy * 4 + ux * 4.5}"/>`;
+    if (acI) {                                    // alternating: double-headed marker
+      s += `<line class="flowline ac" x1="${A.x + ox}" y1="${A.y + oy}" x2="${B.x + ox}" y2="${B.y + oy}"/>` +
+        head(dx, dy, hx0 + dx * 8, hy0 + dy * 8) + head(-dx, -dy, hx0 - dx * 8, hy0 - dy * 8);
+    } else if (Math.abs(iv) > iThr) {
+      const fwd = iv >= 0, ux = fwd ? dx : -dx, uy = fwd ? dy : -dy;
+      const [sx, sy, ex, ey] = fwd ? [A.x, A.y, B.x, B.y] : [B.x, B.y, A.x, A.y];
+      const dur = (2.6 - 2.1 * Math.min(1, Math.sqrt(Math.abs(iv) / (D._imax || 1)))).toFixed(2);
+      s += `<line class="flowline" x1="${sx + ox}" y1="${sy + oy}" x2="${ex + ox}" y2="${ey + oy}" style="animation-duration:${dur}s"/>` +
+        head(ux, uy, hx0, hy0);
+    }
+    const tx = mx + nx * (off + 14), ty = my + ny * (off + 14) + (Math.abs(nx) < 0.5 ? 6 : 0);
+    const anchor = nx < -0.5 ? "end" : nx > 0.5 ? "start" : "middle";
+    if (flowLabels !== "off")
+      s += `<text class="ftxt i" x="${tx}" y="${ty}" text-anchor="${anchor}">${acI ? "~" + fmtEng(e.i_rms, "A") : fmtEng(Math.abs(iv), "A")}</text>`;
+    if (flowLabels === "iv")
+      s += `<text class="ftxt v" x="${tx}" y="${ty + 11}" text-anchor="${anchor}">${acV ? "~" + fmtEng(e.v_rms, "V") : fmtEng(Math.abs(vv), "V")}</text>`;
+    if (!acV && Math.abs(vv) > vThr) {            // polarity badges on the two terminals
+      for (const [P, plus] of [[A, vv > 0], [B, vv < 0]]) {
+        const ix = (mx - P.x) / (len / 2), iy = (my - P.y) / (len / 2);
+        const bx = P.x + ix * 11 - nx * 9, by = P.y + iy * 11 - ny * 9;
+        s += `<circle class="pol ${plus ? "p" : "n"}" cx="${bx}" cy="${by}" r="5"/><text class="polt" x="${bx}" y="${by + 3.2}" text-anchor="middle">${plus ? "+" : "−"}</text>`;
+      }
+    }
+  }
+  return s + "</g>";
+}
+function updateFlowTime() {
+  if (!flowData) return;
+  const t = effectiveCursor();
+  $("#flowTime").textContent = t === null ? "settled average" : "t = " + fmtEng(t, "s");
+  const i = flowIdx(flowData, cursorSlider);
+  if (i >= 0 && document.activeElement !== $("#flowT")) $("#flowT").value = i;
+}
+function flowUi() {
+  const has = flowOn && !!flowData;
+  $("#bFlow").classList.toggle("on", flowOn);
+  $("#flowbar").hidden = !has;
+  const multi = has && flowData.t.length > 1;
+  $("#flowCtl").hidden = !multi;
+  if (multi) $("#flowT").max = flowData.t.length - 1;
+  $("#bPlay").textContent = flowPlaying ? "⏸" : "▶";
+  $("#flowLbl").value = flowLabels;
+  updateFlowTime();
+}
+function flowPlayTick(now) {
+  if (!flowPlaying || !flowData) return;
+  const N = flowData.t.length, k = Math.min(N - 1, Math.floor(((now - flowStart) % 6000) / 6000 * N));
+  cursorSlider = flowData.t[k]; $("#flowT").value = k; cursorChanged();
+  requestAnimationFrame(flowPlayTick);
+}
+$("#bFlow").onclick = () => {
+  flowOn = !flowOn;
+  try { localStorage.setItem("openpe-flow", flowOn ? "on" : "off"); } catch (e) { /* ignore */ }
+  if (!flowOn) { flowPlaying = false; cursorSlider = null; }
+  if (flowOn && !flowData) setMsg("Run a simulation to see current directions and voltage polarity");
+  flowUi(); cursorChanged(); render();
+};
+$("#bPlay").onclick = () => {
+  flowPlaying = !flowPlaying;
+  if (flowPlaying) { flowStart = performance.now(); requestAnimationFrame(flowPlayTick); }
+  flowUi();
+};
+$("#flowT").addEventListener("input", () => {
+  flowPlaying = false;
+  if (flowData) { cursorSlider = flowData.t[+$("#flowT").value]; flowUi(); cursorChanged(); }
+});
+$("#flowLbl").onchange = () => {
+  flowLabels = $("#flowLbl").value;
+  try { localStorage.setItem("openpe-flow-labels", flowLabels); } catch (e) { /* ignore */ }
+  render();
+};
+$("#bMean").onclick = () => { flowPlaying = false; cursorSlider = null; flowUi(); cursorChanged(); };
 
 // ===================================================================
 // Hit testing
@@ -1683,7 +1840,7 @@ function tunerApply(text, final) {
   if (isNaN(v)) return;
   if (String(c.props[tuner.key]) === text && !final) return;
   c.props[tuner.key] = text;
-  if (final) commit(); else { netCache = null; opAnnot = null; render(); scheduleAutoRun(); }
+  if (final) commit(); else { netCache = null; opAnnot = null; flowData = null; flowUi(); render(); scheduleAutoRun(); }
   tunerInfo();
 }
 function tunerSet(text, final = true) { $("#tuVal").value = text; tunerApply(text, final); }
@@ -1779,6 +1936,7 @@ async function runSim(quiet = false) {
     const res = await resp.json();
     if (!res.ok) throw new Error(res.error);
     lastResults = res;
+    flowData = res.flow || res.flow_op || null; cursorHover = cursorSlider = null; flowPlaying = false; flowUi();
     opAnnot = res.op ? res.op.voltages : null;
     if (opAnnot) opAnnot["0"] = 0;
     messages.push(["ok", `Simulation finished in ${((performance.now() - t0) / 1000).toFixed(2)} s`]);
@@ -1800,6 +1958,7 @@ async function runSim(quiet = false) {
   }
 }
 function renderTab() {
+  plotRegistry.length = 0;
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === curTab));
   const body = $("#tabBody");
   const r = lastResults;
@@ -1862,39 +2021,57 @@ function niceTicks(lo, hi, n = 5) {
   for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) t.push(Math.abs(v) < step * 1e-9 ? 0 : v);
   return t;
 }
+// ---- charts: gradient area fills, min/max envelopes for dense data, a time cursor shared with the schematic,
+// a floating tooltip card, and drag-to-zoom (double-click to reset)
+const plotRegistry = [], zoomState = {};
+function redrawPlots() { for (const p of plotRegistry) p.draw(); }
+const lowerBound = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < v) lo = m + 1; else hi = m; } return lo; };
+function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function addPlot(parent, x, series, opt) {
   const cv = document.createElement("canvas");
   cv.className = "plot"; parent.appendChild(cv);
-  const draw = (hx) => {
+  const key = opt.logx ? "f" : opt.xunit === "s" ? "t" : "x" + (opt.xlabel || "");
+  const fx = opt.logx ? (v) => Math.log10(v) : (v) => v;
+  const xs = x.map(fx);
+  const L = 60, R = 14, T = 28, B = 24;
+  const P = { hx: null, drag: null, dom: null };
+  const draw = () => {
     const dpr = window.devicePixelRatio || 1;
     const W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
     cv.width = W * dpr; cv.height = H * dpr;
-    const g = cv.getContext("2d"); g.scale(dpr, dpr);
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const css = getComputedStyle(document.documentElement);
-    const ink = css.getPropertyValue("--ink").trim(), muted = css.getPropertyValue("--muted").trim(), line = css.getPropertyValue("--line").trim();
+    const ink = css.getPropertyValue("--ink").trim(), muted = css.getPropertyValue("--muted").trim(),
+      line = css.getPropertyValue("--line").trim(), panel = css.getPropertyValue("--panel").trim();
     g.clearRect(0, 0, W, H);
-    const L = 64, R = 12, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
-    const fx = opt.logx ? (v) => Math.log10(v) : (v) => v;
-    const xs = x.map(fx);
-    const x0 = xs[0], x1 = xs[xs.length - 1] === x0 ? x0 + 1 : xs[xs.length - 1];
+    const pw = W - L - R, ph = H - T - B;
+    const full0 = xs[0], full1 = xs[xs.length - 1] === xs[0] ? xs[0] + 1 : xs[xs.length - 1];
+    let x0 = full0, x1 = full1;
+    const z = zoomState[key], zoomed = !!(z && z[1] > z[0] && z[0] < full1 && z[1] > full0);
+    if (zoomed) { x0 = Math.max(full0, z[0]); x1 = Math.min(full1, z[1]); }
+    const a = Math.max(0, lowerBound(xs, x0) - 1), b = Math.min(xs.length - 1, lowerBound(xs, x1));
+    P.dom = { x0, x1, pw };
     let y0 = Infinity, y1 = -Infinity;
-    for (const s of series) for (const v of s.data) if (v !== null) { y0 = Math.min(y0, v); y1 = Math.max(y1, v); }
+    for (const sr of series) for (let i = a; i <= b; i++) { const v = sr.data[i]; if (v !== null) { y0 = Math.min(y0, v); y1 = Math.max(y1, v); } }
     if (!isFinite(y0)) { y0 = -1; y1 = 1; }
     if (y1 - y0 < 1e-12 * Math.max(1, Math.abs(y1))) { y0 -= 1e-3 * Math.max(1, Math.abs(y0)) || 1; y1 += 1e-3 * Math.max(1, Math.abs(y1)) || 1; }
-    const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
+    const pad = (y1 - y0) * 0.08; y0 -= pad; y1 += pad;
     const X = (v) => L + (v - x0) / (x1 - x0) * pw, Y = (v) => T + (1 - (v - y0) / (y1 - y0)) * ph;
     g.font = "11px system-ui, sans-serif"; g.lineWidth = 1;
+    // grid: soft dotted lines; only the left and bottom axes are drawn
     g.strokeStyle = line; g.fillStyle = muted;
-    const yt = niceTicks(y0, y1, 4);
+    g.save(); g.setLineDash([1, 4]);
     g.textAlign = "right"; g.textBaseline = "middle";
-    for (const v of yt) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); g.fillText(fmtEng(v), L - 6, Y(v)); }
+    for (const v of niceTicks(y0, y1, 4)) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); g.fillText(fmtEng(v), L - 8, Y(v)); }
     g.textAlign = "center"; g.textBaseline = "top";
     if (opt.logx) {
-      for (let d = Math.ceil(x0); d <= Math.floor(x1); d++) { g.beginPath(); g.moveTo(X(d), T); g.lineTo(X(d), T + ph); g.stroke(); g.fillText(fmtEng(Math.pow(10, d), opt.xunit), X(d), T + ph + 4); }
+      for (let d = Math.ceil(x0); d <= Math.floor(x1); d++) { g.beginPath(); g.moveTo(X(d), T); g.lineTo(X(d), T + ph); g.stroke(); g.fillText(fmtEng(Math.pow(10, d), opt.xunit), X(d), T + ph + 6); }
     } else {
-      for (const v of niceTicks(x0, x1, 8)) { g.beginPath(); g.moveTo(X(v), T); g.lineTo(X(v), T + ph); g.stroke(); g.fillText(fmtEng(v, opt.xunit), X(v), T + ph + 4); }
+      for (const v of niceTicks(x0, x1, 8)) { g.beginPath(); g.moveTo(X(v), T); g.lineTo(X(v), T + ph); g.stroke(); g.fillText(fmtEng(v, opt.xunit), X(v), T + ph + 6); }
     }
-    g.strokeStyle = muted; g.strokeRect(L, T, pw, ph);
+    g.restore();
+    g.strokeStyle = muted; g.globalAlpha = .5; g.beginPath(); g.moveTo(L, T); g.lineTo(L, T + ph); g.lineTo(L + pw, T + ph); g.stroke(); g.globalAlpha = 1;
     if (opt.marks) {                       // scheduled value changes
       g.save(); g.setLineDash([4, 3]); g.strokeStyle = muted; g.fillStyle = muted; g.font = "10px system-ui, sans-serif";
       for (const m of opt.marks) {
@@ -1905,39 +2082,126 @@ function addPlot(parent, x, series, opt) {
       }
       g.restore();
     }
-    g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
-    for (const s of series) {
-      g.strokeStyle = s.color; g.lineWidth = 1.5; g.beginPath();
-      let pen = false;
-      for (let i = 0; i < xs.length; i++) {
-        const v = s.data[i];
-        if (v === null) { pen = false; continue; }
-        if (!pen) { g.moveTo(X(xs[i]), Y(v)); pen = true; } else g.lineTo(X(xs[i]), Y(v));
+    // traces
+    const dense = b - a + 1 > pw * 2.5;
+    g.save(); g.beginPath(); g.rect(L - 1, T - 2, pw + 2, ph + 4); g.clip();
+    for (const sr of series) {
+      g.lineJoin = "round"; g.lineCap = "round"; g.strokeStyle = sr.color;
+      if (dense) {                                   // min / max envelope per pixel column (keeps switching ripple visible)
+        const cols = Math.max(1, Math.ceil(pw)), mn = new Float64Array(cols).fill(Infinity), mxa = new Float64Array(cols).fill(-Infinity);
+        for (let i = a; i <= b; i++) {
+          const v = sr.data[i]; if (v === null) continue;
+          const c = Math.min(cols - 1, Math.max(0, Math.floor((xs[i] - x0) / (x1 - x0) * pw)));
+          if (v < mn[c]) mn[c] = v; if (v > mxa[c]) mxa[c] = v;
+        }
+        g.lineWidth = 1.2; g.beginPath();
+        for (let c = 0; c < cols; c++) if (mn[c] !== Infinity) { g.moveTo(L + c + .5, Y(mn[c]) + .6); g.lineTo(L + c + .5, Y(mxa[c]) - .6); }
+        g.stroke();
+      } else {
+        g.lineWidth = 1.9; g.beginPath();
+        let pen = false, firstX = null, lastX = null;
+        for (let i = a; i <= b; i++) {
+          const v = sr.data[i];
+          if (v === null) { pen = false; continue; }
+          const px = X(xs[i]);
+          if (!pen) { g.moveTo(px, Y(v)); pen = true; } else g.lineTo(px, Y(v));
+          if (firstX === null) firstX = px; lastX = px;
+        }
+        g.stroke();
+        if (series.length <= 3 && firstX !== null) {   // soft area under the curve
+          const base = Math.min(T + ph, Math.max(T, Y(0)));
+          const grad = g.createLinearGradient(0, T, 0, T + ph);
+          grad.addColorStop(0, sr.color + "38"); grad.addColorStop(1, sr.color + "05");
+          g.lineTo(lastX, base); g.lineTo(firstX, base); g.closePath();
+          g.fillStyle = grad; g.fill();
+        }
       }
-      g.stroke();
     }
     g.restore();
-    // legend + cursor readout
-    g.textAlign = "left"; g.textBaseline = "top";
-    let lx = L + 8;
-    let idx = null;
-    if (hx !== undefined && hx >= L && hx <= L + pw) {
-      const xv = x0 + (hx - L) / pw * (x1 - x0);
+    // legend chips (top left)
+    g.textAlign = "left"; g.textBaseline = "middle";
+    let lx = L;
+    g.font = "600 11px system-ui, sans-serif";
+    for (const sr of series) {
+      const w = g.measureText(sr.name).width;
+      if (lx + w + 26 > L + pw - 150) break;
+      g.fillStyle = sr.color; roundRect(g, lx, T - 17, 9, 9, 3); g.fill();
+      g.fillStyle = ink; g.fillText(sr.name, lx + 14, T - 12);
+      lx += w + 28;
+    }
+    g.font = "10px system-ui, sans-serif"; g.fillStyle = muted; g.textAlign = "right";
+    g.fillText(zoomed ? "zoomed · double-click to reset" : "drag to zoom", L + pw, T - 12);
+    // drag selection
+    if (P.drag) {
+      const sx = Math.max(L, Math.min(L + pw, Math.min(P.drag.x0, P.drag.x1))), ex = Math.max(L, Math.min(L + pw, Math.max(P.drag.x0, P.drag.x1)));
+      g.fillStyle = "rgba(37, 99, 235, .14)"; g.fillRect(sx, T, ex - sx, ph);
+      g.strokeStyle = "#2563eb"; g.lineWidth = 1; g.strokeRect(sx + .5, T + .5, ex - sx, ph - 1);
+    }
+    // cursor: shared time cursor on time plots, local pointer elsewhere
+    let cx = null;
+    if (key === "t") { const t = effectiveCursor(); if (t !== null) cx = t; }
+    else if (P.hx !== null && P.hx >= L && P.hx <= L + pw) cx = x0 + (P.hx - L) / pw * (x1 - x0);
+    if (cx !== null && cx >= x0 && cx <= x1 && !P.drag) {
       let lo = 0, hi = xs.length - 1;
-      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] < xv) lo = m; else hi = m; }
-      idx = Math.abs(xs[lo] - xv) < Math.abs(xs[hi] - xv) ? lo : hi;
-      g.strokeStyle = muted; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(X(xs[idx]), T); g.lineTo(X(xs[idx]), T + ph); g.stroke(); g.setLineDash([]);
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] < cx) lo = m; else hi = m; }
+      const idx = Math.abs(xs[lo] - cx) < Math.abs(xs[hi] - cx) ? lo : hi, px = X(xs[idx]);
+      g.strokeStyle = muted; g.lineWidth = 1; g.globalAlpha = .7; g.beginPath(); g.moveTo(px, T); g.lineTo(px, T + ph); g.stroke(); g.globalAlpha = 1;
+      const rows = [];
+      for (const sr of series) {
+        const v = sr.data[idx]; if (v === null) continue;
+        g.fillStyle = panel; g.strokeStyle = sr.color; g.lineWidth = 2;
+        g.beginPath(); g.arc(px, Y(v), 3.6, 0, 2 * Math.PI); g.fill(); g.stroke();
+        rows.push([sr.color, sr.name, fmtEng(v, opt.yunit)]);
+      }
+      const head = (opt.xlabel ? opt.xlabel + " " : "") + fmtEng(x[idx], opt.xunit);
+      g.font = "11px system-ui, sans-serif";
+      const shown = rows.slice(0, 8);
+      let cw = g.measureText(head).width;
+      for (const r of shown) cw = Math.max(cw, g.measureText(r[1]).width + g.measureText(r[2]).width + 34);
+      cw += 18;
+      const ch = 20 + shown.length * 16 + 4;
+      let bx = px + 12; if (bx + cw > L + pw) bx = px - 12 - cw; if (bx < L) bx = L;
+      const by = T + 6;
+      g.save(); g.shadowColor = "rgba(0,0,0,.18)"; g.shadowBlur = 8; g.shadowOffsetY = 2;
+      g.fillStyle = panel; roundRect(g, bx, by, cw, ch, 7); g.fill(); g.restore();
+      g.strokeStyle = line; g.lineWidth = 1; roundRect(g, bx, by, cw, ch, 7); g.stroke();
+      g.textAlign = "left"; g.textBaseline = "middle"; g.fillStyle = muted; g.fillText(head, bx + 9, by + 11);
+      shown.forEach((r, k) => {
+        const yy = by + 29 + k * 16;
+        g.fillStyle = r[0]; roundRect(g, bx + 9, yy - 4, 8, 8, 2); g.fill();
+        g.fillStyle = ink; g.textAlign = "left"; g.fillText(r[1], bx + 23, yy);
+        g.textAlign = "right"; g.fillText(r[2], bx + cw - 9, yy);
+      });
     }
-    for (const s of series) {
-      const txt = idx === null ? s.name : `${s.name} = ${fmtEng(s.data[idx], opt.yunit)}`;
-      g.fillStyle = s.color; g.fillRect(lx, T + 6, 10, 3);
-      g.fillStyle = ink; g.fillText(txt, lx + 14, T + 2);
-      lx += g.measureText(txt).width + 30;
-    }
-    if (idx !== null) { g.fillStyle = muted; g.textAlign = "right"; g.fillText((opt.xlabel ? opt.xlabel + " " : "") + fmtEng(x[idx], opt.xunit), L + pw - 4, T + 2); }
   };
-  cv.addEventListener("mousemove", (e) => draw(e.offsetX));
-  cv.addEventListener("mouseleave", () => draw());
+  const dataAt = (hx) => { const d = P.dom; return d.x0 + (Math.max(L, Math.min(L + d.pw, hx)) - L) / d.pw * (d.x1 - d.x0); };
+  const inside = (hx) => P.dom && hx >= L && hx <= L + P.dom.pw;
+  cv.addEventListener("pointermove", (e) => {
+    const hx = e.clientX - cv.getBoundingClientRect().left;
+    P.hx = hx;
+    if (P.drag) { P.drag.x1 = hx; draw(); return; }
+    if (key === "t") { const t = inside(hx) ? dataAt(hx) : null; if (t !== cursorHover) { cursorHover = t; cursorChanged(); } }
+    else draw();
+  });
+  cv.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const hx = e.clientX - cv.getBoundingClientRect().left;
+    if (!inside(hx)) return;
+    P.drag = { x0: hx, x1: hx }; cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener("pointerup", (e) => {
+    if (!P.drag) return;
+    const d = P.drag; P.drag = null;
+    if (Math.abs(d.x1 - d.x0) > 8) { const u = dataAt(d.x0), v = dataAt(d.x1); zoomState[key] = [Math.min(u, v), Math.max(u, v)]; redrawPlots(); }
+    else draw();
+  });
+  cv.addEventListener("dblclick", () => { delete zoomState[key]; redrawPlots(); });
+  cv.addEventListener("pointerleave", () => {
+    P.hx = null;
+    if (P.drag) return;
+    if (key === "t" && cursorHover !== null) { cursorHover = null; cursorChanged(); } else draw();
+  });
+  P.draw = draw; plotRegistry.push(P);
   requestAnimationFrame(() => draw());
 }
 // bottom panel resizing
@@ -1947,13 +2211,14 @@ $("#resizer").addEventListener("pointerdown", (e) => {
   const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); renderTab(); };
   window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
 });
-window.addEventListener("resize", () => { render(); });
+window.addEventListener("resize", () => { render(); redrawPlots(); });
 
 // ===================================================================
 // Start-up
 // ===================================================================
 try { const th = localStorage.getItem("openpe-theme"); if (th) document.documentElement.dataset.theme = th; } catch (e) { /* ignore */ }
 buildPalette();
+flowUi();
 let restored = false;
 try {
   const s = localStorage.getItem("openpe-schematic");
@@ -1969,7 +2234,8 @@ setMsg(restored ? "Restored your last session" : "Drag parts from the left onto 
 window.OpenPE = {
   get doc() { return doc; }, TYPES, buildNetlist, computeNets, loadDoc, runSim, placeAt, pinsOf,
   get view() { return view; }, worldToScreen: (x, y) => { const r = svg.getBoundingClientRect(); return [r.left + (x - view.x) * view.k, r.top + (y - view.y) * view.k]; },
-  get results() { return lastResults; }, undo, redo, get selection() { return [...sel]; }, EXAMPLES,
+  get results() { return lastResults; }, get flowData() { return flowData; }, flowMarkup, redrawPlots, plotRegistry, zoomState,
+  setFlow(v) { flowOn = !!v; flowUi(); render(); }, setCursor(t) { cursorSlider = t; cursorChanged(); }, undo, redo, get selection() { return [...sel]; }, EXAMPLES,
   eNearest, eStep, E_TABLES, openTuner, get tunerOpen() { return !!tuner; }, parseVal, fmtSpice,
 };
 </script>

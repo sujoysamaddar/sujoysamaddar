@@ -154,3 +154,22 @@ def test_bundled_instrumented_buck_netlist():
     csv_path = os.path.join(ROOT, "instrumented_buck.csv")
     if os.path.exists(csv_path):
         os.remove(csv_path)
+
+
+def test_plot_style_applies_to_results_plots(tmp_path):
+    from openpe import plotstyle
+    t = np.linspace(0, 1e-3, 500)
+    res = Results(t, {"V(a)": np.sin(2 * math.pi * 2e3 * t), "I(R)": np.cos(2 * math.pi * 2e3 * t)})
+    fig = res.plot("V(a)", ["I(R)"], save=str(tmp_path / "w.png"))
+    ax = fig.axes[0]
+    assert not ax.spines["top"].get_visible() and not ax.spines["right"].get_visible()
+    assert ax.get_lines()[0].get_color() == plotstyle.CURVES[0]
+    assert fig.get_facecolor()[:3] == (1.0, 1.0, 1.0)
+    plotstyle.set_default("dark")
+    try:
+        fig2 = res.plot("V(a)", save=str(tmp_path / "d.png"))
+        assert fig2.get_facecolor()[:3] != (1.0, 1.0, 1.0)
+    finally:
+        plotstyle.set_default("light")
+    assert (tmp_path / "w.png").stat().st_size > 2000
+    assert res.plot_spectrum("V(a)", 2e3, cycles=2, save=str(tmp_path / "s.png")) is not None

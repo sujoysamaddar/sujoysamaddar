@@ -59,8 +59,6 @@ PALETTES = {
     },
 }
 
-# colour cycle for curves: readable on both backgrounds
-CURVES = ["#2563eb", "#dc2626", "#15803d", "#d97706", "#7c3aed", "#0f766e", "#db2777", "#475569"]
 
 
 def palette(name):
@@ -69,19 +67,8 @@ def palette(name):
 
 def mpl_rc(name):
     """matplotlib rcParams for a palette: applies to every figure and axes created afterwards."""
-    p = palette(name)
-    from cycler import cycler
-    return {
-        "figure.facecolor": p["plot_bg"], "axes.facecolor": p["plot_bg"], "savefig.facecolor": p["plot_bg"],
-        "axes.edgecolor": p["border"], "axes.labelcolor": p["plot_fg"], "axes.titlecolor": p["plot_fg"],
-        "axes.titleweight": "bold", "axes.titlesize": 10, "axes.labelsize": 9,
-        "xtick.color": p["muted"], "ytick.color": p["muted"], "text.color": p["plot_fg"],
-        "axes.grid": True, "grid.color": p["grid"], "grid.linewidth": 0.8, "axes.axisbelow": True,
-        "axes.prop_cycle": cycler(color=CURVES),
-        "axes.spines.top": False, "axes.spines.right": False,
-        "legend.frameon": False, "legend.fontsize": 8,
-        "lines.linewidth": 1.3, "font.size": 9,
-    }
+    from . import plotstyle
+    return plotstyle.rc(name)
 
 
 def style_axes(ax, name):

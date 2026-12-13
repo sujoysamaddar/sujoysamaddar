@@ -19,6 +19,7 @@ import time
 import warnings
 from collections import OrderedDict
 
+from .plotstyle import modern
 import numpy as np
 
 from . import elements as el
@@ -721,6 +722,7 @@ class ACResult:
         k = int(np.argmax(m))
         return float(self.freq[k]), float(m[k])
 
+    @modern
     def plot(self, *outs, ref=None, title=None, save=None, show=False):
         fig, (a1, a2) = _subplots(show, 2, 1, sharex=True, figsize=(8, 5.5))
         for o in outs:

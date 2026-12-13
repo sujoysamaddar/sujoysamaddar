@@ -62,6 +62,46 @@ def _clean(a):
     return out
 
 
+def _flow_tran(res, window, max_points=300):
+    """Per-element current and voltage across (decimated series plus mean / rms over the settled window):
+    the editor draws current arrows and voltage polarity from it.  Current is positive from the element's
+    first node to its second."""
+    nodes = res.meta.get("element_nodes", {})
+    n = len(res.t)
+    idx = np.unique(np.linspace(0, n - 1, min(max_points, n)).astype(int))
+    elems = {}
+    for name, nn in nodes.items():
+        key = f"I({name})"
+        if key not in res.data or len(nn) < 2:
+            continue
+        try:
+            v_all, w_v = res.voltage_across(name), window.voltage_across(name)
+        except Exception:
+            continue
+        i_all, w_i = res.data[key], window.data[key]
+        elems[name] = {"nodes": [str(nn[0]), str(nn[1])], "i": _clean(i_all[idx]), "v": _clean(v_all[idx]),
+                       "i_mean": float(np.mean(w_i)), "i_rms": float(np.sqrt(np.mean(w_i ** 2))),
+                       "v_mean": float(np.mean(w_v)), "v_rms": float(np.sqrt(np.mean(w_v ** 2)))}
+    return {"t": _clean(res.t[idx]), "elements": elems}
+
+
+def _flow_op(nl, op):
+    """Same shape for a DC operating point: one time sample."""
+    elems = {}
+    for e in getattr(nl.circuit, "elements", []):
+        key = f"I({e.name})"
+        nn = getattr(e, "nodes", ())
+        if key not in op.probes or len(nn) < 2:
+            continue
+        va, vb = (0.0 if str(x) in ("0", "gnd", "GND") else op.voltages.get(str(x)) for x in nn[:2])
+        if va is None or vb is None:
+            continue
+        i, v = float(op.probes[key]), float(va - vb)
+        elems[e.name] = {"nodes": [str(nn[0]), str(nn[1])], "i": [i], "v": [v],
+                         "i_mean": i, "i_rms": abs(i), "v_mean": v, "v_rms": abs(v)}
+    return {"t": [0.0], "elements": elems}
+
+
 def simulate_netlist(text, max_points=4000):
     """Run all analyses of a netlist and return a JSON-serialisable dict."""
     from . import __version__
@@ -84,6 +124,7 @@ def simulate_netlist(text, max_points=4000):
         if a[0] == "op":
             op = nl.op()
             out["op"] = {"voltages": op.voltages, "probes": op.probes}
+            out["flow_op"] = _flow_op(nl, op)
         elif a[0] == "dc":
             r = nl.dc()
             names = plotted(r, [k for k in r.names if k.startswith("V(")][:8])
@@ -111,6 +152,7 @@ def simulate_netlist(text, max_points=4000):
         names = plotted(res, [n for n in res.names if n.startswith("V(")][:8])
         t, sig = _decimate(res.t, {n: res[n] for n in names}, max_points)
         stats = dict(res.meta["stats"])
+        out["flow"] = _flow_tran(res, res.last(nl.window) if nl.window else res.window(res.t[-1] * 0.5))
         out["tran"] = {"t": _clean(t), "signals": {n: _clean(v) for n, v in sig.items()},
                        "stats": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in stats.items()}}
         if nl.losses is not None:

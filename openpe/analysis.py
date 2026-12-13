@@ -5,6 +5,7 @@ import itertools
 import math
 from concurrent.futures import ProcessPoolExecutor
 
+from .plotstyle import modern
 import numpy as np
 
 from .control import SineWave
@@ -88,6 +89,7 @@ def ac_sweep(build, freqs, measure, perturb="ac_pert", amplitude=0.01, dt=1e-6,
     return {k: np.array(v) for k, v in out.items()}
 
 
+@modern
 def plot_bode(resp, title="Frequency response", save=None, show=False, analytic=None):
     """Bode plot of an ac_sweep() result. ``analytic`` may be a dict of the
     same form to overlay (e.g. from a transfer-function model)."""

@@ -14,6 +14,7 @@ published curve data (``CurvePoints``).
 import math
 from dataclasses import dataclass
 
+from ..plotstyle import modern
 import numpy as np
 
 from .system import PowerSystemError
@@ -157,6 +158,7 @@ def coordination_study(devices, i_min, i_max, cti=0.3):
     return [check_coordination(d, u, i_min, i_max, cti) for d, u in zip(devices, devices[1:])]
 
 
+@modern
 def plot_tcc(devices, i_range=(10.0, 1e5), faults=None, t_range=(0.01, 1000.0), title="Time-current curves",
              save=None, show=False):
     """Log-log time-current plot of devices, with vertical markers for fault currents ({label: amps})."""

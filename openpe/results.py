@@ -6,6 +6,8 @@ import math
 
 import numpy as np
 
+from .plotstyle import modern, soft_fill
+
 
 class Results:
     def __init__(self, t, data, meta=None):
@@ -226,6 +228,7 @@ class Results:
             for k in range(len(self.t)):
                 w.writerow([f"{self.t[k]:.9g}"] + [f"{c[k]:.9g}" for c in cols])
 
+    @modern
     def plot(self, *groups, title=None, save=None, show=False, xlim=None, figsize=None):
         """Plot waveforms, one subplot per group.
 
@@ -243,10 +246,11 @@ class Results:
         else:
             t, unit = _time_scale(self.t)
         for ax, grp in zip(axes[:, 0], groups):
-            for n in grp:
-                ax.plot(t, self[n], label=n, linewidth=1)
-            ax.grid(True, alpha=0.3)
-            ax.legend(loc="upper right", fontsize=8)
+            lines = [ax.plot(t, self[n], label=n)[0] for n in grp]
+            ax.margins(x=0)
+            if len(grp) == 1 and len(t) < 20000:
+                soft_fill(ax, t, self[grp[0]], lines[0].get_color())      # soft tint under a single trace
+            ax.legend(loc="upper right")
         axes[-1, 0].set_xlabel(xlabel or f"time ({unit})")
         if not xlabel:
             scale = {"s": 1, "ms": 1e3, "µs": 1e6}[unit]
@@ -267,17 +271,17 @@ class Results:
         _finish(fig, show)
         return fig
 
+    @modern
     def plot_spectrum(self, name, f0, cycles=1, fmax=None, save=None, show=False, title=None):
         f, a, _ = self.fft(name, f0, cycles)
         if fmax:
             m = f <= fmax
             f, a = f[m], a[m]
         fig, ax = _subplots(show, figsize=(9, 3.2))
-        ax.bar(f, a, width=(f[1] - f[0]) * 0.8)
+        ax.bar(f, a, width=(f[1] - f[0]) * 0.8, color="#2563eb", alpha=0.85)
         ax.set_xlabel("frequency (Hz)")
         ax.set_ylabel("amplitude")
         ax.set_title(title or f"Spectrum of {name}  (THD = {100 * self.thd(name, f0, cycles):.2f} %)")
-        ax.grid(True, alpha=0.3)
         fig.tight_layout()
         if save:
             fig.savefig(save, dpi=120)

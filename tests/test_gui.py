@@ -303,3 +303,35 @@ def test_meters_tab_shows_instrument_readings(app):
     assert "no .meter lines" in app.meter_text.get("1.0", "end")
     if os.path.exists(os.path.join(ROOT, "instrumented_buck.csv")):
         os.remove(os.path.join(ROOT, "instrumented_buck.csv"))
+
+
+def test_theme_switch_recolours_widgets_and_plots(app):
+    from openpe import theme
+    app.set_theme("dark")
+    dark = theme.palette("dark")
+    assert app.text.cget("background") == dark["field"]
+    from tkinter import ttk
+    assert str(ttk.Style(app.root).lookup("TFrame", "background")) == dark["bg"]
+    assert app.fig_w.get_facecolor()[:3] == pytest.approx(tuple(int(dark["plot_bg"][i:i + 2], 16) / 255 for i in (1, 3, 5)), abs=0.01)
+    assert app.dark_var.get() is True
+    app.set_theme("light")
+    light = theme.palette("light")
+    assert app.text.cget("background") == light["field"]
+    assert app.dark_var.get() is False
+
+
+def test_waveform_hover_cursor_reads_values(app):
+    from matplotlib.backend_bases import MouseEvent
+    app.run_netlist()
+    _pump(app, lambda: app.result is not None and not app.busy)
+    app.canvas_w.draw()
+    ax = app.fig_w.axes[0]
+    t = app.result["tran"]["t"]
+    xd, yd = ax.transData.transform((t[len(t) // 2], 5.0))
+    app.canvas_w.callbacks.process("motion_notify_event", MouseEvent("motion_notify_event", app.canvas_w, xd, yd))
+    cross = app.fig_w._openpe_crosshair
+    assert cross.note is not None and len(cross.vlines) == len(app.fig_w.axes)
+    text = cross.note.get_text()
+    assert "V(b)" in text and "ms" in text                    # the time and the curve's value at that time
+    app.canvas_w.callbacks.process("figure_leave_event", type("E", (), {})())
+    assert cross.note is None

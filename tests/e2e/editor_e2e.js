@@ -67,6 +67,60 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     assert(palette.types.includes(t), `palette has ${t}`);
   console.log("palette: Measurement instruments present");
 
+  // ---- 1c. current direction arrows and voltage polarity on the simulated circuit
+  const ov = await page.evaluate(async () => {
+    OpenPE.loadDoc(OpenPE.EXAMPLES["Buck converter (PWM)"]());
+    await OpenPE.runSim();
+    OpenPE.setFlow(true);
+    const q = (sel) => document.querySelectorAll("#svg .flow " + sel).length;
+    const texts = () => [...document.querySelectorAll("#svg .flow .ftxt.i")].map((t) => t.textContent);
+    const avg = { lines: q(".flowline"), heads: q(".farrow"), plus: q(".pol.p"), minus: q(".pol.n"), texts: texts() };
+    const tEnd = OpenPE.flowData.t[OpenPE.flowData.t.length - 1];
+    OpenPE.setCursor(tEnd * 0.31);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const scrub = texts();
+    OpenPE.setCursor(null);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return { avg, scrub, back: texts(), elements: Object.keys(OpenPE.flowData.elements) };
+  });
+  assert(ov.avg.lines >= 4 && ov.avg.heads >= ov.avg.lines, `flow arrows: ${JSON.stringify(ov.avg)}`);   // an alternating element has two heads
+  assert(ov.avg.plus === ov.avg.minus && ov.avg.plus >= 4, `polarity badges: ${JSON.stringify(ov.avg)}`);
+  assert(ov.avg.texts.length >= 4, "current values are labelled");
+  assert(JSON.stringify(ov.scrub) !== JSON.stringify(ov.avg.texts), "scrubbing the time cursor changes the instantaneous currents");
+  assert(JSON.stringify(ov.back) === JSON.stringify(ov.avg.texts), "clearing the cursor returns to the settled average");
+  // direction: the load resistor carries current downwards (from its top node to ground); the source's current is
+  // reversed (negative) because it delivers power
+  const dirs = await page.evaluate(() => {
+    const out = {};
+    for (const c of OpenPE.doc.comps) {
+      const e = OpenPE.flowData.elements[c.props.name];
+      if (e) out[c.props.name] = { i: e.i_mean, nodes: e.nodes };
+    }
+    return out;
+  });
+  assert(dirs.R1.i > 1.5 && dirs.V1.i < 0, `directions ${JSON.stringify(dirs)}`);
+  await page.selectOption("#flowLbl", "iv");
+  const vTexts = await page.evaluate(() => document.querySelectorAll("#svg .flow .ftxt.v").length);
+  assert(vTexts >= 4, "voltage numbers appear with the I + V label option");
+  await page.selectOption("#flowLbl", "i");
+  // waveform charts: drag to zoom, double-click to reset
+  await page.evaluate(() => { document.querySelectorAll(".tab").forEach((t) => t.dataset.tab === "wave" && t.click()); });
+  await page.waitForTimeout(200);
+  const cvb = await page.locator("canvas.plot").first().boundingBox();
+  await page.mouse.move(cvb.x + 150, cvb.y + 60); await page.mouse.down();
+  await page.mouse.move(cvb.x + 420, cvb.y + 60, { steps: 6 }); await page.mouse.up();
+  const zoomed = await page.evaluate(() => Object.keys(OpenPE.zoomState).length);
+  assert(zoomed === 1, "dragging on a chart zooms it");
+  await page.mouse.dblclick(cvb.x + 300, cvb.y + 60);
+  assert(await page.evaluate(() => Object.keys(OpenPE.zoomState).length) === 0, "double-click resets the zoom");
+  await page.mouse.move(cvb.x + 300, cvb.y + 60);                    // hovering a chart drives the schematic's time cursor
+  await page.waitForTimeout(150);
+  assert(await page.evaluate(() => document.querySelector("#flowTime").textContent.startsWith("t = ")), "hover sets the time cursor");
+  await page.evaluate(() => OpenPE.setFlow(false));
+  assert(await page.evaluate(() => document.querySelectorAll("#svg .flow").length) === 0, "flow can be switched off");
+  await page.evaluate(() => OpenPE.setFlow(true));
+  console.log("flow overlay: arrows, polarity, scrub, zoom ok");
+
   // ---- 2. build a voltage divider from scratch with the mouse
   await page.evaluate(() => OpenPE.loadDoc({ comps: [], wires: [], sim: {} }, "blank"));
   await page.evaluate(() => { const v = OpenPE.view; v.x = 0; v.y = 0; v.k = 1; });

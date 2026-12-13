@@ -303,3 +303,18 @@ def test_meters_tab_shows_instrument_readings(app):
     assert "no .meter lines" in app.meter_text.get("1.0", "end")
     if os.path.exists(os.path.join(ROOT, "instrumented_buck.csv")):
         os.remove(os.path.join(ROOT, "instrumented_buck.csv"))
+
+
+def test_theme_switch_recolours_widgets_and_plots(app):
+    from openpe import theme
+    app.set_theme("dark")
+    dark = theme.palette("dark")
+    assert app.text.cget("background") == dark["field"]
+    from tkinter import ttk
+    assert str(ttk.Style(app.root).lookup("TFrame", "background")) == dark["bg"]
+    assert app.fig_w.get_facecolor()[:3] == pytest.approx(tuple(int(dark["plot_bg"][i:i + 2], 16) / 255 for i in (1, 3, 5)), abs=0.01)
+    assert app.dark_var.get() is True
+    app.set_theme("light")
+    light = theme.palette("light")
+    assert app.text.cget("background") == light["field"]
+    assert app.dark_var.get() is False

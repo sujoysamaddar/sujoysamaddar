@@ -37,6 +37,8 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure  # noqa: E402
 from matplotlib.ticker import EngFormatter  # noqa: E402
 
+from . import theme as _theme  # noqa: E402
+
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CIRCUITS = os.path.join(PROJECT, "circuits")
 EXAMPLES = os.path.join(PROJECT, "examples")
@@ -87,11 +89,15 @@ class Studio:
         root.geometry("1440x860")
         root.minsize(900, 560)
         root.protocol("WM_DELETE_WINDOW", self.quit)
+        self.theme_name = "light"
+        self.dark_var = tk.BooleanVar(value=False)
+        _theme.apply(root, self.theme_name)
         self._build_menu()
         self._build_toolbar()
         self._build_body()
+        self._apply_tag_colours()
         self.status = tk.StringVar(value="Ready - open a netlist from the library or press F5 to run")
-        ttk.Label(root, textvariable=self.status, anchor="w", padding=(8, 3)).pack(side="bottom", fill="x")
+        ttk.Label(root, textvariable=self.status, anchor="w", style="Status.TLabel").pack(side="bottom", fill="x")
         root.bind("<F5>", lambda e: self.run_netlist())
         root.bind("<Control-Return>", lambda e: self.run_netlist())
         root.bind("<Control-s>", lambda e: self.save())
@@ -151,6 +157,33 @@ class Studio:
         return self.sim_busy or self.script_busy
 
     # ------------------------------------------------------------------ layout
+    # ------------------------------------------------------------------ theme
+    def _apply_tag_colours(self):
+        p = _theme.palette(self.theme_name)
+        self.text.tag_configure("comment", foreground=p["comment"])
+        self.text.tag_configure("directive", foreground=p["directive"])
+        self.text.tag_configure("block", foreground=p["block"])
+        self.text.tag_configure("elem", foreground=p["elem"])
+        self.log.tag_configure("err", foreground=p["err"])
+        self.log.tag_configure("ok", foreground=p["ok"])
+        self.ptree.tag_configure("changed", foreground=p["warn"])
+
+    def _toggle_theme(self):
+        self.set_theme("dark" if self.dark_var.get() else "light")
+
+    def set_theme(self, name):
+        """Switch between the light and dark palettes, including the plots already on screen."""
+        self.theme_name = "dark" if name == "dark" else "light"
+        self.dark_var.set(self.theme_name == "dark")
+        _theme.apply(self.root, self.theme_name)
+        self._apply_tag_colours()
+        p = _theme.palette(self.theme_name)
+        for fig, canvas in ((self.fig_w, self.canvas_w), (self.fig_ac, self.canvas_ac), (self.fig_dc, self.canvas_dc)):
+            fig.set_facecolor(p["plot_bg"])
+            for ax in fig.axes:
+                _theme.style_axes(ax, self.theme_name)
+            canvas.draw_idle()
+
     def _build_menu(self):
         m = tk.Menu(self.root)
         f = tk.Menu(m, tearoff=False)
@@ -177,6 +210,9 @@ class Studio:
         t.add_command(label="Solve the selected parameter for a target value...", command=self.solve_dialog)
         t.add_command(label="Step-response metrics of the selected signal...", command=self.step_metrics)
         m.add_cascade(label="Tools", menu=t)
+        v = tk.Menu(m, tearoff=False)
+        v.add_checkbutton(label="Dark theme", variable=self.dark_var, command=self._toggle_theme)
+        m.add_cascade(label="View", menu=v)
         h = tk.Menu(m, tearoff=False)
         h.add_command(label="Netlist syntax", command=self.show_syntax)
         h.add_command(label="About", command=self.about)
@@ -189,7 +225,7 @@ class Studio:
         for text, cmd in (("New", self.new), ("Open...", self.open_dialog), ("Save", self.save)):
             ttk.Button(bar, text=text, command=cmd).pack(side="left", padx=2)
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
-        self.run_btn = ttk.Button(bar, text="▶  Run (F5)", command=self.run_netlist)
+        self.run_btn = ttk.Button(bar, text="▶  Run (F5)", command=self.run_netlist, style="Accent.TButton")
         self.run_btn.pack(side="left", padx=2)
         ttk.Button(bar, text="Run example script", command=self.run_selected_script).pack(side="left", padx=2)
         ttk.Button(bar, text="Stop", command=self.stop_script).pack(side="left", padx=2)
@@ -203,13 +239,13 @@ class Studio:
         outer.pack(fill="both", expand=True)
         # library
         lib = ttk.Frame(outer, padding=4)
-        ttk.Label(lib, text="Library", font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
+        ttk.Label(lib, text="Library", style="Heading.TLabel").pack(anchor="w", pady=(0, 2))
         self.tree = ttk.Treeview(lib, show="tree", selectmode="browse")
         self.tree.column("#0", width=210, minwidth=150)
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<Double-1>", self._tree_open)
         self.tree.bind("<Return>", self._tree_open)
-        ttk.Label(lib, text="Double-click: open a netlist\nor run an example script", foreground="gray").pack(anchor="w", pady=4)
+        ttk.Label(lib, text="Double-click: open a netlist\nor run an example script", style="Muted.TLabel").pack(anchor="w", pady=4)
         outer.add(lib, weight=1)
         right = ttk.PanedWindow(outer, orient="vertical")
         outer.add(right, weight=5)
@@ -229,10 +265,10 @@ class Studio:
         xs.grid(row=1, column=0, sticky="ew")
         tf.rowconfigure(0, weight=1)
         tf.columnconfigure(0, weight=1)
-        self.text.tag_configure("comment", foreground="#6b7280")
-        self.text.tag_configure("directive", foreground="#2563eb", font=self.mono_b)
-        self.text.tag_configure("block", foreground="#7c3aed")
-        self.text.tag_configure("elem", foreground="#0f766e", font=self.mono_b)
+        self.text.tag_configure("comment")
+        self.text.tag_configure("directive", font=self.mono_b)
+        self.text.tag_configure("block")
+        self.text.tag_configure("elem", font=self.mono_b)
         self.text.bind("<<Modified>>", self._on_modified)
         right.add(ed, weight=2)
         # results
@@ -417,8 +453,8 @@ class Studio:
         self.log.configure(yscrollcommand=ys.set)
         ys.pack(side="right", fill="y")
         self.log.pack(fill="both", expand=True)
-        self.log.tag_configure("err", foreground="#dc2626")
-        self.log.tag_configure("ok", foreground="#15803d")
+        self.log.tag_configure("err")
+        self.log.tag_configure("ok")
 
     def _fill_library(self):
         self.tree.delete(*self.tree.get_children())
@@ -787,7 +823,7 @@ class Studio:
     def _build_param_panel(self, outer):
         pane = ttk.Frame(outer, padding=4)
         outer.add(pane, weight=2)
-        ttk.Label(pane, text="Design parameters", font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
+        ttk.Label(pane, text="Design parameters", style="Heading.TLabel").pack(anchor="w", pady=(0, 2))
         self.autorun = tk.BooleanVar(value=True)
         ttk.Checkbutton(pane, text="Auto-run after each change", variable=self.autorun).pack(anchor="w")
         self.filter_var = tk.StringVar()
@@ -814,7 +850,7 @@ class Studio:
         tune = ttk.LabelFrame(pane, text="Change value", padding=6)
         tune.pack(fill="x", pady=4)
         self.p_name = tk.StringVar(value="select a parameter")
-        ttk.Label(tune, textvariable=self.p_name, font=("TkDefaultFont", 9, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(tune, textvariable=self.p_name, style="Sub.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
         self.p_value = tk.StringVar()
         self.p_entry = ttk.Entry(tune, textvariable=self.p_value, width=12)
         self.p_entry.grid(row=1, column=0, sticky="ew", pady=2)

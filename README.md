@@ -522,6 +522,53 @@ on-site generation dispatch; arrivals follow a statistical day, not measured tra
 load flow is balanced, harmonic sources add arithmetically (a worst case) and the catalog values are typical rather than a manufacturer's; the
 policies are rule-based, not an optimiser; charger communication (OCPP) and payment are not modelled.
 
+### Station design and planning
+
+`openpe.ev.planning` answers the questions before the simulation: *how many outlets, which chargers, what transformer, feeders and storage, what
+will it cost, and how should it grow?*  A brief gives the demand (vehicles per day, the share that want a fast charger, the vehicle mix and arrival
+pattern, how long parked vehicles stay), the **service targets** (vehicles lost in the queue, sessions reaching their target charge, waiting time,
+transformer loading) and the **site limits** (grid import, number of outlets, budget). The design is then found in three steps:
+
+1. **Queueing.** The busiest hour's arrival rate times the time a vehicle occupies an outlet is the offered load in erlangs; the Erlang-B formula gives
+   the outlets for a blocking probability (10 erlangs at 1 % need 18, as the textbook table says). The time on a fast charger comes from the battery model,
+   so a faster charger really shortens it.
+2. **Simulation.** The station built from that start (outlets spread over clusters, feeders and transformer sized for the duty) is simulated for a day with
+   several random vehicle sequences and improved one step at a time - another outlet of the kind that is short, a more powerful charger, a larger transformer,
+   or stationary storage when a grid limit binds - then **trimmed** of the outlets the queueing estimate over-provided (vehicles wait up to 15-30 minutes
+   rather than leaving at once). Sessions that the vehicle itself could not complete in its stay (an 11 kW car in a one-hour stop) are not blamed on the
+   infrastructure, and the search says when a target cannot be reached.
+3. **Cost.** Capital cost by item (transformer, grid connection, switchgear, cables and trenching, breakers, chargers installed, storage, solar, design
+   and permits, contingency), running cost, and the day's energy economics, from a price list in `ev/costs.py` (typical planning figures: replace them with
+   quotations or override them in the file with a `costs` line).
+
+`plan_expansion` turns it into a roadmap: ten years of demand growth, either **staged** (add capacity when the targets need it) or **built for the final
+year at once**, with net present value, internal rate of return, payback and the levelised cost of charging, and a warning for the years the site limits stop
+the station keeping up. `sweep` and `compare_options` tabulate service and cost against the number of outlets, the demand, the grid limit, storage or
+solar; the designed station exports to a `.evs` file you can tune and simulate.
+
+```text
+# evstations/design_retail_park.evs: no clusters or chargers, the search chooses them
+station name="Retail park" vehicles=120 dc_share=0.55 policy=urgency seed=1
+grid kv=11 mva_sc=200 xr=8
+fleet mix=city:0.30,sedan:0.35,suv:0.20,van:0.10,truck:0.05 shape=retail park_hours=2 fast_target=0.8 park_target=0.65
+design max_lost_pct=3 min_met_pct=85 max_wait_min=8        # service targets (dc_type=DC150 / ac_type= fix a charger)
+site max_outlets=40 max_clusters=4                         # import_limit_kw= budget= pv_kwp= storage=none max_ess_kwh=
+plan years=10 growth=0.10 discount=0.07
+costs ess_eur_per_kwh=300                                  # any CostModel price
+```
+
+```bash
+python -m openpe ev evstations/design_retail_park.evs --plot plan.png --export designed.evs
+python -m openpe ev designed.evs --plot hub.png            # simulate the designed station like any other
+python -m openpe gui evstations/design_highway_limited.evs # Studio: design, plan and the distribution study in one tab
+```
+
+For the retail park the search finds 4 x DC150 + 7 x AC11 in two clusters (about 457 thousand), the sweep shows the knee at four fast outlets (2.6 % lost,
+against 13 % with two), and staging the build-out beats building for year ten on day one (net present value about 0.78 million against 0.43 million). The
+highway brief shows the other regime: with only 400 kW of grid the design needs 700 kWh of storage, and over eight years of growth the plan reports the years
+in which grid, storage and outlet limits stop the targets being met. These are planning-grade numbers for comparing options: demand is a statistical day,
+prices are typical, and one transformer and a radial layout are assumed.
+
 ---
 
 ## Feature overview
@@ -579,7 +626,7 @@ policies are rule-based, not an optimiser; charger communication (OCPP) and paym
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 283 tests, ~90 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 307 tests, ~170 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -606,6 +653,7 @@ Every script in `examples/` is self-contained and writes plots to
 | `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
 | `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
 | `19_measurement_instruments.py` | Bench of `.meter` instruments on a buck converter: voltmeter, ammeter, wattmeter, power analyser with THD, scope, spectrum, energy, indicator, gauge, CSV logger | 12.00 V mean, 24 W in the load, 25 % indicator duty, 18 % THD of the ripple |
+| `22_ev_station_design.py` | Design and plan a charging station from a brief: Erlang-B start, simulation-driven sizing, cost, alternatives and a ten-year expansion plan | retail park: 4 DC150 + 7 AC11 for 457 thousand; staging beats the upfront build (NPV 0.78 million against 0.43 million) |
 | `21_generator_simulation.py` | Generators as circuit elements: open-circuit characteristic and load regulation, AVR and governor on a load step, sudden short circuit, a generator on a stiff network, a PM wind generator behind a rectifier, a self-excited DC generator | line voltage within 0.1 % of the phasor solution; steady fault current 191.8 A (E/Z 191.8 A); swing 4.14 Hz (predicted 4.14 Hz) |
 | `20_ev_charging_station.py` | Distributed EV charging station at four levels: pack charge curve, a DC fast-charger converter (CC-CV into a lithium-ion pack), a station with storage and solar, and its distribution module | 75 kWh pack 10 → 80 % in 24 min; charger holds 60 A then tapers at 398 V; `tou` moves 288 kWh out of the peak |
 | `18_power_system_studies.py` | ETAP-style studies on one plant (`.psys`): load flow, short circuit, relay vs breaker coordination, arc flash at 480 V, motor start, one-line diagram, plus the harmonic and stability cases | 480 V bus: 38.9 kA, 20.7 cal/cm2 (PPE 3); motor start dips the MV bus 11 %, accelerates in 4.5 s |
@@ -804,7 +852,7 @@ openpe/
   plotstyle.py   modern matplotlib look (light / dark) used by every saved figure
   theme.py       OpenPE Studio themes (light / dark)
   instruments.py virtual meters and output devices (voltmeter ... logger), read from Results
-  ev/            EV charging stations: battery pack, vehicles, chargers, smart-charging policies, solar and storage,
+  ev/            EV charging stations (with design and planning: queueing, cost model, expansion plan): battery pack, vehicles, chargers, smart-charging policies, solar and storage,
                  distribution module (load flow, faults, protection, harmonics, bill of materials), .evs files
   machines.py    generators as circuit elements: synchronous (wound field or PM) and DC, with prime-mover torque input
   batterymodel.py  lithium-ion cell data shared by the Battery element and openpe.ev

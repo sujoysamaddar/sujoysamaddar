@@ -67,11 +67,13 @@ class Vehicle:
         return max(0.0, (self.soc_target - self.pack.soc) * self.pack.capacity_kwh)
 
 
-def generate_fleet(vehicles_per_day=100, hours=24.0, mix=None, dc_share=0.5, seed=1, shape=None, park_hours=4.0):
+def generate_fleet(vehicles_per_day=100, hours=24.0, mix=None, dc_share=0.5, seed=1, shape=None, park_hours=4.0,
+                   fast_target=0.80, park_target=0.95):
     """Vehicles arriving over ``hours`` (a non-homogeneous Poisson process shaped by ``shape`` per hour).
     Fast-charging vehicles stay about 35 min and charge to 80 %; parked vehicles stay a few hours and charge
     to 95 %.  ``shape`` is a list of 24 relative hourly intensities or the name of a preset in ``SHAPES``;
-    ``park_hours`` is the typical stay of a parked vehicle.  Seeded, so a run is reproducible."""
+    ``park_hours`` is the typical stay of a parked vehicle; ``fast_target`` and ``park_target`` the state of charge each kind
+    of vehicle wants when it leaves.  Seeded, so a run is reproducible."""
     rng = np.random.default_rng(seed)
     mix = mix or DEFAULT_MIX
     names = list(mix)
@@ -92,7 +94,7 @@ def generate_fleet(vehicles_per_day=100, hours=24.0, mix=None, dc_share=0.5, see
                 float(max(45.0, rng.lognormal(np.log(park_hours * 60.0), 0.35 if park_hours > 8 else 0.5)))
             soc0 = float(np.clip(rng.beta(2.0, 3.5), 0.05, 0.75))
             vid += 1
-            fleet.append(Vehicle(vid, vt, t, dwell, soc0, 0.80 if fast else 0.95, fast, 15.0 if fast else 30.0))
+            fleet.append(Vehicle(vid, vt, t, dwell, soc0, fast_target if fast else park_target, fast, 15.0 if fast else 30.0))
     return fleet
 
 

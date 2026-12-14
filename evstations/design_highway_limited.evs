@@ -1,0 +1,11 @@
+# Design brief: a highway fast-charging stop on a weak grid connection (400 kW available).
+# The search keeps adding stationary storage until the targets hold.
+station name="Highway stop (400 kW grid)" vehicles=150 dc_share=0.9 policy=urgency ess_mode=peak_shave seed=2
+grid kv=11 mva_sc=120 xr=6
+tariff peak=0.30 shoulder=0.20 off=0.11 demand=14 sell=0.55
+fleet mix=city:0.10,sedan:0.35,suv:0.35,van:0.10,truck:0.10 shape=commuter park_hours=1
+
+design dc_type=DC150 max_lost_pct=3 min_met_pct=85 max_wait_min=8
+site import_limit_kw=400 max_outlets=24 max_ess_kwh=1500
+plan years=8 growth=0.06 discount=0.07
+costs ess_eur_per_kwh=300

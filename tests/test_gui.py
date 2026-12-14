@@ -348,3 +348,14 @@ def test_ev_station_file_runs_in_studio(app):
     assert "Components" in report and "arc flash at LV" in report
     assert os.path.getsize(app.power_png) > 20000
     assert any(i == "evs:" + path for g in app.tree.get_children() for i in app.tree.get_children(g))
+
+
+def test_ev_design_brief_runs_in_studio(app):
+    path = os.path.join(ROOT, "evstations", "design_highway_limited.evs")
+    app.load(path)
+    assert app.params == []
+    app.run_netlist()
+    _pump(app, lambda: app.power_png is not None and not app.busy, timeout=240)
+    report = app.power_text.get("1.0", "end")
+    assert "Design for" in report and "Capital cost" in report and "Expansion plan" in report
+    assert os.path.getsize(app.power_png) > 20000

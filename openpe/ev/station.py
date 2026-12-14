@@ -112,6 +112,8 @@ class Station:
     arrive_hours: float = None      # vehicles arrive during the first arrive_hours (default: the whole run)
     fleet_shape: str = "commuter"   # arrival pattern preset: commuter | evening | uniform | retail
     park_hours: float = 4.0         # typical stay of a vehicle on an AC post
+    fast_target_soc: float = 0.80   # state of charge a fast-charging vehicle wants when it leaves
+    park_target_soc: float = 0.95   # ... and a parked one
     seed: int = 1
 
     def transformer_kva(self):
@@ -284,7 +286,8 @@ def simulate(station, fleet=None, hours=24.0, dt_min=1.0, policy=None, seed=None
     if not st.clusters or not any(c.chargers for c in st.clusters):
         raise ValueError("the station needs at least one cluster with a charger")
     if fleet is None:
-        fleet = generate_fleet(st.vehicles_per_day, st.arrive_hours or hours, st.mix, st.dc_share, seed, st.fleet_shape, st.park_hours)
+        fleet = generate_fleet(st.vehicles_per_day, st.arrive_hours or hours, st.mix, st.dc_share, seed, st.fleet_shape, st.park_hours,
+                               st.fast_target_soc, st.park_target_soc)
     fleet = sorted(fleet, key=lambda v: v.arrive_min)
     for v in fleet:                              # a fresh run starts from the arrival state
         v.reset()

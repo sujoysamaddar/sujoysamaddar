@@ -1,0 +1,11 @@
+# Design brief: size a charging station for a retail park and plan its growth.
+# There are no clusters or chargers here: the design search chooses them for the demand and the service targets.
+station name="Retail park" vehicles=120 dc_share=0.55 policy=urgency ess_mode=peak_shave seed=1
+grid kv=11 mva_sc=200 xr=8
+tariff peak=0.32 shoulder=0.22 off=0.12 demand=10 sell=0.45 peak_hours=17-21 off_hours=0-6
+# shoppers stay about two hours and want a top-up to 65 %; fast-charging drivers want 80 %
+fleet mix=city:0.30,sedan:0.35,suv:0.20,van:0.10,truck:0.05 shape=retail park_hours=2 fast_target=0.8 park_target=0.65
+
+design max_lost_pct=3 min_met_pct=85 max_wait_min=8 max_tx_loading=1.0
+site max_outlets=40 max_clusters=4
+plan years=10 growth=0.10 discount=0.07

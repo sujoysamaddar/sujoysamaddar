@@ -156,6 +156,16 @@ class Circuit:
     def T(self, name, p1, p2, s1, s2, n, **kw):
         return self.add(el.Transformer(name, p1, p2, s1, s2, n, **kw))
 
+    def SyncGenerator(self, name, a, b, c, n="0", f1=None, f2=None, **kw):
+        """Three-phase synchronous generator / motor (wound field f1 f2, or psi= for permanent magnets)."""
+        from .machines import SynchronousGenerator
+        return self.add(SynchronousGenerator(name, a, b, c, n, f1, f2, **kw))
+
+    def DCGenerator(self, name, a, b, f1, f2, **kw):
+        """DC generator / motor with a field winding (separate, shunt or series by wiring)."""
+        from .machines import DCGenerator
+        return self.add(DCGenerator(name, a, b, f1, f2, **kw))
+
     def Battery(self, name, a, b, **kw):
         """Lithium-ion pack (EMF follows the state of charge); see :class:`openpe.elements.Battery`."""
         return self.add(el.Battery(name, a, b, **kw))

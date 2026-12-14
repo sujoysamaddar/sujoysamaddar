@@ -310,6 +310,12 @@ const SYM = {
          '<path d="M-23-10H-15M-23 10H-15M-19 6V14" class="st thin"/>',
   gnd: '<path d="M0-10V0M-10 0H10M-6 4H6M-2 8H2" class="st"/>',
   label: '<path d="M0 0L6-7H34V7H6Z" class="st thin"/>',
+  sgen: '<circle r="26" class="st"/><text y="-1" text-anchor="middle" class="sym">G</text><text y="12" text-anchor="middle" class="sym small">3~</text>' +
+    '<path d="M-40-20H-17M-40 0H-26M-40 20H-17M24-10H40M24 10H40M0 26V36" class="st"/><path d="M0-36V-26" class="st sigl"/>',
+  pmgen: '<circle r="26" class="st"/><text y="-1" text-anchor="middle" class="sym">PM</text><text y="12" text-anchor="middle" class="sym small">3~</text>' +
+    '<path d="M-40-20H-17M-40 0H-26M-40 20H-17M0 26V36" class="st"/><path d="M0-36V-26" class="st sigl"/>',
+  dcgen: '<circle r="26" class="st"/><text y="-1" text-anchor="middle" class="sym">G</text><text y="12" text-anchor="middle" class="sym small">DC</text>' +
+    '<path d="M0-36V-26M0 26V36M24-10H40M24 10H40" class="st"/><path d="M-40 0H-26" class="st sigl"/>',
   mvm: '<path d="M-30 0H-14M14 0H30" class="st"/><circle r="14" class="st"/><text y="5" text-anchor="middle" class="sym">V</text>',
   mam: '<path d="M-30 0H-14M14 0H30" class="st"/><circle r="14" class="st"/><text y="5" text-anchor="middle" class="sym">A</text>',
   mbox: '<rect x="-30" y="-24" width="60" height="48" rx="4" class="st"/>',
@@ -448,6 +454,32 @@ const TYPES = {
   GAUGE: { cat: "Measurement", title: "Bar gauge", prefix: "G", svg: SYM.mprobe + '<text x="-13" y="-12.5" text-anchor="middle" class="sym small">G</text>', bbox: [-20, -24, 2, 2], label: [-24, -16],
     pins: [P(0, 0, "in", "a")], props: [["max", "Full scale (V)", "10"]], show: (p) => `0..${p.max}`,
     emit: (c, N, p) => [`.meter gauge ${c.props.name} V(${N[0]},0) min=0 max=${p.max}`] },
+  // ---------------- generators (circuit-level machines: the torque input is a control signal or a constant)
+  SGEN: { cat: "Machines", title: "Synchronous generator", prefix: "W", svg: SYM.sgen, bbox: [-40, -36, 40, 36], label: [0, -44],
+    pins: [P(-40, -20, "a"), P(-40, 0, "b"), P(-40, 20, "c"), P(0, 36, "n"), P(40, -10, "f+"), P(40, 10, "f−"), P(0, -36, "Tm", "s")],
+    props: [["vll", "Rated line voltage (V)", "400"], ["f", "Frequency (Hz)", "50"], ["p", "Pole pairs", "2"], ["xs", "Synchronous reactance (ohm)", "1.2"],
+      ["ra", "Stator resistance (ohm)", "0.1"], ["j", "Inertia (kg m2)", "4"], ["bf", "Friction (N m s/rad)", "0.05"],
+      ["if", "Rated field current (A)", "2"], ["rf", "Field resistance (ohm)", "10"], ["lf", "Field inductance (H)", "1"],
+      ["if0", "Initial field current (A)", "2"], ["tmode", "Torque input", "signal", "signal|constant"], ["tm", "Torque if constant (N m)", "0"],
+      ["plotI", "Plot phase current", "no", "yes|no"], ["plotSpeed", "Plot speed", "no", "yes|no"]],
+    show: (p) => `${p.vll}V ${p.f}Hz`,
+    emit: (c, N, p) => [`${nm(c, "W")} ${N[0]} ${N[1]} ${N[2]} ${N[3]} ${N[4]} ${N[5]} vll=${p.vll} f=${p.f} p=${p.p} xs=${p.xs} ra=${p.ra} j=${p.j} bf=${p.bf} if=${p.if} rf=${p.rf} lf=${p.lf} if0=${p.if0} tm=${p.tmode === "signal" ? N[6] : p.tm}`] },
+  PMGEN: { cat: "Machines", title: "PM generator (3-phase)", prefix: "W", svg: SYM.pmgen, bbox: [-40, -36, 40, 36], label: [0, -44],
+    pins: [P(-40, -20, "a"), P(-40, 0, "b"), P(-40, 20, "c"), P(0, 36, "n"), P(0, -36, "Tm", "s")],
+    props: [["psi", "Magnet flux linkage (Wb peak)", "1.0"], ["f", "Frequency at rated speed (Hz)", "63.66"], ["p", "Pole pairs", "4"],
+      ["xs", "Synchronous reactance (ohm)", "1.0"], ["ra", "Stator resistance (ohm)", "0.15"], ["j", "Inertia (kg m2)", "3"], ["bf", "Friction (N m s/rad)", "0.2"],
+      ["tmode", "Torque input", "signal", "signal|constant"], ["tm", "Torque if constant (N m)", "0"],
+      ["plotI", "Plot phase current", "no", "yes|no"], ["plotSpeed", "Plot speed", "no", "yes|no"]],
+    show: (p) => `ψ=${p.psi}Wb`,
+    emit: (c, N, p) => [`${nm(c, "W")} ${N[0]} ${N[1]} ${N[2]} ${N[3]} psi=${p.psi} f=${p.f} p=${p.p} xs=${p.xs} ra=${p.ra} j=${p.j} bf=${p.bf} tm=${p.tmode === "signal" ? N[4] : p.tm}`] },
+  DCGEN: { cat: "Machines", title: "DC generator", prefix: "N", svg: SYM.dcgen, bbox: [-40, -36, 40, 36], label: [0, -44],
+    pins: [P(0, -36, "A+"), P(0, 36, "A−"), P(40, -10, "f+"), P(40, 10, "f−"), P(-40, 0, "Tm", "s")],
+    props: [["vr", "Rated voltage (V)", "230"], ["rpm", "Rated speed (rpm)", "1500"], ["if", "Rated field current (A)", "1"], ["ra", "Armature resistance (ohm)", "0.5"],
+      ["la", "Armature inductance (H)", "5m"], ["rf", "Field resistance (ohm)", "230"], ["lf", "Field inductance (H)", "5"], ["j", "Inertia (kg m2)", "1000"],
+      ["res", "Residual flux (fraction)", "0.03"], ["isat", "Field saturation current (A)", "1.2"], ["tmode", "Torque input", "constant", "signal|constant"],
+      ["tm", "Torque if constant (N m)", "0"], ["plotI", "Plot armature current", "no", "yes|no"], ["plotSpeed", "Plot speed", "no", "yes|no"]],
+    show: (p) => `${p.vr}V ${p.rpm}rpm`,
+    emit: (c, N, p) => [`${nm(c, "N")} ${N[0]} ${N[1]} ${N[2]} ${N[3]} vr=${p.vr} rpm=${p.rpm} if=${p.if} ra=${p.ra} la=${p.la} rf=${p.rf} lf=${p.lf} j=${p.j} res=${p.res} isat=${p.isat} tm=${p.tmode === "signal" ? N[4] : p.tm}`] },
   GND: { cat: "Connectors", title: "Ground", prefix: "GND", svg: SYM.gnd, bbox: [-10, -10, 10, 9], label: null,
     pins: [P(0, -10, "0")], props: [], noName: true, emit: () => [] },
   LABEL: { cat: "Connectors", title: "Net label", prefix: "N", svg: SYM.label, bbox: [0, -7, 34, 7], label: null,
@@ -703,7 +735,7 @@ function computeNets() {
       const p = real[0];
       const T = TYPES[p.c.type];
       const isOut = T.block && T.pins[p.i].k === "s" && !isInputPin(p.c, p.i);
-      if (!isOut) warnings.push(`${p.c.props.name || p.c.type}: pin "${p.n}" is not connected`);
+      if (!isOut && !optionalPin(p.c, p.i)) warnings.push(`${p.c.props.name || p.c.type}: pin "${p.n}" is not connected`);
     }
     if (ps.some((p) => PROBE_LIKE.includes(p.c.type)) && real.length === 0 && !isGround.has(r) && !labelOf.has(r))
       warnings.push("A probe is not connected to anything");
@@ -718,6 +750,7 @@ function isInputPin(c, i) {
   if (!T.block) return false;
   return T.pins[i].x < 0;                  // block inputs sit on the left
 }
+const optionalPin = (c, i) => c.props.tmode === "constant" && TYPES[c.type].pins[i].n === "Tm";   // unused torque input
 const pinNetName = (c, i) => { const n = computeNets(); return n.names.get(n.pinNet.get(c.id + ":" + i)); };
 
 // ===================================================================
@@ -759,6 +792,7 @@ function buildNetlist() {
       if (nn && nn !== "0") plots.push(nets.kinds.get(r) === "s" ? nn : `V(${nn})`);
     }
     if (c.props.plotSoc === "yes") plots.push(`soc(${nm(c, "Y")})`);
+    if (c.props.plotSpeed === "yes") plots.push(`speed(${nm(c, T.prefix)})`);
     if (c.props.plotI === "yes") {
       let ename = c.props.name;
       if (T.prefix && !T.block && c.type !== "OPAMP") ename = nm(c, T.emit(c, N, c.props)[0][0]);
@@ -863,7 +897,7 @@ function render() {
   for (const c of doc.comps) for (const p of pinsOf(c)) {
     const k = key(p.x, p.y);
     const T = TYPES[c.type];
-    const optionalOut = T.block && p.k === "s" && !isInputPin(c, p.i);   // unused block outputs are fine
+    const optionalOut = (T.block && p.k === "s" && !isInputPin(c, p.i)) || optionalPin(c, p.i);   // unused block outputs / torque input are fine
     const open = (nets.conn.get(k) || 0) < 2 && !optionalOut;
     const hot = hoverPin && hoverPin.c.id === c.id && hoverPin.i === p.i;
     if (open || hot) s += `<circle class="pin ${open ? "open" : ""} ${hot ? "hot" : ""}" cx="${p.x}" cy="${p.y}" r="${hot ? 4 : 2.6}"/>`;
@@ -933,7 +967,7 @@ function flowMarkup() {
   let s = '<g class="flow" pointer-events="none">';
   for (const c of doc.comps) {
     const T = TYPES[c.type];
-    if (T.pins.length < 2 || T.pins[0].k !== "p" || T.pins[1].k !== "p") continue;
+    if (T.pins.length < 2 || T.pins[0].k !== "p" || T.pins[1].k !== "p" || !T.pins.slice(2).every((p) => p.k === "s")) continue;
     const N = T.pins.map((p, i) => pinNetName(c, i));
     let name;
     try { name = String(T.emit(c, N, c.props)[0]).split(/\s+/)[0]; } catch (err) { continue; }
@@ -1747,6 +1781,35 @@ const EXAMPLES = {
     S.add("PROBE", 450, 200); S.wirePts([[430, 200], [450, 200]]);
     S.add("LABEL", 360, 200, 0, { net: "out" });
     return S.done({ tran: true, dt: "0.5u", tend: "6m", title: "Battery charging" });
+  },
+  "Synchronous generator": () => {
+    const S = new Builder();
+    const g = S.add("SGEN", 240, 200, 0, { j: "1e4", xs: "1.0", ra: "0.05", plotI: "yes", plotSpeed: "yes" });
+    const tm = S.add("CONST", 240, 90, 0, { value: "7.85" });             // friction torque only: the set runs unloaded in speed
+    const vf = S.add("V", 340, 200, 0, { dc: "20" });                       // field excitation: 2 A at 10 ohm
+    S.add("GND", 340, 240);
+    S.wire(g, 4, vf, 0); S.wire(g, 5, vf, 1);
+    S.wire(tm, 0, g, 6);
+    for (const [k, y] of [[0, 130], [1, 200], [2, 270]]) {
+      const r = S.add("R", 120, y, 0, { value: "12" });
+      S.wire(r, 1, g, k);
+      S.add("GND", 90, y + 10);
+    }
+    S.add("GND", 240, 246);
+    S.add("PROBE", 170, 130);
+    return S.done({ tran: true, dt: "100u", tend: "0.5", title: "Synchronous generator" });
+  },
+  "DC generator (shunt, self-excited)": () => {
+    const S = new Builder();
+    const g = S.add("DCGEN", 240, 200, 0, { tm: "0", plotI: "yes", plotSpeed: "yes" });
+    S.add("GND", 240, 246);
+    S.add("R", 330, 200, 1, { value: "100" });
+    S.add("GND", 330, 240);
+    S.wire(g, 2, g, 0);                                                      // field across the armature: shunt machine
+    S.wire(g, 3, g, 1);
+    S.wireTo(g, 0, [330, 170]);
+    S.add("PROBE", 300, 150); S.wirePts([[300, 150], [300, 164]]);
+    return S.done({ tran: true, dt: "100u", tend: "1.5", title: "Shunt DC generator" });
   },
   "Op-amp inverting amplifier": () => {
     const S = new Builder();

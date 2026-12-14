@@ -1,0 +1,39 @@
+* 20 kW synchronous generator with automatic voltage regulator (AVR) and a droop speed governor, feeding a resistive load
+.title Synchronous generator: AVR and governor
+.param vll=400 f=50 pp=2 tset=100 tstep=2
+* ---- machine: 400 V, 50 Hz, 4 poles; field wound, rated no-load voltage at 2 A of field current
+W1  a b c 0 f1 f2 vll={vll} f={f} p={pp} xs=1.2 ra=0.1 j=4 bf=0.05 if=2 rf=10 lf=1 if0=2 tm=tmech
+Vf  f1 f2 SIGNAL efd
+* ---- load: three 10 ohm resistors in star; a second bank is switched in at t=tstep
+R1  a 0 10
+R2  b 0 10
+R3  c 0 10
+S4  a n4 gload ron=1m
+S5  b n5 gload ron=1m
+S6  c n6 gload ron=1m
+Rb4 n4 0 10
+Rb5 n5 0 10
+Rb6 n6 0 10
+* ---- AVR: terminal RMS voltage against the reference, PI to the field voltage (with the no-load value as feed-forward)
+B1  VSENSOR va a 0
+B2  RMS     vrms va freq={f}
+B3  CONST   vref value=230.9
+B4  SUM     verr vref vrms signs=+-
+B5  PI      dvf verr kp=0.15 ki=1.2 lo=-20 hi=40
+B6  CONST   vff value=20
+B7  SUM     efd vff dvf signs=++
+* ---- governor: droop of 4 % (full-load torque for 4 % speed drop), the torque set point holds rated speed at no load
+B8  PROBE   w speed(W1)
+B9  CONST   wref value=157.08
+B10 SUM     werr wref w signs=+-
+B11 GAIN    dtq werr k=20
+B12 CONST   tbase value={tset}
+B13 SUM     tmech0 tbase dtq signs=++
+B14 LIMITER tmech tmech0 lo=0 hi=250
+B15 STEP    gload t_step={tstep} before=0 after=1
+.tran 50u 5
+.window 0.3
+.plot V(a) Ia(W1) speed(W1),wref If(W1) vrms,vref tmech
+.measure mean speed(W1)
+.measure mean vrms
+.end

@@ -1,0 +1,17 @@
+* Sudden three-phase short circuit at the terminals of a loaded synchronous generator (round rotor, constant field)
+* Steady-state fault current = E / sqrt(Ra^2 + Xs^2); the first cycles carry a decaying DC offset (time constant Xs/(w Ra)).
+.title Generator short circuit
+.param tf=0.30
+W1  a b c 0 f1 f2 vll=400 f=50 p=2 xs=1.2 ra=0.1 j=1e3 if=2 rf=10 lf=1 if0=2 tm=0
+Vf  f1 f2 DC 20
+RL1 a 0 20
+RL2 b 0 20
+RL3 c 0 20
+S1  a 0 gf ron=1m
+S2  b 0 gf ron=1m
+S3  c 0 gf ron=1m
+B1  STEP gf t_step={tf} before=0 after=1
+.tran 20u 0.6
+.plot Ia(W1) Ib(W1) V(a)
+.meter scope SC Ia(W1)
+.end

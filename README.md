@@ -418,6 +418,39 @@ parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality con
 
 ---
 
+## Generator circuit simulation
+
+Electrical generators are circuit elements (`openpe.machines`), so the whole simulator applies to them: rectifiers, grid models, controllers, run-time
+changes, loss reports and the instruments.
+
+| Element | Netlist | What it models |
+|---|---|---|
+| **Synchronous generator** | `W` | Three-phase round-rotor machine: EMF from the field current and rotor speed, stator resistance and synchronous reactance, rotor angle and speed as states with inertia and friction, the electromagnetic torque back on the shaft, optional field saturation. The **field winding** is on two terminals, so the excitation can come from a controlled source, a rectifier or a converter. `psi=` makes it a **permanent-magnet** machine. |
+| **DC generator** | `N` | Armature and field windings with saturation and residual magnetism: **separately excited**, **shunt (self-excited, builds up from the residual flux)** or **series**, depending on how the field terminals are wired. Also runs as a motor. |
+
+The prime mover is the `tm=` torque: a number, a function `f(t, w)` or a control signal, so a governor, a turbine curve or a wind gust is built from ordinary
+blocks. `ProbeSensor` reads `speed(W1)`, `Ia(W1)`, `If(W1)`, `freq(W1)`, `Te(W1)`, `Pe(W1)` and the rest, so an **automatic voltage regulator** (RMS of the
+terminal voltage, PI, field voltage) and a **droop governor** close their loops in the netlist. Ready circuits in `circuits/`:
+
+| Netlist | Shows |
+|---|---|
+| `synchronous_generator_avr.net` | 20 kW set with an AVR and a 4 % droop governor: a load step at 2 s doubles the current, the AVR restores 230 V, the frequency settles at 48 Hz |
+| `generator_short_circuit.net` | sudden three-phase fault: the DC offset, then the steady current E / sqrt(Ra² + Xs²) |
+| `generator_on_grid.net` | the set on a stiff network: the rotor swings after a torque step at the electromechanical frequency sqrt(p·Pmax·cos δ / (J·ωs)) |
+| `pmsg_wind_rectifier.net` | permanent-magnet wind generator, diode rectifier and DC link accelerating in a gust |
+| `dc_generator_shunt.net` | self-excited DC generator: build-up to the saturation intersection, then a load |
+
+All of these are checked against closed-form results in `tests/test_generators.py` (phasor load regulation and short-circuit current to 0.5 %, the swing frequency
+to 3 %, DC-machine regulation and the shunt build-up fixed point). The drag-and-drop editor has the three machines in the *Machines* palette
+(*Synchronous generator*, *PM generator*, *DC generator*) with the torque input as a signal pin, and two examples. `examples/21_generator_simulation.py` runs
+the open-circuit characteristic, load regulation, AVR and governor, fault, grid swing, wind generator and shunt build-up.
+
+**Model limits:** one synchronous reactance per phase (no saliency, damper windings or subtransient behaviour: a sudden short circuit shows the DC offset and the
+decay to E/Xs, not the subtransient peak); the EMF and torque couplings use the previous time step's rotor angle, speed and field current, which is accurate when the
+step is much shorter than the electrical period and the inertia is not tiny; no induction generator or doubly-fed machine yet.
+
+---
+
 ## EV charging stations (distributed battery charging)
 
 `openpe.ev` simulates a **distributed EV charging station** at four levels, all in the same program:
@@ -534,7 +567,7 @@ policies are rule-based, not an optimiser; charger communication (OCPP) and paym
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 264 tests, ~75 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 283 tests, ~90 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -561,6 +594,7 @@ Every script in `examples/` is self-contained and writes plots to
 | `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
 | `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
 | `19_measurement_instruments.py` | Bench of `.meter` instruments on a buck converter: voltmeter, ammeter, wattmeter, power analyser with THD, scope, spectrum, energy, indicator, gauge, CSV logger | 12.00 V mean, 24 W in the load, 25 % indicator duty, 18 % THD of the ripple |
+| `21_generator_simulation.py` | Generators as circuit elements: open-circuit characteristic and load regulation, AVR and governor on a load step, sudden short circuit, a generator on a stiff network, a PM wind generator behind a rectifier, a self-excited DC generator | line voltage within 0.1 % of the phasor solution; steady fault current 191.8 A (E/Z 191.8 A); swing 4.14 Hz (predicted 4.14 Hz) |
 | `20_ev_charging_station.py` | Distributed EV charging station at four levels: pack charge curve, a DC fast-charger converter (CC-CV into a lithium-ion pack), a station with storage and solar, and its distribution module | 75 kWh pack 10 → 80 % in 24 min; charger holds 60 A then tapers at 398 V; `tou` moves 288 kWh out of the peak |
 | `18_power_system_studies.py` | ETAP-style studies on one plant (`.psys`): load flow, short circuit, relay vs breaker coordination, arc flash at 480 V, motor start, one-line diagram, plus the harmonic and stability cases | 480 V bus: 38.9 kA, 20.7 cal/cm2 (PPE 3); motor start dips the MV bus 11 %, accelerates in 4.5 s |
 | `14_value_changes.py` | Standard-value design (ideal vs E12/E24/E96 resistor), a buck converter with load and reference changes during the run, and value overrides from code | E24 puts the 1 kHz cut-off at 995 Hz (−0.5 %), E12 at 1061 Hz (+6 %) |
@@ -644,6 +678,8 @@ T1    p1 p2 s1 s2 2 lm=200u llk=2u    ; transformer, n = Np/Ns
 K1    a b c d 1m 4m 0.99              ; coupled inductors L1 L2 k
 M1    a 0 ra=1 la=5m ke=0.5 j=0.01 tload=tl   ; DC motor
 G1    a b c 0 400 50                  ; 3-phase source, VLL rms, f
+W1    a b c 0 f1 f2 vll=400 f=50 p=2 xs=1.2 ra=0.1 j=4 if=2 rf=10 lf=1 tm=tmech   ; synchronous generator (psi= for permanent magnets)
+N1    a b f1 f2 vr=230 rpm=1500 if=1 ra=0.5 la=5m rf=230 lf=5 j=1 res=0.03 tm=0   ; DC generator (separate / shunt / series by wiring)
 Y1    bat 0 cells=96 ah=60 soc=0.5 accel=2.4e5   ; lithium-ion battery pack: EMF(SOC) behind R, SOC probe soc(Y1)
 * analog devices
 D2    a k is=1e-14 n=1.8 rs=0.1 bv=5.6    ; Shockley diode (any of is/n/rs/bv/cj selects it)
@@ -758,6 +794,7 @@ openpe/
   instruments.py virtual meters and output devices (voltmeter ... logger), read from Results
   ev/            EV charging stations: battery pack, vehicles, chargers, smart-charging policies, solar and storage,
                  distribution module (load flow, faults, protection, harmonics, bill of materials), .evs files
+  machines.py    generators as circuit elements: synchronous (wound field or PM) and DC, with prime-mover torque input
   batterymodel.py  lithium-ion cell data shared by the Battery element and openpe.ev
   power/         ETAP-style power-system studies: load flow, short circuit, protection, arc flash, motor starting,
                  stability, harmonics, dispatch / reliability / cables, one-line diagram, .psys files

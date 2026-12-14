@@ -1,0 +1,10 @@
+* Self-excited shunt DC generator: the field is across the armature, so the voltage builds up from the residual flux
+* until it meets the saturation curve; then a load is switched on.
+.title Shunt DC generator build-up
+N1  a 0 a 0 vr=230 rpm=1500 if=1 ra=0.5 la=5m rf=230 lf=5 j=1e3 res=0.03 isat=1.2 tm=0
+RL1 a n1 25
+S1  n1 0 gl ron=1m
+B1  STEP gl t_step=1.5 before=0 after=1
+.tran 100u 3
+.plot V(a) If(N1) I(N1)
+.end

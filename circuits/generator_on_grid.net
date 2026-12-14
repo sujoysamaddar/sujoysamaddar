@@ -1,0 +1,16 @@
+* Synchronous generator connected to a stiff 400 V / 50 Hz network through a 0.5 ohm line reactance.
+* The prime-mover torque steps at 0.5 s: the rotor swings about its new power angle at the electromechanical frequency
+*   f = sqrt(p * Pmax * cos(delta) / (J * w_s)) / 2 pi,  with Pmax = 3 E V / X   (about 4.1 Hz for J = 2 kg m2).
+* theta0 = -90 degrees aligns the rotor with the network's sine phase (the EMF is a cosine of the rotor angle).
+.title Synchronous generator on a stiff network
+.param tm0=7.85 tm1=67.85
+G1  g1 g2 g3 0 400 50
+L1  g1 a 1.5915m
+L2  g2 b 1.5915m
+L3  g3 c 1.5915m
+W1  a b c 0 f1 f2 vll=400 f=50 p=2 xs=1.0 ra=0.05 j=2 bf=0.05 if=2 rf=10 lf=0.5 if0=2 tm={tm0} theta0=-1.5708
+Vf  f1 f2 DC 20
+.change 0.5 W1 tm={tm1}
+.tran 100u 3
+.plot speed(W1) Pe(W1) Ia(W1)
+.end

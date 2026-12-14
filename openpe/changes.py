@@ -22,7 +22,7 @@ from . import control as ctl
 from . import elements as el
 from .waveforms import DC
 
-_ALIASES = {"tload": "t_load", "load": "t_load"}
+_ALIASES = {"tload": "t_load", "load": "t_load", "tm": "t_mech", "torque": "t_mech"}
 _POSITIVE = ("r", "c", "l")
 
 

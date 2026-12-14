@@ -57,6 +57,16 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
       const vb = r.res.tran.signals["V(out)"];
       assert(vb[vb.length - 1] > 25 && vb[vb.length - 1] < 40, `pack voltage ${vb[vb.length - 1]}`);
     }
+    if (name.startsWith("Synchronous")) {
+      const ia = r.res.tran.signals["I(W1)"], w = r.res.tran.signals["speed(W1)"];
+      const peak = Math.max(...ia.slice(-ia.length / 3).map(Math.abs));
+      assert(near(peak, 19.10 * Math.SQRT2, 1.2), `generator phase current peak ${peak} (12 ohm load, 19.1 A rms)`);
+      assert(near(w[w.length - 1], 157.08, 0.5), `generator speed ${w[w.length - 1]}`);
+    }
+    if (name.startsWith("DC generator")) {
+      const v = r.res.tran.signals["V(N001)"];
+      assert(v[0] < 20 && v[v.length - 1] > 200 && v[v.length - 1] < 280, `shunt generator builds up: ${v[0]} -> ${v[v.length - 1]}`);
+    }
     if (name.startsWith("Common")) {
       const vc = r.res.op.voltages["c"];
       assert(near(vc, 9.0, 0.3), `CE collector ${vc}`);
@@ -69,7 +79,7 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     types: [...document.querySelectorAll('.item[data-type]')].map((x) => x.dataset.type),
   }));
   assert(palette.cats.includes("Measurement"), "palette has a Measurement category");
-  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE"])
+  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE", "SGEN", "PMGEN", "DCGEN", "BAT"])
     assert(palette.types.includes(t), `palette has ${t}`);
   console.log("palette: Measurement instruments present");
 

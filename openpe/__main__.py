@@ -123,6 +123,9 @@ def _ev(args):
         else:
             raise OSError(f"{args.file}: no such file")
         if args.compare:
+            if case.design is not None:                                  # compare the policies on the designed station
+                from .ev import EvCase
+                case = EvCase(run_evs(case)[1]["design"].station, case.hours, case.dt_min)
             rows, table = compare_policies(case, seed=args.seed)
             print(f"{case.station.name}: smart-charging policies on the same vehicles\n{table}")
             return 0
@@ -131,15 +134,20 @@ def _ev(args):
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(text)
+    station = out["design"].station if "design" in out else case.station
     if args.plot:
-        plot_dashboard(out["result"], save=args.plot)
-        print(f"dashboard written to {args.plot}")
+        out["plot"](save=args.plot) if "plot" in out else plot_dashboard(out["result"], save=args.plot)
+        print(f"{'design plots' if 'plot' in out else 'dashboard'} written to {args.plot}")
+    if args.export and "design" in out:
+        with open(args.export, "w", encoding="utf-8") as fh:
+            fh.write(out["design"].to_evs())
+        print(f"designed station written to {args.export}")
     if args.sld:
         plot_one_line(out["result"], save=args.sld)
         print(f"one-line diagram written to {args.sld}")
     if args.psys:
         with open(args.psys, "w", encoding="utf-8") as fh:
-            fh.write(to_psys(case.station, out["result"]))
+            fh.write(to_psys(station, out["result"]))
         print(f"distribution system written to {args.psys}")
     return 0
 
@@ -182,6 +190,7 @@ def main(argv=None):
     ev.add_argument("--plot", metavar="PNG", help="save the dashboard")
     ev.add_argument("--sld", metavar="PNG", help="save the one-line diagram at the peak")
     ev.add_argument("--psys", metavar="FILE", help="write the distribution system as a .psys file")
+    ev.add_argument("--export", metavar="FILE", help="for a design brief: write the designed station as a .evs file you can tune and simulate")
     sub.add_parser("blocks", help="list control block types")
     gui = sub.add_parser("gui", help="start OpenPE Studio, the desktop GUI (default)")
     gui.add_argument("netlist", nargs="?", help="netlist to open")
@@ -229,7 +238,7 @@ def main(argv=None):
         text = fh.read()
     from .ev.io import looks_like_evs
     if looks_like_evs(text):
-        args.file, args.policy, args.compare, args.seed, args.hours, args.sld, args.psys = args.netlist, None, False, None, None, None, None
+        args.file, args.policy, args.compare, args.seed, args.hours, args.sld, args.psys, args.export = args.netlist, None, False, None, None, None, None, None
         return _ev(args)
     from .power.io import looks_like_psys
     if looks_like_psys(text):

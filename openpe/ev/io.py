@@ -9,7 +9,7 @@
     charger A type=DC150 count=2               # AC7 AC11 AC22 DC50 DC150 DC350 DC60OLD
     ess A kwh=200 kw=100 soc=0.5
     pv B kwp=80 cloud=0.15
-    fleet mix=city:0.3,sedan:0.35,suv:0.2,van:0.1,truck:0.05 shape=commuter park_hours=4     # or  fleet file=arrivals.csv
+    fleet mix=city:0.3,sedan:0.35,suv:0.2,van:0.1,truck:0.05 shape=commuter park_hours=4 fast_target=0.8 park_target=0.95     # or  fleet file=arrivals.csv
                                     # shape: commuter | evening | uniform | retail
     run profile=15                              # optional: voltage-profile interval in minutes
 
@@ -24,7 +24,7 @@ from ..units import parse_value
 from .components import CHARGERS, TRANSFORMERS, TransformerSpec, cable_by_area, select_transformer
 from .station import Cluster, EssSpec, GridSpec, PvSpec, Station, Tariff
 
-KEYWORDS = ("station", "grid", "transformer", "tariff", "cluster", "charger", "ess", "pv", "fleet", "run")
+KEYWORDS = ("station", "grid", "transformer", "tariff", "cluster", "charger", "ess", "pv", "fleet", "run", "design", "site", "plan", "costs")
 
 
 @dataclass
@@ -35,6 +35,10 @@ class EvCase:
     fleet_file: str = None
     profile_min: float = 15.0
     transformer_auto: bool = False
+    design: dict = None                 # a `design` line: size the station for the demand instead of simulating the one described
+    site: dict = field(default_factory=dict)
+    plan: dict = None                   # a `plan` line: years of demand growth
+    costs: dict = field(default_factory=dict)
     title: str = ""
     notes: list = field(default_factory=list)
 
@@ -44,7 +48,7 @@ def looks_like_evs(text):
         s = ln.strip()
         if not s or s[0] in "#*;":
             continue
-        return s.split()[0].lower() in ("station", "cluster", "charger", "ess", "pv", "fleet")
+        return s.split()[0].lower() in ("station", "cluster", "charger", "ess", "pv", "fleet", "design")
     return False
 
 
@@ -159,13 +163,25 @@ def parse_evs(text, title=""):
                     raise PowerSystemError(f"line {lineno}: unknown arrival shape {kw['shape']!r}; choose from {', '.join(SHAPES)}")
                 st.fleet_shape = kw["shape"]
             st.park_hours = n("park_hours", st.park_hours)
+            st.fast_target_soc, st.park_target_soc = n("fast_target", st.fast_target_soc), n("park_target", st.park_target_soc)
             if "file" in kw:
                 case.fleet_file = kw["file"]
         elif kind == "run":
             case.profile_min = n("profile", case.profile_min)
-    if not st.clusters or not any(c.chargers for c in st.clusters):
-        raise PowerSystemError("the station needs at least one cluster with a charger")
-    if case.transformer_auto:
+        elif kind == "design":
+            case.design = {k: (v if k in ("dc_type", "ac_type") else _num(kw, k, None, lineno)) for k, v in kw.items()}
+            for k in ("dc_type", "ac_type"):
+                if k in case.design and case.design[k] not in CHARGERS and case.design[k] != "auto":
+                    raise PowerSystemError(f"line {lineno}: unknown charger type {case.design[k]!r}")
+        elif kind == "site":
+            case.site = {k: (v if k == "storage" else _num(kw, k, None, lineno)) for k, v in kw.items()}
+        elif kind == "plan":
+            case.plan = {k: _num(kw, k, None, lineno) for k in kw}
+        elif kind == "costs":
+            case.costs = {k: _num(kw, k, None, lineno) for k in kw}
+    if case.design is None and (not st.clusters or not any(c.chargers for c in st.clusters)):
+        raise PowerSystemError("the station needs at least one cluster with a charger (or a `design` line to size one)")
+    if case.transformer_auto and st.clusters:
         out = sum(ct.rated_kw / ct.efficiency(ct.rated_kw) for _, ct in st.all_chargers())
         spec = select_transformer(out * 0.6 / 0.97)
         st.transformer = spec
@@ -183,6 +199,8 @@ def load_evs(path):
 def run_evs(case, policy=None, seed=None, hours=None):
     """Simulate the station, run the distribution study and list the components.
     Returns (text report, {'result', 'distribution', 'bom', ...})."""
+    if case.design is not None:
+        return run_design(case)
     from .distribution import analyze, bill_of_materials, bom_text, voltage_profile
     from .station import simulate
     from .vehicles import load_fleet_csv
@@ -225,3 +243,56 @@ def compare_policies(case, policies=None, seed=None):
     lines = [head] + [f"{r['policy']:<9}{r['served']:>7}{r['lost']:>6}{r['met %']:>7.1f}{r['kWh']:>9.0f}{r['peak kW']:>9.0f}"
                       f"{r['peak-price kWh']:>16.0f}{r['energy cost']:>9.0f}{r['margin']:>9.0f}" for r in rows]
     return rows, "\n".join(lines)
+
+
+def brief_from_case(case):
+    """The design brief a `.evs` file describes: demand from `station` / `fleet`, targets from `design`, limits from `site`."""
+    from .planning import Brief, Site, Targets
+    st, d, site = case.station, case.design or {}, case.site
+    targets = Targets(*(d[k] for k in ("max_lost_pct", "min_met_pct", "max_wait_min", "max_tx_loading") if k in d)) \
+        if all(k in d for k in ("max_lost_pct", "min_met_pct", "max_wait_min", "max_tx_loading")) else Targets()
+    for k in ("max_lost_pct", "min_met_pct", "max_wait_min", "max_tx_loading"):
+        if k in d:
+            setattr(targets, k, d[k])
+    s = Site()
+    for k, f in (("import_limit_kw", "import_limit_kw"), ("max_outlets", "max_outlets"), ("max_clusters", "max_clusters"), ("budget", "budget"),
+                 ("pv_kwp", "pv_kwp"), ("max_ess_kwh", "max_ess_kwh")):
+        if k in site and site[k] is not None:
+            setattr(s, f, int(site[k]) if k in ("max_outlets", "max_clusters") else site[k])
+    s.allow_storage = site.get("storage", "auto") != "none"
+    return Brief(st.name, float(st.vehicles_per_day), st.dc_share, st.mix, st.fleet_shape, st.park_hours, targets, s, st.grid, st.tariff,
+                 st.policy, st.ess_mode, None if d.get("dc_type") in (None, "auto") else d["dc_type"],
+                 None if d.get("ac_type") in (None, "auto") else d["ac_type"], int(d["clusters"]) if d.get("clusters") else None,
+                 st.fast_target_soc, st.park_target_soc, tuple(range(1, int(d.get("seeds", 3)) + 1)))
+
+
+def run_design(case):
+    """Size the station for the brief, optionally plan its growth, and run the distribution study on the result."""
+    from .costs import CostModel
+    from .distribution import analyze, bill_of_materials, bom_text, voltage_profile
+    from .planning import design_station, plan_expansion, plot_design, sweep, sweep_text
+    brief = brief_from_case(case)
+    try:
+        cost = CostModel(**{k: v for k, v in case.costs.items() if v is not None})
+    except TypeError as exc:
+        raise PowerSystemError(f"costs: {exc}") from exc
+    if case.plan and case.plan.get("discount") is not None:
+        cost.discount_rate = case.plan["discount"]
+    design = design_station(brief, cost)
+    parts = [design.to_text()]
+    plan = None
+    if case.plan:
+        plan = plan_expansion(brief, design, int(case.plan.get("years", 10)), case.plan.get("growth", 0.08), cost)
+        parts += ["", plan.to_text()]
+    rows = None
+    if design.spec.n_dc > 0:
+        rows = sweep(brief, design.spec, "n_dc", [max(1, design.spec.n_dc + d) for d in range(-2, 3)], cost)
+        parts += ["", "Fast outlets: service and cost around the chosen number", sweep_text(rows, "DC outlets")]
+    res = design.evaluation.result
+    voltage_profile(res, 30.0)
+    dist = analyze(res)
+    bom = bill_of_materials(design.station, res)
+    parts += ["", "Distribution at the peak of the designed station", dist.to_text(), "", "Components", bom_text(bom)]
+    out = {"design": design, "plan": plan, "sweep": rows, "result": res, "distribution": dist, "bom": bom,
+           "plot": lambda save=None, **kw: plot_design(design, plan, rows, save=save, **kw)}
+    return "\n".join(parts) + "\n", out

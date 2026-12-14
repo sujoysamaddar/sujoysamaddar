@@ -517,7 +517,10 @@ class Studio:
                 report, out = run_evs(case)
                 fd, png = tempfile.mkstemp(suffix=".png", prefix="openpe_ev_")
                 os.close(fd)
-                plot_dashboard(out["result"], save=png, figsize=(10, 7))
+                if "plot" in out:                                  # a design brief: the design and expansion-plan panels
+                    out["plot"](save=png, figsize=(10, 7))
+                else:
+                    plot_dashboard(out["result"], save=png, figsize=(10, 7))
                 self.q.put(("power", report, png, time.perf_counter() - t0))
             except Exception as exc:
                 self.q.put(("simerr", f"{type(exc).__name__}: {exc}", traceback.format_exc()))

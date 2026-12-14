@@ -1,0 +1,27 @@
+* EV DC fast-charger power stage: 800 V DC bus -> buck converter -> lithium-ion pack, CC-CV charging
+.title EV DC fast charger (CC-CV)
+.param vbus=800 fsw=20k icc=60 vmax=398
+Vbus  bus 0   DC {vbus}
+S1    bus sw  gate
+D1    0   sw
+L1    sw  out 1m
+C1    out 0   10u ic=365
+Rdamp out bat 1m
+Y1    bat 0   cells=96 ah=60 soc=0.5 accel=2.4e5
+* ---- control circuit: outer voltage loop sets the current reference (limited to the CC value)
+B1 VSENSOR  vo bat 0
+B2 ISENSOR  il_raw L1
+B3 ZOH      il il_raw fs={fsw}
+B4 CONST    vref value={vmax}
+B5 SUM      verr vref vo signs=+-
+B6 PI       iref verr kp=20 ki=4000 lo=0 hi={icc}
+B7 SUM      ierr iref il signs=+-
+B8 PI       duty ierr kp=0.004 ki=30 lo=0 hi=0.95
+B9 PWM      gate duty freq={fsw}
+.tran 0.5u 12m
+.window 1m
+.plot V(bat),vref I(L1),iref soc(Y1)
+.measure max I(L1)
+.measure final V(bat)
+.meter gauge STATE soc(Y1) min=0 max=1
+.end

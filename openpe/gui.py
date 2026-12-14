@@ -43,6 +43,7 @@ PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CIRCUITS = os.path.join(PROJECT, "circuits")
 EXAMPLES = os.path.join(PROJECT, "examples")
 POWERSYS = os.path.join(PROJECT, "powersystems")
+EVSTATIONS = os.path.join(PROJECT, "evstations")
 COLORS = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d"]
 
 NEW_NETLIST = """* New circuit: RC low-pass filter
@@ -443,7 +444,7 @@ class Studio:
 
     def _build_power_tab(self):
         tab = self.tab_power = ttk.Frame(self.nb)
-        self.nb.add(tab, text="Power system")
+        self.nb.add(tab, text="Power / EV station")
         pan = ttk.PanedWindow(tab, orient="horizontal")
         pan.pack(fill="both", expand=True)
         left = ttk.Frame(pan)
@@ -457,8 +458,8 @@ class Studio:
         pan.add(self.power_canvas, weight=1)
         self.power_png = None
         self.power_canvas.bind("<Configure>", lambda e: self._show_power_png())
-        self._set_power_text("Open a .psys file from the library (Power systems) and press Run to get load flow, "
-                             "short circuit, arc flash, motor starting ... and a one-line diagram.")
+        self._set_power_text("Open a .psys file (Power systems) for load flow, short circuit, arc flash ... or a .evs file "
+                             "(EV stations) for a charging-station simulation, then press Run.")
 
     def _set_power_text(self, text):
         self.power_text.configure(state="normal")
@@ -495,6 +496,28 @@ class Studio:
                 fd, png = tempfile.mkstemp(suffix=".png", prefix="openpe_sld_")
                 os.close(fd)
                 plot_sld(case.system, res.get("loadflow"), res.get("shortcircuit"), save=png, figsize=(9, 7))
+                self.q.put(("power", report, png, time.perf_counter() - t0))
+            except Exception as exc:
+                self.q.put(("simerr", f"{type(exc).__name__}: {exc}", traceback.format_exc()))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _run_ev(self, text):
+        import tempfile
+        from .ev import parse_evs, plot_dashboard, run_evs
+        self._set_busy(True, "Simulating the charging station...")
+        t0 = time.perf_counter()
+        title = os.path.splitext(os.path.basename(self.path))[0] if self.path else "station"
+
+        def work():
+            try:
+                case = parse_evs(text, title)
+                if self.path:
+                    case.base_dir = os.path.dirname(os.path.abspath(self.path))
+                report, out = run_evs(case)
+                fd, png = tempfile.mkstemp(suffix=".png", prefix="openpe_ev_")
+                os.close(fd)
+                plot_dashboard(out["result"], save=png, figsize=(10, 7))
                 self.q.put(("power", report, png, time.perf_counter() - t0))
             except Exception as exc:
                 self.q.put(("simerr", f"{type(exc).__name__}: {exc}", traceback.format_exc()))
@@ -555,6 +578,11 @@ class Studio:
             q = self.tree.insert("", "end", text="Power systems", open=True)
             for p in psys:
                 self.tree.insert(q, "end", iid="psys:" + p, text=os.path.basename(p))
+        evs = sorted(glob.glob(os.path.join(EVSTATIONS, "*.evs")))
+        if evs:
+            q = self.tree.insert("", "end", text="EV stations", open=True)
+            for p in evs:
+                self.tree.insert(q, "end", iid="evs:" + p, text=os.path.basename(p))
         if not nets and not scripts:
             self.tree.insert("", "end", text="(project folder not found)")
 
@@ -648,7 +676,7 @@ class Studio:
 
     def _tree_open(self, _e=None):
         iid = self.tree.focus()
-        if iid.startswith(("net:", "psys:")):
+        if iid.startswith(("net:", "psys:", "evs:")):
             if self._confirm_discard():
                 self.load(iid.split(":", 1)[1])
         elif iid.startswith("py:"):
@@ -685,7 +713,10 @@ class Studio:
         self.pending_run = False
         from .server import simulate_netlist
         text = self.text.get("1.0", "end-1c")
+        from .ev.io import looks_like_evs
         from .power.io import looks_like_psys
+        if looks_like_evs(text):
+            return self._run_ev(text)
         if looks_like_psys(text):
             return self._run_power(text)
         self._set_busy(True, "Simulating...")
@@ -979,8 +1010,9 @@ class Studio:
         from .designparams import extract_params
         self._param_job = None
         text = self.text.get("1.0", "end-1c")
+        from .ev.io import looks_like_evs
         from .power.io import looks_like_psys
-        self.params = [] if looks_like_psys(text) else extract_params(text)
+        self.params = [] if (looks_like_psys(text) or looks_like_evs(text)) else extract_params(text)
         for p in self.params:
             self.nominal.setdefault(p.label, p.value)
         sel = self._selected_label()

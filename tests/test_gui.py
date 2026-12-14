@@ -335,3 +335,16 @@ def test_waveform_hover_cursor_reads_values(app):
     assert "V(b)" in text and "ms" in text                    # the time and the curve's value at that time
     app.canvas_w.callbacks.process("figure_leave_event", type("E", (), {})())
     assert cross.note is None
+
+
+def test_ev_station_file_runs_in_studio(app):
+    path = os.path.join(ROOT, "evstations", "downtown_hub.evs")
+    app.load(path)
+    assert app.params == []                                # no design-parameter panel for station files
+    app.run_netlist()
+    _pump(app, lambda: app.power_png is not None and not app.busy, timeout=120)
+    report = app.power_text.get("1.0", "end")
+    assert "EV charging station 'downtown_hub'" in report or "EV charging station 'Downtown hub'" in report
+    assert "Components" in report and "arc flash at LV" in report
+    assert os.path.getsize(app.power_png) > 20000
+    assert any(i == "evs:" + path for g in app.tree.get_children() for i in app.tree.get_children(g))

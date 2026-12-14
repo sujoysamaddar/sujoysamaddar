@@ -67,6 +67,18 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
       const v = r.res.tran.signals["V(N001)"];
       assert(v[0] < 20 && v[v.length - 1] > 200 && v[v.length - 1] < 280, `shunt generator builds up: ${v[0]} -> ${v[v.length - 1]}`);
     }
+    if (name.startsWith("EV DC fast")) {
+      const soc = r.res.tran.signals["soc(Y1)"], v = r.res.tran.signals["V(N002)"];
+      assert(soc[soc.length - 1] > soc[0] + 0.3, `EV pack charges: ${soc[0]} -> ${soc[soc.length - 1]}`);
+      assert(near(v[v.length - 1], 398.5, 2.0), `charger holds its voltage limit: ${v[v.length - 1]}`);
+      assert(/PI iref_CH1 .* hi=60/.test(r.text) && /PWM gate_CH1/.test(r.text), "charger module expands to its power stage and loops");
+    }
+    if (name.startsWith("EV station feeder")) {
+      // closed form: V2 = 400 - R (P1/V2 + P2/V3),  V3 = V2 - R P2/V3  with R = 0.1225 ohm per cable
+      const v2 = r.res.tran.signals["V(N002)"], v3 = r.res.tran.signals["V(N003)"];
+      assert(near(v2[0], 400, 0.01) && near(v2[v2.length - 1], 375.75, 0.3), `first vehicle bus ${v2[0]} -> ${v2[v2.length - 1]}`);
+      assert(near(v3[v3.length - 1], 358.67, 0.3), `far bus ${v3[v3.length - 1]}`);
+    }
     if (name.startsWith("Common")) {
       const vc = r.res.op.voltages["c"];
       assert(near(vc, 9.0, 0.3), `CE collector ${vc}`);
@@ -78,8 +90,8 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     cats: [...document.querySelectorAll(".cat")].map((x) => x.textContent),
     types: [...document.querySelectorAll('.item[data-type]')].map((x) => x.dataset.type),
   }));
-  assert(palette.cats.includes("Measurement"), "palette has a Measurement category");
-  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE", "SGEN", "PMGEN", "DCGEN", "BAT"])
+  assert(palette.cats.includes("Measurement") && palette.cats.includes("EV station"), "palette has the Measurement and EV station categories");
+  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE", "SGEN", "PMGEN", "DCGEN", "BAT", "EVBAT", "EVCHG", "EVLOAD", "CABLE"])
     assert(palette.types.includes(t), `palette has ${t}`);
   console.log("palette: Measurement instruments present");
 

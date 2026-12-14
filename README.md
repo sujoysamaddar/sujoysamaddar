@@ -333,6 +333,18 @@ plots and the schematic.  The same look is used for the figures the Python API s
 (`Results.plot`, `plot_spectrum`, `plot_bode`, `plot_tcc`): see `openpe.plotstyle` (`set_default("dark")`).
 Studio's plots have a hover cursor that reads every curve at that time.
 
+**EV station** parts (palette category *EV station*) build charging-station circuits by drag and drop:
+
+| Part | What it is |
+|---|---|
+| EV battery pack | the lithium-ion pack (`Y`) with vehicle presets: city car 40 kWh, sedan 75 kWh, SUV 100 kWh and truck 300 kWh (800 V class), van, or custom cells and capacity; initial SOC, SOC acceleration, plot SOC and current |
+| DC fast charger module (CC-CV) | one part that expands to the whole converter: buck power stage, voltage loop (constant voltage), current loop (constant current), sampling and PWM, set by the voltage limit, current limit and switching frequency |
+| EV charging load (constant power) | a plugged-in vehicle for distribution studies: a signal-controlled current source drawing P / V behind a DC-link capacitor, with an optional plug-in time |
+| Feeder cable (Cu XLPE) | resistance and reactance from the cable catalog (16 to 300 mm2), length, parallel runs |
+
+The examples *EV DC fast charger* and *EV station feeder (cable and plug-in vehicles)* use them; the feeder example's two bus voltages match the closed-form
+solution of the constant-power equations to four digits.
+
 **Measurement** parts (palette category *Measurement*) are instruments that become `.meter` lines when you run:
 
 | Part | Connects | Generates |

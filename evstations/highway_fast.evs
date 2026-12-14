@@ -1,0 +1,16 @@
+# Highway fast-charging stop: six 350 kW outlets on a weak 4 MVA grid connection.
+# The stationary battery lets the site serve peaks the contracted import limit alone could not.
+station name="Highway fast stop" hours=24 policy=urgency ess_mode=peak_shave vehicles=170 dc_share=0.95 seed=11
+grid kv=20 mva_sc=60 xr=6 limit_kw=900
+transformer kva=auto count=1
+tariff peak=0.30 shoulder=0.20 off=0.11 demand=14 sell=0.55
+
+cluster A feeder_m=60 cable_mm2=240 runs=3
+charger A type=DC350 count=4
+ess A kwh=800 kw=500 soc=0.7
+
+cluster B feeder_m=90 cable_mm2=240 runs=2
+charger B type=DC150 count=4
+pv B kwp=150 cloud=0.1
+
+fleet mix=city:0.10,sedan:0.30,suv:0.35,van:0.10,truck:0.15

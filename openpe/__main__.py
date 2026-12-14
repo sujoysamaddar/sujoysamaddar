@@ -114,6 +114,36 @@ def _power(args):
     return 0
 
 
+def _ev(args):
+    from .ev import compare_policies, load_evs, plot_dashboard, plot_one_line, run_evs, to_psys
+    from .power import PowerSystemError
+    try:
+        if os.path.exists(args.file):
+            case = load_evs(args.file)
+        else:
+            raise OSError(f"{args.file}: no such file")
+        if args.compare:
+            rows, table = compare_policies(case, seed=args.seed)
+            print(f"{case.station.name}: smart-charging policies on the same vehicles\n{table}")
+            return 0
+        text, out = run_evs(case, args.policy, args.seed, args.hours)
+    except (PowerSystemError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(text)
+    if args.plot:
+        plot_dashboard(out["result"], save=args.plot)
+        print(f"dashboard written to {args.plot}")
+    if args.sld:
+        plot_one_line(out["result"], save=args.sld)
+        print(f"one-line diagram written to {args.sld}")
+    if args.psys:
+        with open(args.psys, "w", encoding="utf-8") as fh:
+            fh.write(to_psys(case.station, out["result"]))
+        print(f"distribution system written to {args.psys}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="openpe", description="OpenPE power-electronics simulator")
     sub = ap.add_subparsers(dest="cmd")
@@ -143,6 +173,15 @@ def main(argv=None):
                     help="run only this study (loadflow, shortcircuit, arcflash, motorstart, harmonics, stability); repeatable")
     pw.add_argument("--plot", metavar="PNG", help="save the one-line diagram")
     pw.add_argument("--show", action="store_true", help="open the one-line diagram in a window")
+    ev = sub.add_parser("ev", help="simulate an EV charging station from a .evs file (chargers, storage, solar, distribution)")
+    ev.add_argument("file")
+    ev.add_argument("--policy", choices=["fcfs", "equal", "urgency", "tou"], help="smart-charging policy (default: from the file)")
+    ev.add_argument("--compare", action="store_true", help="run all four policies on the same vehicles and tabulate")
+    ev.add_argument("--seed", type=int, help="random seed for the vehicle arrivals")
+    ev.add_argument("--hours", type=float, help="simulated hours")
+    ev.add_argument("--plot", metavar="PNG", help="save the dashboard")
+    ev.add_argument("--sld", metavar="PNG", help="save the one-line diagram at the peak")
+    ev.add_argument("--psys", metavar="FILE", help="write the distribution system as a .psys file")
     sub.add_parser("blocks", help="list control block types")
     gui = sub.add_parser("gui", help="start OpenPE Studio, the desktop GUI (default)")
     gui.add_argument("netlist", nargs="?", help="netlist to open")
@@ -181,11 +220,17 @@ def main(argv=None):
 
     if args.cmd == "power":
         return _power(args)
+    if args.cmd == "ev":
+        return _ev(args)
 
     from .designparams import apply_overrides, extract_params, params_table
     from .netlist import parse
     with open(args.netlist, encoding="utf-8") as fh:
         text = fh.read()
+    from .ev.io import looks_like_evs
+    if looks_like_evs(text):
+        args.file, args.policy, args.compare, args.seed, args.hours, args.sld, args.psys = args.netlist, None, False, None, None, None, None
+        return _ev(args)
     from .power.io import looks_like_psys
     if looks_like_psys(text):
         args.file, args.only, args.plot, args.show = args.netlist, [], args.plot, args.show

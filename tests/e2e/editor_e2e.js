@@ -51,6 +51,12 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
       assert(near(meters.AM1.values.rms, 2, 0.02), `ammeter rms ${meters.AM1.values.rms}`);
       console.log("measurement bench: VM1 = " + meters.VM1.values.rms.toFixed(3) + " V, AM1 = " + meters.AM1.values.rms.toFixed(3) + " A");
     }
+    if (name.startsWith("Battery")) {
+      const soc = r.res.tran.signals["soc(Y1)"];
+      assert(soc && soc[soc.length - 1] > soc[0] + 0.05, `battery SOC rises while charging: ${soc && soc[0]} -> ${soc && soc[soc.length - 1]}`);
+      const vb = r.res.tran.signals["V(out)"];
+      assert(vb[vb.length - 1] > 25 && vb[vb.length - 1] < 40, `pack voltage ${vb[vb.length - 1]}`);
+    }
     if (name.startsWith("Common")) {
       const vc = r.res.op.voltages["c"];
       assert(near(vc, 9.0, 0.3), `CE collector ${vc}`);

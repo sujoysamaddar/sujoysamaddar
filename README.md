@@ -418,6 +418,67 @@ parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality con
 
 ---
 
+## EV charging stations (distributed battery charging)
+
+`openpe.ev` simulates a **distributed EV charging station** at four levels, all in the same program:
+
+| Level | What | Where |
+|---|---|---|
+| **Battery** | Lithium-ion pack: open-circuit voltage against SOC, series resistance, C-rate and constant-voltage limits, taper above 80 %, hot and cold derating, heating. The same model is a **circuit element** (`Y` in a netlist, `Battery` in Python, *Battery pack* in the drag-and-drop editor) whose SOC is integrated from its current, with an `accel=` factor so an hours-long charge shows up in a millisecond switching simulation. | `ev/battery.py`, `elements.Battery` |
+| **Charger** | Power stage and control loops of a DC fast charger (800 V bus, buck converter, CC-CV control) charging a pack: `circuits/ev_dc_fast_charger.net`. | `python -m openpe run circuits/ev_dc_fast_charger.net` |
+| **Station** | Clusters of AC (7 / 11 / 22 kW) and DC (50 / 150 / 350 kW) outlets on feeders, each with optional solar and a stationary battery; seeded vehicle arrivals (city car, sedan, SUV, van, truck) with queueing and time-outs; smart-charging policies **fcfs, equal, urgency, tou**; peak shaving and tariff-aware storage; grid import limit and feeder ratings; charger, feeder and transformer losses; an energy balance that closes every step. | `evstations/*.evs` |
+| **Distribution module** | The station as a power system, analysed with the standard tools (`openpe.power`): load flow through the day (bus voltages, feeder and transformer loading), fault levels, breaker and cable checks, arc flash at the LV bus, harmonic distortion from the active chargers, a one-line diagram, and a sized bill of materials. | `ev/distribution.py` |
+
+Standard components in the catalog (`ev/components.py`): distribution transformers 100-2500 kVA with no-load and load losses, XLPE copper cables 16-300 mm2
+with ampacity, resistance and reactance, MCCB / ACB frames with breaking capacity, busbars, and six charger types with efficiency curves, power factor
+and harmonic spectra. Selection helpers pick the smallest standard size for a duty. The values are typical class values: replace them with datasheet data
+for a real design.
+
+```text
+# evstations/downtown_hub.evs
+station name="Downtown hub" hours=24 policy=urgency ess_mode=tou vehicles=150 dc_share=0.5 seed=3
+grid kv=11 mva_sc=250 xr=8 limit_kw=450 kv_lv=0.4
+transformer kva=1000                          # or kva=auto
+tariff peak=0.32 shoulder=0.22 off=0.12 demand=10 sell=0.45 peak_hours=17-21 off_hours=0-6
+cluster A feeder_m=100 cable_mm2=185
+charger A type=DC150 count=2
+charger A type=AC22 count=3
+ess A kwh=300 kw=120 soc=0.5
+cluster B feeder_m=150 cable_mm2=150
+charger B type=DC50 count=2
+charger B type=AC11 count=4
+pv B kwp=100 cloud=0.15
+fleet mix=city:0.30,sedan:0.35,suv:0.20,van:0.10,truck:0.05 shape=commuter park_hours=4
+```
+
+```bash
+python -m openpe ev evstations/downtown_hub.evs --plot hub.png --sld hub_sld.png --psys hub.psys
+python -m openpe ev evstations/depot_overnight.evs --compare            # all four policies on the same vehicles
+python -m openpe power hub.psys                                         # the distribution system with every power-system study
+python -m openpe gui evstations/downtown_hub.evs                        # Studio: results in the "Power / EV station" tab
+```
+
+```python
+import openpe.ev as ev
+case = ev.load_evs("evstations/highway_fast.evs")
+text, out = ev.run_evs(case, policy="urgency")        # simulation + distribution study + bill of materials
+res = out["result"]
+print(res.summary()["peak import (kW)"], res.summary()["sessions meeting target (%)"])
+ev.plot_dashboard(res, save="station.png")
+```
+
+The three bundled stations show different problems: a mixed **downtown hub** (storage and solar behind one transformer), a **highway fast stop**
+(350 kW outlets on a weak 4 MVA connection, where the stationary battery serves peaks the import limit alone could not), and an overnight **van
+depot** where the `tou` policy moves 288 kWh out of the evening peak into the cheap night hours, cutting the energy cost about 13 % with every van
+still fully charged. `examples/20_ev_charging_station.py` runs all four levels.
+
+**What it does not do:** solar and storage are AC-coupled (no shared DC bus); there is no vehicle-to-grid, no grid-side reactive-power control and no
+on-site generation dispatch; arrivals follow a statistical day, not measured traffic (a CSV of real arrivals can be loaded with `fleet file=`); the
+load flow is balanced, harmonic sources add arithmetically (a worst case) and the catalog values are typical rather than a manufacturer's; the
+policies are rule-based, not an optimiser; charger communication (OCPP) and payment are not modelled.
+
+---
+
 ## Feature overview
 
 | PSIM-style feature | OpenPE implementation |
@@ -473,7 +534,7 @@ parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality con
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 220 tests, ~80 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 264 tests, ~75 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -500,6 +561,7 @@ Every script in `examples/` is self-contained and writes plots to
 | `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
 | `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
 | `19_measurement_instruments.py` | Bench of `.meter` instruments on a buck converter: voltmeter, ammeter, wattmeter, power analyser with THD, scope, spectrum, energy, indicator, gauge, CSV logger | 12.00 V mean, 24 W in the load, 25 % indicator duty, 18 % THD of the ripple |
+| `20_ev_charging_station.py` | Distributed EV charging station at four levels: pack charge curve, a DC fast-charger converter (CC-CV into a lithium-ion pack), a station with storage and solar, and its distribution module | 75 kWh pack 10 → 80 % in 24 min; charger holds 60 A then tapers at 398 V; `tou` moves 288 kWh out of the peak |
 | `18_power_system_studies.py` | ETAP-style studies on one plant (`.psys`): load flow, short circuit, relay vs breaker coordination, arc flash at 480 V, motor start, one-line diagram, plus the harmonic and stability cases | 480 V bus: 38.9 kA, 20.7 cal/cm2 (PPE 3); motor start dips the MV bus 11 %, accelerates in 4.5 s |
 | `14_value_changes.py` | Standard-value design (ideal vs E12/E24/E96 resistor), a buck converter with load and reference changes during the run, and value overrides from code | E24 puts the 1 kHz cut-off at 995 Hz (−0.5 %), E12 at 1061 Hz (+6 %) |
 
@@ -515,6 +577,7 @@ python -m openpe run circuits/interleaved_buck.net               # .subckt + .lo
 python -m openpe run circuits/instrumented_buck.net          # .meter bench: voltmeter, analyser, scope, ...
 python -m openpe blocks          # list control block types
 python -m openpe power powersystems/industrial_plant.psys --plot sld.png   # load flow, short circuit, arc flash ...
+python -m openpe ev evstations/downtown_hub.evs --plot hub.png              # EV charging station
 ```
 
 <p align="center">
@@ -581,6 +644,7 @@ T1    p1 p2 s1 s2 2 lm=200u llk=2u    ; transformer, n = Np/Ns
 K1    a b c d 1m 4m 0.99              ; coupled inductors L1 L2 k
 M1    a 0 ra=1 la=5m ke=0.5 j=0.01 tload=tl   ; DC motor
 G1    a b c 0 400 50                  ; 3-phase source, VLL rms, f
+Y1    bat 0 cells=96 ah=60 soc=0.5 accel=2.4e5   ; lithium-ion battery pack: EMF(SOC) behind R, SOC probe soc(Y1)
 * analog devices
 D2    a k is=1e-14 n=1.8 rs=0.1 bv=5.6    ; Shockley diode (any of is/n/rs/bv/cj selects it)
 Q2    c b e NPN is=1e-14 bf=150 vaf=100   ; BJT (NPN|PNP)
@@ -692,6 +756,9 @@ openpe/
   plotstyle.py   modern matplotlib look (light / dark) used by every saved figure
   theme.py       OpenPE Studio themes (light / dark)
   instruments.py virtual meters and output devices (voltmeter ... logger), read from Results
+  ev/            EV charging stations: battery pack, vehicles, chargers, smart-charging policies, solar and storage,
+                 distribution module (load flow, faults, protection, harmonics, bill of materials), .evs files
+  batterymodel.py  lithium-ion cell data shared by the Battery element and openpe.ev
   power/         ETAP-style power-system studies: load flow, short circuit, protection, arc flash, motor starting,
                  stability, harmonics, dispatch / reliability / cables, one-line diagram, .psys files
   gui.py         OpenPE Studio desktop GUI (Tkinter + matplotlib)
@@ -701,6 +768,7 @@ openpe/
 examples/        runnable showcase scripts (+ output/ plots)
 circuits/        example netlists
 powersystems/    example power-system (.psys) cases
+evstations/      example EV charging stations (.evs)
 tests/           pytest suite (analytic checks of every feature, editor API, browser e2e)
 docs/            screenshots
 gui.py, main.py, run_examples.py, run_tests.py   one-click launchers (also as PyCharm run configs in .run/)

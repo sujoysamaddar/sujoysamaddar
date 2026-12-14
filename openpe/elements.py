@@ -14,6 +14,7 @@ negative.
 """
 import numpy as np
 
+from .batterymodel import cell_ocv
 from .waveforms import as_waveform
 
 GROUND_NAMES = {"0", "gnd", "GND", "ground"}
@@ -678,3 +679,63 @@ class DCMotor(Element):
             f"rpm({self.name})": self.w_prev * 60 / (2 * math.pi),
             f"Te({self.name})": self.kt * self.i_prev,
         }
+
+
+class Battery(Element):
+    """Lithium-ion battery pack: an open-circuit voltage that follows the state of charge, behind a series
+    resistance, with the SOC integrated from the current (charging current flows into the + node a).
+
+        v(a) - v(b) = EMF(SOC) + R * i          i = current into the + terminal
+
+    cells      series cells (EMF = cells * cell_ocv(SOC), 4.2 V per cell when full)
+    capacity_ah  pack capacity (Ah);  soc0 initial state of charge 0..1
+    r_int      pack resistance (ohm); default 0.8 mohm per cell for a 60 Ah cell, scaled with 1/capacity
+    accel      SOC time acceleration: one simulated second moves the SOC as `accel` real seconds would, so the
+               hours-long charge is visible in a millisecond-scale switching simulation
+    eta        coulombic efficiency while charging
+    ocv        optional f(soc) -> volts per cell replacing the built-in NMC curve
+    Probes: I(B), soc(B) (0..1), ocv(B) (pack EMF, V).
+    """
+    n_branch = 1
+
+    def __init__(self, name, a, b, cells=96, capacity_ah=60.0, soc0=0.2, r_int=None, accel=1.0, eta=0.99, ocv=None):
+        super().__init__(name, a, b)
+        self.cells, self.capacity_ah = int(cells), float(capacity_ah)
+        if self.cells < 1 or self.capacity_ah <= 0:
+            raise ValueError("battery needs cells >= 1 and capacity_ah > 0")
+        self.soc0 = min(1.0, max(0.0, float(soc0)))
+        self.r_int = float(r_int) if r_int is not None else self.cells * 0.0008 * 60.0 / self.capacity_ah
+        self.accel, self.eta = float(accel), float(eta)
+        self._ocv = ocv or cell_ocv
+
+    def init(self, ctx):
+        self.soc, self.i_prev = self.soc0, 0.0
+
+    def emf(self):
+        return self.cells * float(self._ocv(self.soc))
+
+    def stamp_A(self, A, ctx):
+        a, b = self.idx
+        k = self.br[0]
+        if a >= 0:
+            A[a, k] += 1
+            A[k, a] += 1
+        if b >= 0:
+            A[b, k] -= 1
+            A[k, b] -= 1
+        A[k, k] -= self.r_int
+
+    def stamp_b(self, rhs, ctx):
+        rhs[self.br[0]] += self.emf()
+
+    def update(self, x, ctx):
+        i = x[self.br[0]]
+        self.i_prev = i
+        dq = i * (self.eta if i > 0 else 1.0) * ctx.dt * self.accel / (3600.0 * self.capacity_ah)
+        self.soc = min(1.0, max(0.0, self.soc + dq))
+
+    def current(self, x):
+        return x[self.br[0]]
+
+    def probes(self, x):
+        return {f"I({self.name})": x[self.br[0]], f"soc({self.name})": self.soc, f"ocv({self.name})": self.emf()}

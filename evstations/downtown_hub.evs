@@ -1,0 +1,20 @@
+# Downtown charging hub: two clusters on one 1 MVA transformer.
+#   cluster A  fast chargers and parking posts, with a stationary battery that shaves the peak
+#   cluster B  mid-power chargers and parking posts under a solar canopy
+station name="Downtown hub" hours=24 policy=urgency ess_mode=tou vehicles=150 dc_share=0.5 seed=3
+grid kv=11 mva_sc=250 xr=8 limit_kw=450 kv_lv=0.4
+transformer kva=1000
+tariff peak=0.32 shoulder=0.22 off=0.12 demand=10 sell=0.45 peak_hours=17-21 off_hours=0-6
+
+cluster A feeder_m=100 cable_mm2=185
+charger A type=DC150 count=2
+charger A type=AC22 count=3
+ess A kwh=300 kw=120 soc=0.5
+
+cluster B feeder_m=150 cable_mm2=150
+charger B type=DC50 count=2
+charger B type=AC11 count=4
+pv B kwp=100 cloud=0.15
+
+fleet mix=city:0.30,sedan:0.35,suv:0.20,van:0.10,truck:0.05
+run profile=15

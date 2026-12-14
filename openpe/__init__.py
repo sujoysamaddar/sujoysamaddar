@@ -30,7 +30,7 @@ from .control import (PI, PID, PLL, PWM, ABCtoDQ, Abs, Comparator, Constant, Cur
                       VoltageSensor)
 from .devices import (BJT, CCCS, CCVS, MOSFET, VCCS, VCVS, OpAmp, PNDiode, SaturableInductor, Zener,
                       thermal_voltage)
-from .elements import (Capacitor, CoupledInductors, CurrentSource, DCMotor, Diode, IdealTransformer,
+from .elements import (Battery, Capacitor, CoupledInductors, CurrentSource, DCMotor, Diode, IdealTransformer,
                        Inductor, Resistor, Switch, ThreePhaseSource, Thyristor, Transformer, VoltageSource)
 from .netlist import load as load_netlist
 from .netlist import parse as parse_netlist

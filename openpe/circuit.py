@@ -156,6 +156,10 @@ class Circuit:
     def T(self, name, p1, p2, s1, s2, n, **kw):
         return self.add(el.Transformer(name, p1, p2, s1, s2, n, **kw))
 
+    def Battery(self, name, a, b, **kw):
+        """Lithium-ion pack (EMF follows the state of charge); see :class:`openpe.elements.Battery`."""
+        return self.add(el.Battery(name, a, b, **kw))
+
     # analog / electronic parts
     def Dpn(self, name, a, k, **kw):
         """Shockley (exponential) diode."""

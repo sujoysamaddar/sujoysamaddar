@@ -292,6 +292,7 @@ const SYM = {
   vdc: '<path d="M0-30V-14M0 14V30" class="st"/><circle r="14" class="st"/><path d="M-4-6H4M0-10V-2M-4 7H4" class="st thin"/>',
   vsin: '<path d="M0-30V-14M0 14V30" class="st"/><circle r="14" class="st"/><path d="M-8 0C-6-8-2-8 0 0S6 8 8 0" class="st thin"/>',
   vpulse: '<path d="M0-30V-14M0 14V30" class="st"/><circle r="14" class="st"/><path d="M-8 5H-4V-5H2V5H8" class="st thin"/>',
+  bat: '<path d="M0-30V-12M0 12V30" class="st"/><path d="M-11-12H11M-6-5H6M-11 2H11M-6 9H6" class="st"/><text x="14" y="-14" class="sym small">+</text>',
   idc: '<path d="M0-30V-14M0 14V30" class="st"/><circle r="14" class="st"/><path d="M0 8V-7M-4-3L0-8L4-3" class="st thin"/>',
   sw: '<path d="M-30 0H-12M12 0H30M-12 0L10-9" class="st"/><circle cx="-12" r="2" class="fl"/><circle cx="12" r="2" class="fl"/>' +
       '<path d="M0-20V-6" class="st thin dash"/>',
@@ -349,6 +350,11 @@ const TYPES = {
     props: [["amp", "Amplitude", "10"], ["freq", "Frequency", "50"], ["phase", "Phase (deg)", "0"], ["offset", "Offset", "0"], ["ac", "AC magnitude", "1"], ["plotI", "Plot current", "no", "yes|no"]],
     show: (p) => `${p.amp}V ${p.freq}Hz`,
     emit: (c, N, p) => [`${nm(c, "V")} ${N[0]} ${N[1]} DC ${p.offset} SIN(${p.offset} ${p.amp} ${p.freq} ${p.phase})` + (parseVal(p.ac) ? ` AC ${p.ac}` : "")] }),
+  BAT: vert({ cat: "Sources", title: "Battery pack (Li-ion)", prefix: "Y", svg: SYM.bat, bbox: [-16, -30, 16, 30], label: [24, 0],
+    props: [["cells", "Series cells", "96"], ["ah", "Capacity (Ah)", "60"], ["soc", "Initial SOC (0-1)", "0.5"],
+      ["accel", "SOC time acceleration", "1"], ["plotI", "Plot current", "no", "yes|no"], ["plotSoc", "Plot SOC", "no", "yes|no"]],
+    show: (p) => `${p.cells}s ${p.ah}Ah`,
+    emit: (c, N, p) => [`${nm(c, "Y")} ${N[0]} ${N[1]} cells=${p.cells} ah=${p.ah} soc=${p.soc} accel=${p.accel}`] }),
   VPULSE: vert({ cat: "Sources", title: "Square wave", prefix: "V", svg: SYM.vpulse,
     props: [["v1", "Low", "0"], ["v2", "High", "5"], ["freq", "Frequency", "1k"], ["duty", "Duty", "0.5"]],
     show: (p) => `${p.v1}/${p.v2}V ${p.freq}Hz`,
@@ -752,6 +758,7 @@ function buildNetlist() {
       const nn = nets.names.get(r);
       if (nn && nn !== "0") plots.push(nets.kinds.get(r) === "s" ? nn : `V(${nn})`);
     }
+    if (c.props.plotSoc === "yes") plots.push(`soc(${nm(c, "Y")})`);
     if (c.props.plotI === "yes") {
       let ename = c.props.name;
       if (T.prefix && !T.block && c.type !== "OPAMP") ename = nm(c, T.emit(c, N, c.props)[0][0]);
@@ -1723,6 +1730,23 @@ const EXAMPLES = {
     S.add("PROBE", 450, 200); S.wirePts([[430, 200], [450, 200]]);
     S.add("LABEL", 360, 200, 0, { net: "out" });
     return S.done({ tran: true, dt: "0.3u", tend: "6m", tstart: "0", title: "Buck converter" });
+  },
+  "Battery charging (buck)": () => {
+    const S = new Builder();
+    const vin = S.add("V", 100, 230, 0, { dc: "48" });
+    const sw = S.add("S", 190, 200, 0, {});
+    const d = S.add("D", 250, 230, 3, {});
+    const l = S.add("L", 280, 200, 0, { value: "200u", plotI: "yes" });
+    const c = S.add("C", 360, 230, 1, { value: "100u" });
+    const b = S.add("BAT", 430, 230, 0, { cells: "8", ah: "5", soc: "0.5", accel: "1e5", plotSoc: "yes" });
+    S.add("GND", 100, 270);
+    S.wire(vin, 0, sw, 0); S.wire(sw, 1, d, 1); S.wireTo(l, 1, [430, 200]); S.wirePts([[100, 260], [430, 260]]);
+    const k = S.add("CONST", 60, 110, 0, { value: "0.65" });
+    const pwm = S.add("PWM", 150, 110, 0, { freq: "20k" });
+    S.wire(k, 0, pwm, 0); S.wirePts([[190, 100], [210, 100], [210, 150], [190, 150], [190, 180]]);
+    S.add("PROBE", 450, 200); S.wirePts([[430, 200], [450, 200]]);
+    S.add("LABEL", 360, 200, 0, { net: "out" });
+    return S.done({ tran: true, dt: "0.5u", tend: "6m", title: "Battery charging" });
   },
   "Op-amp inverting amplifier": () => {
     const S = new Builder();

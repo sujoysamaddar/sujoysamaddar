@@ -1,0 +1,12 @@
+# Delivery-van depot: AC posts charge the fleet overnight.  Vans arrive in the evening and stay about 11 hours; the tou
+# policy defers their charging out of the evening peak into the cheap night hours, and a small battery helps.  The run lasts 36 h so the vans' overnight stays are complete.
+station name="Van depot" hours=36 arrive_hours=24 policy=tou ess_mode=tou seed=5 vehicles=30 dc_share=0.0
+grid kv=11 mva_sc=150 xr=7 limit_kw=220
+transformer kva=400
+tariff peak=0.34 shoulder=0.20 off=0.09 demand=9 sell=0.30 peak_hours=17-21 off_hours=22-6
+
+cluster A feeder_m=80 cable_mm2=120
+charger A type=AC11 count=32
+ess A kwh=250 kw=100 soc=0.4
+
+fleet mix=van:0.8,city:0.2 shape=evening park_hours=11

@@ -52,6 +52,8 @@ Directives:
     .measure mean|rms|max|min|pp|thd signal [f0]
     .meter voltmeter|ammeter|wattmeter|analyzer|scope|spectrum|energy|indicator|gauge|logger NAME ...
     .window duration               (measure over the last `duration` seconds)
+    W<name> a b c n [f1 f2] vll= f= p= xs= ra= j= if= rf= lf= tm=    (synchronous generator; PM: psi= and no f1 f2)
+    N<name> a b f1 f2 vr= rpm= if= ra= la= rf= lf= j= res= tm=       (DC generator: separate / shunt / series by wiring)
     Y<name> + - [cells=96] [ah=60] [soc=0.2] [r=ohm] [accel=1]      (lithium-ion battery pack; SOC probe soc(Y1))
     .param name=value              (use {name} anywhere later)
     .end
@@ -66,6 +68,7 @@ from . import control as ctl
 from .changes import ValueChange
 from . import devices as dv
 from . import elements as el
+from . import machines as mc
 from . import waveforms as wf
 from .circuit import Circuit
 from .units import parse_value
@@ -422,6 +425,18 @@ def parse(text, title=None, _subckts=None):
                 if "tload" in opts:
                     opts["t_load"] = opts.pop("tload")
                 c.add(el.DCMotor(head, pos[0], pos[1], **opts))
+            elif kind == "W":                       # synchronous generator: W a b c n [f1 f2] vll= f= p= xs= ra= j= if= rf= lf= tm=
+                names = {"vll": "rated_vll", "f": "freq", "p": "pole_pairs", "if": "if_rated", "b": "bf", "tm": "t_mech",
+                         "isat": "if_sat"}
+                opts = {names.get(k, k): (v if k == "tm" and not re.match(r"^[-+.\d]", v) else _num(v)) for k, v in kw.items()}
+                if len(pos) not in (4, 6):
+                    raise ValueError("a generator needs nodes a b c n and, for a wound field, f1 f2")
+                c.add(mc.SynchronousGenerator(head, *pos, **opts))
+            elif kind == "N":                       # DC generator: N a b f1 f2 vr= rpm= if= ra= la= rf= lf= j= tm=
+                names = {"vr": "v_rated", "rpm": "rpm_rated", "if": "if_rated", "b": "bf", "tm": "t_mech", "isat": "if_sat",
+                         "res": "residual"}
+                opts = {names.get(k, k): (v if k == "tm" and not re.match(r"^[-+.\d]", v) else _num(v)) for k, v in kw.items()}
+                c.add(mc.DCGenerator(head, pos[0], pos[1], pos[2], pos[3], **opts))
             elif kind == "Y":                       # battery pack: Y name + - cells= ah= soc= r= accel=
                 opts = {k: _num(v) for k, v in kw.items()}
                 names = {"ah": "capacity_ah", "soc": "soc0", "r": "r_int"}

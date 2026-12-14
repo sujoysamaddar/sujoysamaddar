@@ -1,0 +1,21 @@
+* Permanent-magnet generator driven by a wind turbine, feeding a diode rectifier, a DC-link capacitor and a load.
+* The turbine torque steps up at 1 s (a gust): the rotor speeds up until the generated power matches the load.
+.title PM generator, rectifier and DC link
+.param tw1=30 tw2=100
+W1  a b c nn psi=1.0 vll=480 f=63.66 p=4 xs=1.0 ra=0.15 j=3 bf=0.2 w0=45 tm=tturb
+* the machine neutral is isolated (a high resistance only fixes its potential for the solver)
+Rnn nn 0 10meg
+D1  a dcp
+D2  b dcp
+D3  c dcp
+D4  dcn a
+D5  dcn b
+D6  dcn c
+Rn  dcn 0 1m
+C1  dcp dcn 2m
+RL  dcp dcn 40
+B1  STEP tturb t_step=1 before={tw1} after={tw2}
+.tran 40u 5
+.plot V(dcp,dcn) speed(W1) Ia(W1)
+.meter voltmeter VDC V(dcp,dcn)
+.end

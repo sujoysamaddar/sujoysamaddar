@@ -32,6 +32,7 @@ from .devices import (BJT, CCCS, CCVS, MOSFET, VCCS, VCVS, OpAmp, PNDiode, Satur
                       thermal_voltage)
 from .elements import (Battery, Capacitor, CoupledInductors, CurrentSource, DCMotor, Diode, IdealTransformer,
                        Inductor, Resistor, Switch, ThreePhaseSource, Thyristor, Transformer, VoltageSource)
+from .machines import DCGenerator, SynchronousGenerator
 from .netlist import load as load_netlist
 from .netlist import parse as parse_netlist
 from .losses import LossReport, junction_temperature, loss_report

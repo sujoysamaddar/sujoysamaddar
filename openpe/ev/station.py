@@ -51,6 +51,13 @@ class PvSpec:
     kwp: float
     perf: float = 0.80              # performance ratio including inverter
     cloud: float = 0.15             # day-to-day variability (0 = clear sky)
+    lat: float = None               # give a latitude to use the physical solar model of openpe.solar (sun position,
+    lon: float = 0.0                # plane-of-array irradiance, cell temperature, inverter) instead of the simple bell
+    tz: float = 0.0
+    tilt: float = None              # default: the latitude
+    azimuth: float = 180.0          # degrees from north (180 = south)
+    day: int = 172                  # day of the year the simulation starts
+    tracking: str = "fixed"         # or "single_axis"
 
 
 @dataclass
@@ -141,6 +148,16 @@ def pv_profile(n, dt_min, kwp, perf=0.8, cloud=0.15, seed=1):
         c[k] = x
     factor = np.clip(1.0 - cloud * (0.5 + 0.5 * np.tanh(c)) * 2.0, 0.1, 1.0) if cloud > 0 else np.ones(n)
     return kwp * perf * clear * factor
+
+
+def pv_series(spec, n, dt_min, seed=1):
+    """kW produced by a PvSpec: the simple bell profile, or with a latitude the physical model of ``openpe.solar``."""
+    if spec.lat is None:
+        return pv_profile(n, dt_min, spec.kwp, spec.perf, spec.cloud, seed)
+    from ..solar import PVSystem
+    tilt = abs(spec.lat) if spec.tilt is None else spec.tilt
+    sysm = PVSystem(kwp=spec.kwp, lat=spec.lat, lon=spec.lon, tz=spec.tz, tilt=tilt, azimuth=spec.azimuth, tracking=spec.tracking)
+    return sysm.power_series(n, dt_min, spec.day, sky=min(1.0, max(0.1, 1.0 - spec.cloud)), seed=seed)
 
 
 # ------------------------------------------------------------------------------------ results
@@ -308,7 +325,7 @@ def simulate(station, fleet=None, hours=24.0, dt_min=1.0, policy=None, seed=None
     pv = np.zeros((n, nc))
     for ci, cl in enumerate(st.clusters):
         if cl.pv:
-            pv[:, ci] = pv_profile(n, dt_min, cl.pv.kwp, cl.pv.perf, cl.pv.cloud, seed + ci)
+            pv[:, ci] = pv_series(cl.pv, n, dt_min, seed + ci)
     ess_soc_now = [cl.ess.soc0 if cl.ess else np.nan for cl in st.clusters]
     a = lambda *shape: np.zeros(shape)   # noqa: E731
     p_out, p_ch, p_pva, p_pvu, p_ess = a(n), a(n), a(n), a(n), a(n)

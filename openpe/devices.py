@@ -600,3 +600,85 @@ class SaturableInductor(Element):
     def probes(self, x):
         return {f"I({self.name})": self._i, f"L({self.name})": self.inductance(self._i),
                 f"flux({self.name})": self.lam_prev}
+
+
+# ---------------------------------------------------------------------------
+# Photovoltaic panel
+# ---------------------------------------------------------------------------
+class SolarPanel(Element):
+    """Photovoltaic panel or array: the single-diode model of ``openpe.pv`` solved inside the circuit (Newton companion).
+
+        SolarPanel("PV1", "+", "-", voc=37.8, isc=8.9, vmp=30.5, imp=8.2, cells=60, series=10, parallel=2, g=1000, t=25)
+
+    The panel delivers current out of its ``+`` node.  ``g`` is the irradiance in W/m2 and ``t`` the cell temperature in
+    degC (or, with ``noct`` given, the ambient temperature: cell = ambient + (noct - 20) * g / 800).  Each is a number,
+    a function f(t) of time, or the name of a control signal, so shading, clouds and temperature can be driven from
+    a waveform, a lookup table or a block diagram.  ``series`` x ``parallel`` modules make the array.
+    Probes: I(P) (current into the circuit), power(P) (W), irr(P), tcell(P).
+    """
+    is_nonlinear = True
+
+    def __init__(self, name, a, b, voc=37.8, isc=8.9, vmp=30.5, imp=8.2, cells=60, series=1, parallel=1, ki=0.0005,
+                 n=None, kv=None, g=1000.0, t=25.0, noct=None, module=None):
+        super().__init__(name, a, b)
+        from .pv import PVModule
+        base = module or PVModule.from_datasheet(float(voc), float(isc), float(vmp), float(imp), cells=int(cells), ki=float(ki),
+                                                 n=n, kv=kv)
+        self.module = base.scaled(series, parallel) if (series != 1 or parallel != 1) else base
+        self.g_spec, self.t_spec = g, t
+        self.noct = None if noct is None else float(noct)
+        self.series, self.parallel = int(series), int(parallel)
+
+    def _val(self, spec, ctx, default_t=0.0):
+        if isinstance(spec, str):
+            return float(ctx.signals.get(spec, 0.0))
+        if callable(spec):
+            return float(spec(ctx.t))
+        return float(spec)
+
+    def _condition(self, ctx):
+        g = max(self._val(self.g_spec, ctx), 0.0)
+        t = self._val(self.t_spec, ctx)
+        if self.noct is not None:
+            t = t + (self.noct - 20.0) * g / 800.0
+        return g, t
+
+    def init(self, ctx):
+        self.g, self.t_cell = self._condition(ctx)
+        self.v_it = 0.0
+        self.i_out = 0.0
+        self.v_out = 0.0
+
+    def stamp_b(self, rhs, ctx):
+        self.g, self.t_cell = self._condition(ctx)
+
+    def stamp_nl(self, A, rhs, x, ctx):
+        m = self.module
+        voc = m.voc_at(max(self.g, 1.0), self.t_cell)
+        v = self.voltage(x)
+        # the exponential grows quickly past Voc: keep the linearisation point inside the useful range and limit each Newton step
+        v = min(max(v, -2.0 * voc), 1.25 * voc)
+        dv = v - self.v_it
+        step = 0.15 * voc + 1.0
+        if abs(dv) > step:
+            v = self.v_it + math.copysign(step, dv)
+        self.v_it = v
+        g = max(self.g, 1e-3)
+        i = m.current(v, g, self.t_cell)
+        gd = -m.didv(v, i, g, self.t_cell)
+        a, b = self.idx
+        stamp_g(A, a, b, gd + GMIN)
+        stamp_i(rhs, a, b, -i - (gd + GMIN) * v)
+
+    def update(self, x, ctx):
+        v = self.voltage(x)
+        self.v_out = v
+        self.i_out = self.module.current(v, max(self.g, 1e-3), self.t_cell) if self.g > 0 else 0.0
+        self.v_it = v
+
+    def current(self, x):
+        return -self.i_out
+
+    def probes(self, x):
+        return {f"I({self.name})": -self.i_out, f"power({self.name})": self.v_out * self.i_out,
+                f"irr({self.name})": self.g, f"tcell({self.name})": self.t_cell}

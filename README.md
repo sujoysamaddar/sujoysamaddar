@@ -469,6 +469,7 @@ step is much shorter than the electrical period and the inertia is not tiny; no 
 
 | Level | What | Where |
 |---|---|---|
+| **Solar** | Single-diode PV module fitted to datasheet values, partial shading with bypass diodes, sun position and irradiance, cell temperature, inverter, daily and annual yield, tilt optimisation and tracking. The panel is a **circuit element** (`P`, `SolarPanel`) with an `MPPT` block (P&O, incremental conductance) for boost and buck converters. See *Solar power simulation*. | `pv.py`, `solar.py`, `devices.SolarPanel`, `control.MPPT` |
 | **Battery** | Lithium-ion pack: open-circuit voltage against SOC, series resistance, C-rate and constant-voltage limits, taper above 80 %, hot and cold derating, heating. The same model is a **circuit element** (`Y` in a netlist, `Battery` in Python, *Battery pack* in the drag-and-drop editor) whose SOC is integrated from its current, with an `accel=` factor so an hours-long charge shows up in a millisecond switching simulation. | `ev/battery.py`, `elements.Battery` |
 | **Charger** | Power stage and control loops of a DC fast charger (800 V bus, buck converter, CC-CV control) charging a pack: `circuits/ev_dc_fast_charger.net`. | `python -m openpe run circuits/ev_dc_fast_charger.net` |
 | **Station** | Clusters of AC (7 / 11 / 22 kW) and DC (50 / 150 / 350 kW) outlets on feeders, each with optional solar and a stationary battery; seeded vehicle arrivals (city car, sedan, SUV, van, truck) with queueing and time-outs; smart-charging policies **fcfs, equal, urgency, tou**; peak shaving and tariff-aware storage; grid import limit and feeder ratings; charger, feeder and transformer losses; an energy balance that closes every step. | `evstations/*.evs` |
@@ -571,6 +572,69 @@ prices are typical, and one transformer and a radial layout are assumed.
 
 ---
 
+## Solar power simulation
+
+Photovoltaics at three levels: the **module**, the **resource and yield**, and the **converter circuit** with maximum-power-point tracking.
+
+**Module** (`openpe.pv`).  `PVModule.from_datasheet(voc, isc, vmp, imp, cells=60, ki=0.0005, kv=None)` fits the single-diode model (photocurrent,
+saturation current, series and shunt resistance, ideality factor) so that the four datasheet points are reproduced exactly; the temperature and
+irradiance dependence follows De Soto (`Iph` proportional to `G`, `I0` from the band gap, `Rsh` inversely with `G`).  `kv` sets the open-circuit
+voltage temperature coefficient.  `iv_curve`, `mpp`, `scaled(series, parallel)` and `string_mpp([g per substring])` give I-V and P-V curves and
+the **partial-shading** case: bypass diodes clamp each substring, the power curve gets several maxima and the global one is found.
+
+**Resource and yield** (`openpe.solar`).  Sun position (NOAA equations), clear-sky global irradiance (Haurwitz) split into direct and diffuse (Erbs), a
+seeded cloud series, plane-of-array irradiance (Hay-Davies, ground reflection) for a fixed tilt and azimuth or a single-axis tracker, cell
+temperature (Faiman, from wind and irradiance), the temperature coefficient, soiling / mismatch / wiring / availability losses, an inverter with its
+quadratic loss curve and clipping, and yearly degradation:
+
+```python
+from openpe.solar import PVSystem, optimize_tilt
+site = PVSystem(kwp=10, lat=48.1, lon=11.6, tz=1, tilt=35, azimuth=180)
+print(site.day(172, dt_min=10, sky=0.7).to_text())      # one day: energy, peak, performance ratio
+print(site.year("temperate").to_text())                 # monthly energy, kWh/kWp, performance ratio, clipping
+best_tilt, _, table = optimize_tilt(site)
+```
+
+Pass `module=` to use the exact single-diode power curve instead of the linear temperature coefficient.  The weather is statistical (a typical
+year of days drawn around monthly clearness values for `sunny`, `temperate`, `cloudy`, `tropical`), good for comparing designs and
+orientations, not for predicting one particular year.
+
+**Circuit** (netlist `P`, block `MPPT`).  The PV array is an element solved inside the circuit with Newton iteration, so it can feed any converter:
+
+```
+P1  pv 0  voc=37.8 isc=8.9 vmp=30.5 imp=8.2 ns=60 series=2 parallel=1 g=1000 t=25      # g in W/m2, t = cell temperature (degC)
+P2  pv 0  ... g=gsig t=20 noct=45         # irradiance from a control signal, ambient 20 degC with a NOCT cell model
+.change 130m P1 g=600                     # a cloud
+B5 MPPT duty vpv ipv algo=po step=0.01 ts=3m d0=0.35        # algo=po (perturb and observe) or inc (incremental conductance)
+```
+
+`P` probes: `I(P1)` (negative while generating, like every source), `power(P1)`, `irr(P1)`, `tcell(P1)`.  The tracker takes the averaged panel voltage
+and current and returns the duty ratio of a boost or buck converter (`pol=-1`, the default, when more duty pulls the panel voltage down).
+
+| File | What it shows |
+|------|---------------|
+| `circuits/pv_iv_curve.net` | `.dc` sweep of the terminal voltage: the I-V and P-V curve of a module |
+| `circuits/pv_boost_mppt.net` | two modules, boost converter, P&O tracking within 1.5 % of the maximum, then re-tracking after the irradiance falls to 600 W/m2 |
+| `circuits/pv_charge_controller.net` | four modules, MPPT buck converter, lithium-ion battery bus (incremental conductance) |
+| `evstations/solar_carport.evs` | an EV station whose canopy uses the physical solar model: `pv B kwp=100 lat=41 lon=2 tz=1 tilt=20 day=80` |
+
+**Command line.**
+
+```bash
+python -m openpe solar --lat 48 --kwp 10 --day 172 --sky 0.7 --plot day.png     # one day
+python -m openpe solar --lat 48 --kwp 10 --annual --climate sunny --plot year.png
+python -m openpe solar --lat 48 --optimize                                       # annual energy against tilt
+python -m openpe solar --curves --voc 37.8 --isc 8.9 --vmp 30.5 --imp 8.2 --plot curves.png
+```
+
+**In the editor** the *Solar* category holds the PV module / array (irradiance and cell temperature as properties, with *Change irradiance at time*)
+and an MPPT boost converter module (power stage, sensors, tracker and PWM in one part); the example *Solar PV with MPPT boost converter* loads
+a complete circuit.
+
+**What it does not do:** no shading from buildings or rows (only the substring shading you specify), no mismatch between modules beyond a loss
+factor, no spectral or angle-of-incidence loss beyond the loss factors, no DC-coupled storage (the EV station adds solar AC-coupled), and the
+MPPT algorithms are the two textbook ones (no global search for the multi-peak case).
+
 ## Feature overview
 
 | PSIM-style feature | OpenPE implementation |
@@ -626,7 +690,7 @@ prices are typical, and one transformer and a radial layout are assumed.
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 307 tests, ~170 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 317 tests, ~170 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -653,6 +717,7 @@ Every script in `examples/` is self-contained and writes plots to
 | `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
 | `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
 | `19_measurement_instruments.py` | Bench of `.meter` instruments on a buck converter: voltmeter, ammeter, wattmeter, power analyser with THD, scope, spectrum, energy, indicator, gauge, CSV logger | 12.00 V mean, 24 W in the load, 25 % indicator duty, 18 % THD of the ripple |
+| `23_solar_power.py` | Solar power: single-diode module and I-V curves, partial shading, a day and a year of yield, tilt and tracking, a boost converter with MPPT through an irradiance drop | 250.1 W module; partly shaded string has two power peaks (global 911 W); 10 kWp at 48 N: 1,060 kWh/kWp; P&O MPPT within 1.5 % of the maximum |
 | `22_ev_station_design.py` | Design and plan a charging station from a brief: Erlang-B start, simulation-driven sizing, cost, alternatives and a ten-year expansion plan | retail park: 4 DC150 + 7 AC11 for 457 thousand; staging beats the upfront build (NPV 0.78 million against 0.43 million) |
 | `21_generator_simulation.py` | Generators as circuit elements: open-circuit characteristic and load regulation, AVR and governor on a load step, sudden short circuit, a generator on a stiff network, a PM wind generator behind a rectifier, a self-excited DC generator | line voltage within 0.1 % of the phasor solution; steady fault current 191.8 A (E/Z 191.8 A); swing 4.14 Hz (predicted 4.14 Hz) |
 | `20_ev_charging_station.py` | Distributed EV charging station at four levels: pack charge curve, a DC fast-charger converter (CC-CV into a lithium-ion pack), a station with storage and solar, and its distribution module | 75 kWh pack 10 → 80 % in 24 min; charger holds 60 A then tapers at 398 V; `tou` moves 288 kWh out of the peak |
@@ -741,6 +806,8 @@ G1    a b c 0 400 50                  ; 3-phase source, VLL rms, f
 W1    a b c 0 f1 f2 vll=400 f=50 p=2 xs=1.2 ra=0.1 j=4 if=2 rf=10 lf=1 tm=tmech   ; synchronous generator (psi= for permanent magnets)
 N1    a b f1 f2 vr=230 rpm=1500 if=1 ra=0.5 la=5m rf=230 lf=5 j=1 res=0.03 tm=0   ; DC generator (separate / shunt / series by wiring)
 Y1    bat 0 cells=96 ah=60 soc=0.5 accel=2.4e5   ; lithium-ion battery pack: EMF(SOC) behind R, SOC probe soc(Y1)
+P1    pv 0 voc=37.8 isc=8.9 vmp=30.5 imp=8.2 ns=60 series=2 g=1000 t=25   ; PV panel/array (g W/m2, t degC; g and t may be a control signal; noct=45 makes t the ambient)
+B5 MPPT duty vpv ipv algo=po step=0.01 ts=3m d0=0.35               ; maximum-power-point tracker (algo=po|inc) for a PV converter
 * analog devices
 D2    a k is=1e-14 n=1.8 rs=0.1 bv=5.6    ; Shockley diode (any of is/n/rs/bv/cj selects it)
 Q2    c b e NPN is=1e-14 bf=150 vaf=100   ; BJT (NPN|PNP)
@@ -854,6 +921,8 @@ openpe/
   instruments.py virtual meters and output devices (voltmeter ... logger), read from Results
   ev/            EV charging stations (with design and planning: queueing, cost model, expansion plan): battery pack, vehicles, chargers, smart-charging policies, solar and storage,
                  distribution module (load flow, faults, protection, harmonics, bill of materials), .evs files
+  pv.py          photovoltaic module: single-diode model fitted to datasheet values, I-V curves, partial shading
+  solar.py       sun position, irradiance, cell temperature, inverter, daily and annual yield, tilt optimisation
   machines.py    generators as circuit elements: synchronous (wound field or PM) and DC, with prime-mover torque input
   batterymodel.py  lithium-ion cell data shared by the Battery element and openpe.ev
   power/         ETAP-style power-system studies: load flow, short circuit, protection, arc flash, motor starting,
@@ -861,7 +930,7 @@ openpe/
   gui.py         OpenPE Studio desktop GUI (Tkinter + matplotlib)
   server.py      local web server for the schematic editor (/api/simulate)
   editor/        the drag-and-drop schematic editor (single HTML file, no dependencies)
-  __main__.py    command-line interface (gui, editor, run, power, blocks); no arguments = desktop GUI
+  __main__.py    command-line interface (gui, editor, run, power, ev, solar, blocks); no arguments = desktop GUI
 examples/        runnable showcase scripts (+ output/ plots)
 circuits/        example netlists
 powersystems/    example power-system (.psys) cases

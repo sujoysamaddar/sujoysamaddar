@@ -19,10 +19,11 @@ from dataclasses import dataclass
 from typing import Optional
 
 from . import control as ctl
+from . import devices as dv
 from . import elements as el
 from .waveforms import DC
 
-_ALIASES = {"tload": "t_load", "load": "t_load", "tm": "t_mech", "torque": "t_mech"}
+_ALIASES = {"tload": "t_load", "load": "t_load", "tm": "t_mech", "torque": "t_mech", "g": "g_spec", "irr": "g_spec", "t": "t_spec"}
 _POSITIVE = ("r", "c", "l")
 
 
@@ -47,6 +48,8 @@ def default_attr(obj):
         return "l"
     if isinstance(obj, (el.VoltageSource, el.CurrentSource)):
         return "value"
+    if isinstance(obj, dv.SolarPanel):
+        return "g_spec"            # the irradiance
     if isinstance(obj, ctl.Constant):
         return "value"
     if isinstance(obj, ctl.Gain):

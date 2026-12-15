@@ -1,0 +1,25 @@
+* Solar charge controller: PV array -> MPPT buck converter -> 48 V lithium battery bus with a load
+.title PV battery charge controller (MPPT buck)
+.param fsw=25k
+* four modules in series (Vmp 122 V), 1000 W/m2, the cell temperature rises with the irradiance (NOCT 45 degC, ambient 25 degC)
+P1    pv 0   voc=37.8 isc=8.9 vmp=30.5 imp=8.2 ns=60 series=4 g=1000 t=25 noct=45
+Cpv   pv 0   100u
+S1    pv sw  gate
+D1    0  sw
+L1    sw bat 500u
+Cb    bat 0  100u ic=52
+Y1    bat 0  cells=14 ah=100 soc=0.4 accel=4000
+Rload bat 0  8
+* ---- MPPT on the array
+B1 VSENSOR  vpv_raw pv 0
+B2 ISENSOR  ipv_raw P1 gain=-1
+B3 AVERAGE  vpv vpv_raw freq={fsw}
+B4 AVERAGE  ipv ipv_raw freq={fsw}
+B5 MPPT     duty vpv ipv algo=inc step=0.01 ts=3m d0=0.3 lo=0.1 hi=0.95
+B6 PWM      gate duty freq={fsw}
+B7 PRODUCT  ppv vpv ipv
+.tran 2u 150m
+.window 10m
+.plot V(pv),vpv ppv I(Y1),I(Rload) soc(Y1)
+.measure final soc(Y1)
+.end

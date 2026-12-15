@@ -536,6 +536,63 @@ class SampleHold(Block):
         return self.y
 
 
+class MPPT(Block):
+    """Maximum-power-point tracker for a photovoltaic converter.  Inputs: PV voltage and PV current (feed it averaged
+    values, e.g. through LOWPASS blocks, not the switching ripple).  Output: the converter duty ratio.
+
+    algo   'po'  perturb and observe: step the duty; keep going while the power rises, reverse when it falls
+           'inc' incremental conductance: move toward the point where dI/dV = -I/V
+    step   duty step per update;  ts the update period (s);  d0 the start duty;  lo, hi duty limits
+    pol    sign of d(PV voltage)/d(duty): -1 (the default) for a boost, and for a buck feeding a battery or a resistor, where a
+           larger duty draws more current from the panel and pulls its voltage down; +1 for a converter driven the other way round
+    The output is the duty; the power of the last sample is kept in ``p_last``.
+    """
+
+    def __init__(self, out, v, i, algo="po", step=0.005, ts=1e-3, d0=0.5, lo=0.05, hi=0.95, pol=-1.0):
+        super().__init__(out, [v, i])
+        self.algo = str(algo).lower()
+        if self.algo not in ("po", "inc"):
+            raise ValueError("MPPT algo must be 'po' or 'inc'")
+        self.step_size, self.ts, self.d0 = float(step), float(ts), float(d0)
+        self.lo, self.hi = float(lo), float(hi)
+        self.pol = 1.0 if float(pol) >= 0 else -1.0
+
+    def init(self, ctx):
+        self.d, self.next_t = self.d0, 0.0
+        self.v_prev = self.i_prev = self.p_prev = None
+        self.dir = 1.0                       # the direction of the last duty move (+1 raises it)
+        self.p_last = 0.0
+
+    def step(self, u, ctx):
+        if ctx.t + 1e-12 < self.next_t:
+            return self.d
+        self.next_t += self.ts
+        while self.next_t <= ctx.t:
+            self.next_t += self.ts
+        v, i = float(u[0]), float(u[1])
+        p = v * i
+        self.p_last = p
+        if self.v_prev is not None:
+            if self.algo == "po":
+                if p < self.p_prev - 1e-9 * max(1.0, abs(self.p_prev)):
+                    self.dir = -self.dir
+                self.d += self.dir * self.step_size
+            else:
+                dv, di = v - self.v_prev, i - self.i_prev
+                if abs(dv) < 1e-6:
+                    move = 0.0 if abs(di) < 1e-6 else (1.0 if di > 0 else -1.0)    # irradiance change at constant voltage
+                else:
+                    err = di / dv + i / max(v, 1e-6)          # > 0: left of the MPP, raise the voltage
+                    move = 0.0 if abs(err) * max(v, 1e-6) < 0.002 * max(abs(i), 1e-6) else (1.0 if err > 0 else -1.0)
+                self.d += self.pol * move * self.step_size
+                self.dir = self.pol * move or self.dir
+        else:                                # the first sample: perturb once so that the next sample shows a slope
+            self.d += self.dir * self.step_size
+        self.d = min(self.hi, max(self.lo, self.d))
+        self.v_prev, self.i_prev, self.p_prev = v, i, p
+        return self.d
+
+
 class MovingAverage(Block):
     """Average of the input over one period of freq (e.g. a mean meter)."""
 

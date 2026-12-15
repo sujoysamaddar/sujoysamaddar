@@ -1,0 +1,25 @@
+* Photovoltaic boost converter with maximum-power-point tracking (perturb and observe)
+.title PV boost converter with MPPT
+.param fsw=25k
+* two 250 W modules in series, 1000 W/m2 at 25 degC; the irradiance drops to 600 W/m2 at 130 ms
+P1    pv 0   voc=37.8 isc=8.9 vmp=30.5 imp=8.2 ns=60 series=2 g=1000 t=25
+Cpv   pv 0   100u
+L1    pv sw  1m
+S1    sw 0   gate
+D1    sw out
+Cout  out 0  47u ic=100
+Rload out 0  30
+* ---- MPPT: the panel voltage and current are averaged over a switching period, the tracker sets the duty
+B1 VSENSOR  vpv_raw pv 0
+B2 ISENSOR  ipv_raw L1
+B3 AVERAGE  vpv vpv_raw freq={fsw}
+B4 AVERAGE  ipv ipv_raw freq={fsw}
+B5 MPPT     duty vpv ipv algo=po step=0.01 ts=3m d0=0.35 lo=0.1 hi=0.9
+B6 PWM      gate duty freq={fsw}
+B7 PRODUCT  ppv vpv ipv
+.change 130m P1 g=600
+.tran 2u 260m
+.window 10m
+.plot V(pv),vpv ppv duty
+.measure final V(out)
+.end

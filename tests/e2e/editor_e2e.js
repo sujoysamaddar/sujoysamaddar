@@ -159,10 +159,11 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
   // ---- 2. build a voltage divider from scratch with the mouse
   await page.evaluate(() => OpenPE.loadDoc({ comps: [], wires: [], sim: {} }, "blank"));
   await page.evaluate(() => { const v = OpenPE.view; v.x = 0; v.y = 0; v.k = 1; });
-  const canvas = await page.locator("#svg").boundingBox();
+  let canvas = await page.locator("#svg").boundingBox();
   const at = (x, y) => [canvas.x + x, canvas.y + y];           // world == canvas px at k=1, view at 0,0
   const dragPart = async (type, x, y, rotate = 0) => {      // press on a palette item, drag, release on the canvas
-    const b = await page.locator(`.item[data-type="${type}"]`).boundingBox();
+    await page.locator(`.item[data-type="${type}"]`).first().scrollIntoViewIfNeeded();
+    const b = await page.locator(`.item[data-type="${type}"]`).first().boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down();
     await page.mouse.move(...at(x - 40, y - 30), { steps: 8 });
     for (let i = 0; i < rotate; i++) await page.keyboard.press("r");   // rotate while dragging
@@ -377,6 +378,173 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
   await page.waitForFunction(() => OpenPE.results && OpenPE.results.warnings && OpenPE.results.warnings.length);
   await page.locator('.tab[data-tab="msg"]').click();
   assert((await page.locator("#tabBody").innerText()).includes("milli"), "warning shown in Messages");
+
+  // ---- 7. more drag and drop: insert on a wire, drag-to-plot, blocks, favourites, align, scrub, file drop
+  const blank = async () => {
+    await page.evaluate(() => OpenPE.loadDoc({ comps: [], wires: [], sim: {} }, "blank"));
+    await page.evaluate(() => { const v = OpenPE.view; v.x = 0; v.y = 0; v.k = 1; });
+  };
+  const addWire = (pts) => page.evaluate((pts) => { OpenPE.doc.wires.push({ id: "w" + OpenPE.doc.nextId++, pts }); OpenPE.select([]); }, pts);
+  const pinsOn = (name) => page.evaluate((name) => OpenPE.pinsOf(OpenPE.doc.comps.find((c) => c.props.name === name)).map((p) => [p.x, p.y]), name);
+  await blank();
+  canvas = await page.locator("#svg").boundingBox();                   // the panel layout may have changed since section 2
+  await page.evaluate(() => { OpenPE.loadDoc({ comps: [], wires: [{ id: "w1", pts: [[100, 200], [300, 200]] }], sim: {} }, "wire"); const v = OpenPE.view; v.x = 0; v.y = 0; v.k = 1; });
+  await dragPart("R", 200, 204);                                   // palette drag onto the wire
+  let wires = await page.evaluate(() => OpenPE.doc.wires.map((w) => w.pts));
+  assert(wires.length === 2 && JSON.stringify(wires[0]) === "[[100,200],[170,200]]" && JSON.stringify(wires[1]) === "[[230,200],[300,200]]", "palette drop cuts the wire: " + JSON.stringify(wires));
+  assert(JSON.stringify(await pinsOn("R1")) === "[[170,200],[230,200]]", "the resistor pins sit on the cut ends");
+  await page.evaluate(() => OpenPE.undo());
+  assert((await page.evaluate(() => OpenPE.doc.wires.length)) === 1 && (await page.evaluate(() => OpenPE.doc.comps.length)) === 0, "undo restores the uncut wire");
+  await page.evaluate(() => OpenPE.redo());
+  await addWire([[400, 100], [400, 300]]);                         // vertical wire: a horizontal part turns to fit
+  await dragPart("C", 403, 200);
+  const cap = await page.evaluate(() => ({ rot: OpenPE.doc.comps.find((x) => x.type === "C").rot }));
+  assert((await pinsOn("C1")).every((p) => p[0] === 400) && cap.rot % 2 === 1, "the part is rotated onto a vertical wire");
+  // a loose part dragged onto a wire
+  await page.evaluate(() => OpenPE.placeAt("L", 200, 330));
+  await addWire([[100, 450], [300, 450]]);
+  await page.mouse.move(...at(200, 330)); await page.mouse.down();
+  await page.mouse.move(...at(200, 447), { steps: 8 });
+  assert(await page.evaluate(() => !!document.querySelector("#svg .wire.ins")), "the target wire is highlighted while dragging");
+  await page.mouse.move(...at(200, 452), { steps: 5 }); await page.mouse.up();
+  wires = await page.evaluate(() => OpenPE.doc.wires.map((w) => w.pts));
+  assert(wires.some((w) => JSON.stringify(w) === "[[100,450],[170,450]]") && wires.some((w) => JSON.stringify(w) === "[[230,450],[300,450]]"), "moving a part onto a wire inserts it: " + JSON.stringify(wires));
+  // a part that is already wired in is only moved, never inserted
+  const nWires = await page.evaluate(() => OpenPE.doc.wires.length);
+  await page.mouse.move(...at(200, 450)); await page.mouse.down(); await page.mouse.move(...at(200, 520), { steps: 4 }); await page.mouse.up();
+  assert((await page.evaluate(() => OpenPE.doc.wires.length)) === nWires, "a connected part is not inserted anywhere");
+  console.log("insert on wire ok");
+
+  // drag-to-plot: drop a part and a wire on the waveform panel
+  await page.evaluate(() => OpenPE.loadDoc(OpenPE.EXAMPLES["Buck converter (PWM)"](), "buck"));
+  const cpos = await page.evaluate(() => { const c = OpenPE.doc.comps.find((x) => x.type === "C"); return OpenPE.worldToScreen(c.x, c.y); });
+  const panel = await page.locator("#bottom").boundingBox();
+  const wasAt = await page.evaluate(() => JSON.stringify(OpenPE.doc.comps.map((c) => [c.x, c.y])));
+  await page.mouse.move(...cpos); await page.mouse.down();
+  await page.mouse.move(cpos[0], cpos[1] + 100, { steps: 4 });
+  await page.mouse.move(panel.x + 300, panel.y + 120, { steps: 6 });
+  assert(await page.evaluate(() => document.querySelector("#bottom").classList.contains("dropping")), "the panel shows a drop target");
+  await page.mouse.up();
+  await page.waitForFunction(() => OpenPE.results && OpenPE.results.tran && "I(C1)" in OpenPE.results.tran.signals, null, { timeout: 30000 });
+  assert((await page.evaluate(() => JSON.stringify(OpenPE.doc.comps.map((c) => [c.x, c.y])))) === wasAt, "dropping on the panel does not move the part");
+  assert((await page.evaluate(() => OpenPE.doc.sim.extraPlots)).includes("I(C1)") && (await page.evaluate(() => OpenPE.buildNetlist().text)).includes("I(C1)"), "the plot list is part of the netlist");
+  assert((await page.locator("#tabBody .chip").allInnerTexts()).some((t) => t.includes("I(C1)")), "a chip lists the dragged signal");
+  const wpos = await page.evaluate(() => {                         // a point on a wire that carries a plottable net and is clear of every part
+    const clear = (x, y) => OpenPE.doc.comps.every((c) => Math.hypot(c.x - x, c.y - y) > 42);
+    for (const w of OpenPE.doc.wires) {
+      const sig = OpenPE.plotSignalOf(w.id, OpenPE.computeNets());
+      if (!sig || sig === "I(C1)") continue;
+      for (let j = 1; j < w.pts.length; j++) {
+        for (let t = 0.2; t <= 0.81; t += 0.05) {
+          const x = Math.round((w.pts[j - 1][0] + t * (w.pts[j][0] - w.pts[j - 1][0])) / 10) * 10, y = Math.round((w.pts[j - 1][1] + t * (w.pts[j][1] - w.pts[j - 1][1])) / 10) * 10;
+          if (clear(x, y)) return { sig, s: OpenPE.worldToScreen(x, y) };
+        }
+      }
+    }
+    return null;
+  });
+  assert(wpos, "found a free spot on a wire");
+  await page.mouse.move(wpos.s[0], wpos.s[1]); await page.mouse.down();
+  await page.mouse.move(wpos.s[0] + 30, wpos.s[1] + 80, { steps: 3 });
+  await page.mouse.move(panel.x + 400, panel.y + 140, { steps: 6 }); await page.mouse.up();
+  await page.waitForFunction((sig) => OpenPE.results && OpenPE.results.tran && sig in OpenPE.results.tran.signals, wpos.sig, { timeout: 30000 });
+  assert((await page.evaluate(() => OpenPE.doc.sim.extraPlots)).includes(wpos.sig), "a wire can be dropped too: " + wpos.sig);
+  await page.locator("#tabBody .chip b").first().click();
+  assert((await page.evaluate(() => !OpenPE.doc.sim.extraPlots.includes("I(C1)"))), "a chip removes the signal");
+  await page.waitForFunction(() => OpenPE.results && OpenPE.results.tran && !("I(C1)" in OpenPE.results.tran.signals), null, { timeout: 30000 });
+  console.log("drag to plot ok");
+
+  // reusable blocks and favourites
+  await blank();
+  await page.evaluate(() => { OpenPE.placeAt("R", 200, 200); OpenPE.placeAt("C", 300, 200); });
+  await addWire([[230, 200], [270, 200]]);
+  await page.evaluate(() => OpenPE.select(OpenPE.doc.comps.map((c) => c.id).concat(OpenPE.doc.wires.map((w) => w.id))));
+  await page.locator("#blkName").fill("RC stage");
+  await page.locator('#props [data-act="blk"]').click();
+  assert((await page.evaluate(() => OpenPE.blocks.map((b) => b.name))).join() === "RC stage", "the block is saved");
+  assert(await page.locator('.item.block').count() === 1 && (await page.locator('.cat', { hasText: "My blocks" }).count()) === 1, "the block appears in the palette");
+  await blank();
+  await page.locator(".item.block").first().scrollIntoViewIfNeeded();
+  const bb = await page.locator(".item.block").first().boundingBox();
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2); await page.mouse.down();
+  await page.mouse.move(...at(300, 300), { steps: 8 }); await page.mouse.up();
+  const placed = await page.evaluate(() => ({ n: OpenPE.doc.comps.length, w: OpenPE.doc.wires.length, xs: OpenPE.doc.comps.map((c) => c.x), names: OpenPE.doc.comps.map((c) => c.props.name) }));
+  assert(placed.n === 2 && placed.w === 1 && Math.abs(placed.xs[1] - placed.xs[0]) === 100, "the block is dropped with its wiring: " + JSON.stringify(placed));
+  await page.evaluate(() => OpenPE.placeBlock(OpenPE.blocks[0], 300, 450));
+  const names = await page.evaluate(() => OpenPE.doc.comps.map((c) => c.props.name));
+  assert(new Set(names).size === names.length && names.length === 4, "a second copy gets fresh names: " + names);
+  await page.reload();
+  await page.waitForFunction(() => window.OpenPE && document.querySelectorAll(".item").length > 20);
+  assert((await page.evaluate(() => OpenPE.blocks.length)) === 1 && await page.locator('.item.block').count() === 1, "blocks survive a reload");
+  await page.evaluate(() => OpenPE.deleteBlock(OpenPE.blocks[0].id));
+  assert((await page.evaluate(() => OpenPE.blocks.length)) === 0, "a block can be deleted");
+  // favourites: drag a part onto the drop zone, or use the star
+  await page.locator('.item[data-type="L"]').first().scrollIntoViewIfNeeded();
+  const lb = await page.locator('.item[data-type="L"]').first().boundingBox();
+  const fz = await page.locator("#favZone").boundingBox();
+  await page.mouse.move(lb.x + lb.width / 2, lb.y + lb.height / 2); await page.mouse.down();
+  await page.mouse.move(fz.x + 20, fz.y + 8, { steps: 6 });
+  assert(await page.evaluate(() => document.querySelector("#favZone").classList.contains("over")), "the favourites zone lights up");
+  await page.mouse.up();
+  assert((await page.evaluate(() => OpenPE.favourites)).join() === "L" && (await page.locator(".cat", { hasText: "Favourites" }).count()) === 1, "dropping on the zone pins the part");
+  await page.locator('.star[data-star="C"]').first().click({ force: true });
+  assert((await page.evaluate(() => OpenPE.favourites)).join() === "L,C", "the star adds a favourite");
+  await page.locator('.star[data-star="L"]').first().click({ force: true });
+  assert((await page.evaluate(() => OpenPE.favourites)).join() === "C", "and removes it again");
+  await page.evaluate(() => OpenPE.toggleFav("C", false));
+  console.log("blocks and favourites ok");
+
+  // align and distribute
+  await blank();
+  await page.evaluate(() => { OpenPE.placeAt("R", 200, 150); OpenPE.placeAt("R", 330, 250); OpenPE.placeAt("R", 600, 330); OpenPE.select(OpenPE.doc.comps.map((c) => c.id)); });
+  await page.locator('[data-align="left"]').click();
+  let ex = await page.evaluate(() => OpenPE.doc.comps.map((c) => c.x));
+  assert(ex.every((x) => x === ex[0]), "align left: " + ex);
+  await page.evaluate(() => OpenPE.undo());
+  await page.evaluate(() => OpenPE.select(OpenPE.doc.comps.map((c) => c.id)));
+  await page.locator('[data-align="hdist"]').click();
+  ex = await page.evaluate(() => OpenPE.doc.comps.map((c) => c.x).sort((a, b) => a - b));
+  assert(ex[1] - ex[0] === ex[2] - ex[1] && ex[0] === 200 && ex[2] === 600, "distribute horizontally: " + ex);
+  await page.locator('[data-align="vcenter"]').click();
+  ex = await page.evaluate(() => OpenPE.doc.comps.map((c) => c.y));
+  assert(ex.every((y) => y === ex[0]), "centre vertically: " + ex);
+  console.log("align ok");
+
+  // value scrubbing
+  await page.evaluate(() => OpenPE.select([OpenPE.doc.comps[0].id]));
+  const lab = await page.locator('#props label[data-scrub]').first().boundingBox();
+  const v0 = await page.evaluate(() => OpenPE.parseVal(OpenPE.doc.comps[0].props.value));
+  await page.mouse.move(lab.x + 8, lab.y + 6); await page.mouse.down();
+  await page.mouse.move(lab.x + 8 + 70, lab.y + 6, { steps: 6 }); await page.mouse.up();
+  const v1 = await page.evaluate(() => OpenPE.parseVal(OpenPE.doc.comps[0].props.value));
+  assert(v1 > 1.8 * v0 && v1 < 2.3 * v0, `dragging a label right scales the value: ${v0} -> ${v1}`);
+  await page.evaluate(() => OpenPE.undo());
+  assert((await page.evaluate(() => OpenPE.parseVal(OpenPE.doc.comps[0].props.value))) === v0, "the scrub is one undo step");
+  console.log("scrub ok");
+
+  // files dropped on the canvas
+  const drop = (name, text, x, y, shift = false) => page.evaluate(([name, text, x, y, shift]) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], name));
+    const r = document.querySelector("#svg").getBoundingClientRect();
+    document.querySelector("#canvasWrap").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, clientX: r.left + x, clientY: r.top + y, shiftKey: shift, bubbles: true, cancelable: true }));
+  }, [name, text, x, y, shift]);
+  await blank();
+  await drop("Test.PAN", "PVObject_=pvModule\n  Model=TestMod\n  NCelS=72\n  Isc=11.5\n  Voc=49.5\n  Imp=10.85\n  Vmp=41.5\n", 300, 200);
+  await page.waitForFunction(() => OpenPE.doc.comps.some((c) => c.type === "PV"));
+  let pv = await page.evaluate(() => OpenPE.doc.comps.find((c) => c.type === "PV").props);
+  assert(pv.voc === "49.5" && pv.isc === "11.5" && pv.vmp === "41.5" && pv.imp === "10.85" && pv.cells === "72", "a .PAN file creates a PV part: " + JSON.stringify(pv));
+  await drop("Other.PAN", "NCelS=60\nIsc=8.9\nVoc=37.8\nImp=8.2\nVmp=30.5\n", 300, 200);                 // dropped on the part: updates it
+  pv = await page.evaluate(() => ({ n: OpenPE.doc.comps.filter((c) => c.type === "PV").length, p: OpenPE.doc.comps.find((c) => c.type === "PV").props }));
+  assert(pv.n === 1 && pv.p.cells === "60" && pv.p.voc === "37.8", "dropping on a PV part updates it: " + JSON.stringify(pv));
+  const sch = JSON.stringify({ format: "openpe-schematic", comps: [{ id: "c1", type: "R", x: 100, y: 100, rot: 0, flip: false, props: { name: "R1", value: "5k" } }], wires: [], sim: {} });
+  await drop("part.json", sch, 500, 400, true);                                                         // Shift: merge into the schematic
+  assert((await page.evaluate(() => OpenPE.doc.comps.length)) === 2 && (await page.evaluate(() => OpenPE.doc.comps.some((c) => c.type === "R" && c.props.value === "5k"))), "Shift-dropping a schematic merges it");
+  await drop("part.json", sch, 500, 400);
+  assert((await page.evaluate(() => OpenPE.doc.comps.length)) === 1, "dropping a schematic opens it");
+  await drop("notes.txt", "hello", 100, 100);
+  assert(await page.evaluate(() => /Cannot use notes.txt/.test(document.querySelector("#stMsg").textContent)), "other files are refused with a message");
+  console.log("file drop ok");
 
   if (shot) {
     await page.evaluate(() => OpenPE.runSim());

@@ -284,6 +284,17 @@ local server, which binds to `127.0.0.1` and only parses netlists.
   or touch. A grid-snapped ghost follows the cursor, and you can rotate it
   (`R`) or flip it (`F`) before dropping. Clicking a part instead arms
   click-to-place; hold `Shift` to place several.
+* **Drop on a wire:** drop a two-pin part (resistor, capacitor, diode, source, cable ...) on a wire, from the palette or by moving it, and the wire is cut and
+  the part inserted in series, turned to fit the wire. The target wire lights up while you hover. A part that is already wired in is only moved.
+* **Favourites and My blocks:** hover a palette part and click its ☆, or drag it onto the dashed *drop a part here* strip, to pin it at the top of the palette.
+  Select parts and wires, give a name and press **Save as block** to keep them as a reusable block; it appears under *My blocks*, drags onto the canvas like a part
+  (a second copy gets fresh names), survives a reload, and can be exported and imported as a file.
+* **Drag to plot:** drag a wire (its voltage) or a part (its current) from the schematic onto the waveform panel; the signal is added to the plot list (shown as
+  chips you can remove) and the simulation re-runs. The part snaps back to where it was.
+* **Drop files on the canvas:** a `.json` schematic opens (hold `Shift` to merge it in at the drop point), a block library is imported, and a PVsyst `.PAN`
+  module file creates a PV array part with its voltage, current and cell count (or updates the PV part it is dropped on).
+* **Align and distribute:** select two or more parts for the align buttons (edges and centres), three or more for even spacing; attached wires follow.
+* **Value scrubbing:** drag a property label in the panel sideways to change its value smoothly (`Shift` for faster); one drag is one undo step.
 * **Wiring:** drag from any pin to draw a wire. Wires route at right angles
   automatically, and `/` flips the corner. Click to add bends, and end on
   any pin or wire to make a T-junction (junction dots appear by

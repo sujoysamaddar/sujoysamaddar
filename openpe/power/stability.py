@@ -60,6 +60,8 @@ class TransientStability:
         ps, lf, base = self.ps, self.lf, self.ps.base_mva
         self.m_names, self.m_bus, self.m_x, self.m_H, self.m_D, self.m_inf, E0 = [], [], [], [], [], [], []
         for src, (p, q) in lf.generation.items():
+            if src in ps.generators and ps.generators[src].inverter_based:
+                continue                                         # inverter sources are represented as negative loads below
             if src in ps.generators:
                 g = ps.generators[src]
                 x = g.xd1 * base / g.mva
@@ -108,6 +110,9 @@ class TransientStability:
         for m in ps.motors.values():
             if m.in_service:
                 Sload[idx[m.bus]] += complex(m.p_mw, m.q_mvar) / base
+        for g in ps.generators.values():
+            if g.in_service and g.inverter_based:
+                Sload[idx[g.bus]] -= complex(g.p_mw, g.q_mvar) / base      # an inverter source: constant impedance at the load-flow voltage
         v = self.lf.V
         Y = Y + np.diag(np.conj(Sload) / np.abs(v) ** 2)
         if fault is not None:

@@ -77,6 +77,7 @@ class Generator:
     zn: float = 0.0                  # neutral grounding impedance (pu on own MVA); None = ungrounded
     grounded: bool = True
     in_service: bool = True
+    inverter_based: bool = False     # PV or battery inverter: current-limited source, no inertia, no zero-sequence path
 
 
 @dataclass
@@ -250,6 +251,22 @@ class PowerSystem:
             b.kind, b.vm = "slack", vset or b.vm
         elif vset is not None and b.kind == "pq":
             b.kind, b.vm = "pv", vset
+        return g
+
+    def add_pv(self, name, bus, mw, mvar=0.0, pf=None, mva=None, fault_pu=1.2, harmonics=False, spectrum=None):
+        """A PV plant behind inverters, connected at ``bus``: a fixed P and Q injection in the load flow (``pf`` sets Q from P; a positive
+        ``mvar`` is delivered), a current-limited source in the short-circuit study (it feeds ``fault_pu`` x its rated current into a
+        close-in fault, 1.1 - 1.3 is typical) and, with ``harmonics=True``, a current source with the usual inverter spectrum (IEEE 1547 limits:
+        about 3-4 % total harmonic current).  No inertia, no zero-sequence current."""
+        if pf is not None:
+            mvar = mw * math.tan(math.acos(min(max(pf, 0.01), 1.0)))
+        mva = mva or max(math.hypot(mw, mvar), 1e-3)
+        x = 1.0 / float(fault_pu)
+        g = self.add_generator(name, bus, mw, mvar, None, mva, xd2=x, xd1=x, x2=x, x0=1000.0, ra=0.0, H=0.05, D=0.0, grounded=False)
+        g.inverter_based = True
+        if harmonics:
+            sp = spectrum or {5: 2.0, 7: 1.5, 11: 0.8, 13: 0.6, 17: 0.4, 19: 0.3, 23: 0.2, 25: 0.2}
+            self.add_harmonic_source(name + "_h", bus, mva, sp)
         return g
 
     def add_utility(self, name, bus, mva_sc, xr=10.0, x0_ratio=1.0, vset=1.0):

@@ -156,6 +156,57 @@ def _solar(args):
     return 0
 
 
+def _pv(args):
+    from . import pvdb, solarfin, solarlayout, weather as wx
+    if args.library:
+        print("modules:")
+        for m in pvdb.MODULES.values():
+            print(f"  {m.name:<40} {m.pmax:>5.0f} W  {m.efficiency * 100:>5.1f} %  Voc {m.voc:>5.1f} V  bifaciality {m.bifaciality:.2f}")
+        print("inverters:")
+        for i in pvdb.INVERTERS.values():
+            print(f"  {i.name:<40} {i.pac_kw:>7.0f} kW  MPPT {i.vmin_mppt:g}-{i.vmax_mppt:g} V  max {i.vmax_dc:g} V  eff {i.eff_euro * 100:.1f} % (euro)")
+        return 0
+    try:
+        if args.weather:
+            w = wx.load(args.weather, lat=args.lat, lon=args.lon, tz=args.tz) if not args.weather.lower().endswith(".epw") else wx.read_epw(args.weather)
+        else:
+            w = wx.synthetic(48.0 if args.lat is None else args.lat, 11.0 if args.lon is None else args.lon, 1.0 if args.tz is None else args.tz,
+                             args.climate, args.seed)
+        print(w.summary())
+        for msg in w.check():
+            print(f"weather warning: {msg}")
+        mod = pvdb.read_pan(args.module) if args.module.lower().endswith(".pan") else pvdb.module(args.module)
+        inv = pvdb.read_ond(args.inverter) if args.inverter.lower().endswith(".ond") else pvdb.inverter(args.inverter)
+        tilt = args.tilt if args.tilt is not None else round(abs(w.lat) * 0.8)
+        d = solarlayout.design_array(mod, inv, kwp_target=args.kwp, dc_ac=args.dc_ac, t_min=args.tmin, lat=w.lat, tilt=tilt)
+        if not args.no_design:
+            print("\n" + d.to_text())
+        az = args.azimuth if args.azimuth is not None else (180.0 if w.lat >= 0 else 0.0)
+        horizon = [tuple(float(x) for x in p.split(":")) for p in args.horizon.split(",")] if args.horizon else None
+        plant = d.plant(tilt=tilt, azimuth=az, tracking=args.tracking, gcr=args.gcr or (d.gcr if args.tracking == "fixed" else None),
+                        layout=args.layout, albedo=args.albedo, soiling=args.soiling, horizon=horizon)
+        res = plant.run(w)
+        print("\n" + res.to_text())
+        if args.report:
+            res.to_html(args.report)
+            print(f"\nreport written to {args.report}")
+        if args.plot:
+            res.plot_tree(save=args.plot)
+            print(f"loss tree written to {args.plot}")
+        if args.finance:
+            pvh = res.hourly["p_grid"]
+            load = solarfin.load_profile(args.load, args.load_kwh or 1.2 * res.annual_kwh)
+            capex = solarfin.Capex(per_kwp=args.capex, kwp=plant.kwp, inverter_per_kw=55.0, ac_kw=plant.ac_kw)
+            tariff = solarfin.Tariff(import_price=args.import_price, export_price=args.export_price if args.export_price > 0 else None)
+            bat = solarfin.BatterySpec(kwh=args.battery_kwh) if args.battery_kwh > 0 else None
+            fr = solarfin.analyze(pvh, load, capex, tariff, bat, degradation=mod.degradation, discount=args.discount)
+            print("\neconomics\n" + fr.to_text())
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _ev(args):
     from .ev import compare_policies, load_evs, plot_dashboard, plot_one_line, run_evs, to_psys
     from .power import PowerSystemError
@@ -253,6 +304,38 @@ def main(argv=None):
     so.add_argument("--imp", type=float, default=8.2)
     so.add_argument("--cells", type=int, default=60)
     so.add_argument("--plot", metavar="PNG", help="save the plot (day, year or module curves)")
+    pv = sub.add_parser("pv", help="detailed solar plant study on hourly weather: design, loss tree, P50/P90, economics (see --help)")
+    pv.add_argument("--library", action="store_true", help="list the built-in modules and inverters")
+    pv.add_argument("--weather", metavar="FILE", help="hourly weather: .epw, PVGIS or generic .csv (default: a synthetic typical year)")
+    pv.add_argument("--lat", type=float, help="latitude (synthetic weather, or a csv without a header)")
+    pv.add_argument("--lon", type=float)
+    pv.add_argument("--tz", type=float)
+    pv.add_argument("--climate", choices=["sunny", "temperate", "cloudy", "tropical"], default="temperate")
+    pv.add_argument("--seed", type=int, default=1)
+    pv.add_argument("--module", default="Generic 550 W mono", help="module name from the library, or a .PAN file")
+    pv.add_argument("--inverter", default="Generic 100 kW", help="inverter name from the library, or an .OND file")
+    pv.add_argument("--kwp", type=float, default=100.0, help="target array size (the design rounds to whole strings and inverters)")
+    pv.add_argument("--dc-ac", type=float, default=1.2)
+    pv.add_argument("--tmin", type=float, default=-10.0, help="coldest ambient temperature for the string sizing")
+    pv.add_argument("--tilt", type=float)
+    pv.add_argument("--azimuth", type=float, default=None, help="degrees from north (default 180 north of the equator, 0 south)")
+    pv.add_argument("--tracking", choices=["fixed", "single_axis"], default="fixed")
+    pv.add_argument("--gcr", type=float, help="ground coverage ratio for row shading (default: from the row pitch design)")
+    pv.add_argument("--layout", choices=["linear", "landscape", "portrait"], default="landscape")
+    pv.add_argument("--albedo", type=float, default=0.2)
+    pv.add_argument("--soiling", type=float, default=0.02)
+    pv.add_argument("--horizon", metavar="AZ:EL,...", help="horizon profile, e.g. 90:5,180:12,270:4")
+    pv.add_argument("--no-design", action="store_true", help="do not print the array design and bill of materials")
+    pv.add_argument("--report", metavar="HTML", help="write a one-page report")
+    pv.add_argument("--plot", metavar="PNG", help="save the loss-tree chart")
+    pv.add_argument("--finance", action="store_true", help="economics (LCOE, NPV, IRR, payback) with a load profile")
+    pv.add_argument("--load", choices=["residential", "commercial", "industrial", "flat"], default="commercial")
+    pv.add_argument("--load-kwh", type=float, help="annual consumption (default: 1.2 x the production)")
+    pv.add_argument("--capex", type=float, default=850.0, help="plant cost per kWp (modules, structure, installation)")
+    pv.add_argument("--import-price", type=float, default=0.25)
+    pv.add_argument("--export-price", type=float, default=0.07, help="0 or negative: net metering at the import price")
+    pv.add_argument("--battery-kwh", type=float, default=0.0)
+    pv.add_argument("--discount", type=float, default=0.06)
     sub.add_parser("blocks", help="list control block types")
     gui = sub.add_parser("gui", help="start OpenPE Studio, the desktop GUI (default)")
     gui.add_argument("netlist", nargs="?", help="netlist to open")
@@ -295,6 +378,8 @@ def main(argv=None):
         return _ev(args)
     if args.cmd == "solar":
         return _solar(args)
+    if args.cmd == "pv":
+        return _pv(args)
 
     from .designparams import apply_overrides, extract_params, params_table
     from .netlist import parse

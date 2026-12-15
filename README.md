@@ -396,6 +396,7 @@ analysis motorstart motor=M1
 ```bash
 python -m openpe power powersystems/industrial_plant.psys --plot sld.png        # all analysis lines
 python -m openpe power powersystems/cogen_stability.psys --only stability
+python -m openpe power powersystems/solar_feeder.psys                            # PV plant (`pv` line) on a weak feeder
 python -m openpe gui powersystems/industrial_plant.psys                          # Studio: "Power system" tab
 ```
 
@@ -635,6 +636,50 @@ a complete circuit.
 factor, no spectral or angle-of-incidence loss beyond the loss factors, no DC-coupled storage (the EV station adds solar AC-coupled), and the
 MPPT algorithms are the two textbook ones (no global search for the multi-peak case).
 
+## Solar plant study (weather, design, yield, economics, grid)
+
+The solar tools above answer "what does the panel do in my converter?".  This layer answers the questions a design tool such as PVsyst, PV\*SOL or
+HelioScope answers: *what will this plant produce, what does it cost, and what does it do to the grid?*
+
+| Module | What it does |
+|---|---|
+| `openpe.weather` | Hourly weather: `read_epw` (EnergyPlus / TMY / PVGIS / Meteonorm exports), `read_csv` (PVGIS hourly, NSRDB-style or any csv with named columns; DNI and DHI derived from GHI when missing), `write_epw`, `synthetic` typical years for four climates, `synthetic_years` for the interannual spread, consistency checks (night irradiance, GHI closure) |
+| `openpe.pvdb` | Module and inverter library (generic devices: 250 W polycrystalline ... 580 W TOPCon bifacial, 5 kW ... 3.15 MW), readers for PVsyst `.PAN` and `.OND` files, inverter loss curves fitted to the datasheet European and maximum efficiencies |
+| `openpe.plant` | `PVPlant`: hourly simulation with transposition, horizon and row-to-row shading (linear, landscape or portrait with bypass substrings), incidence-angle loss, monthly soiling and snow, **bifacial rear gain**, single-diode power against irradiance and temperature, Faiman cell temperature calibrated to NOCT, LID, quality, mismatch, ohmic, inverter, clipping, transformer, availability; single-axis tracking |
+| | the **loss tree** (every step from the horizontal irradiation to the grid), **P50 / P75 / P90 / P95 / P99** from the combined uncertainty (or the spread of several weather years), lifetime energy with degradation, a one-page **HTML report** with charts |
+| `openpe.solarlayout` | `size_strings` (cold open-circuit voltage against the inverter and module limits, hot maximum-power voltage against the MPPT window), `design_array` (strings, inverters, DC/AC ratio, tracker balance, row pitch and ground coverage, land area, DC and AC cable sizes with voltage drop and parallel runs, fuse, bill of materials) |
+| `openpe.solarfin` | Hourly load profiles, self-consumption and **battery dispatch**, tariffs (flat, time-of-use, export price or net metering, demand charge), **LCOE, NPV, IRR, simple and discounted payback**, incentives, degradation, inverter and battery replacement, CO2 avoided |
+| `openpe.power.pvstudy` | **Hosting capacity** of a bus (voltage, loading, reverse flow limits) and an hour-by-hour load-flow study with a PV profile |
+| `ps.add_pv(...)`, `.psys` `pv` line | PV plant as a power-system element: PQ injection in the load flow, a current-limited source in the short-circuit study (default 1.2 x rated current, no zero sequence), inverter harmonic spectrum, treated as a negative load in stability |
+
+```python
+from openpe import pvdb, weather, solarlayout, solarfin
+w = weather.read_epw("Munich.epw")                       # or weather.synthetic(48.1, 11.6, 1, "temperate")
+d = solarlayout.design_array(pvdb.module("550 W bifacial"), pvdb.inverter("100 kW"), kwp_target=500, dc_ac=1.2, t_min=-15, lat=w.lat)
+r = d.plant(azimuth=180, horizon=[(90, 4), (180, 12), (270, 4)]).run(w)
+print(r.to_text())                                       # yield, performance ratio, loss tree, P50 ... P99
+r.to_html("report.html")
+f = solarfin.analyze(r.hourly["p_grid"], solarfin.load_profile("commercial", 600_000),
+                     solarfin.Capex(per_kwp=820, kwp=d.kwp, ac_kw=d.ac_kw), solarfin.Tariff(import_price=0.26, export_price=0.07))
+print(f.to_text())
+```
+
+```bash
+python -m openpe pv --library
+python -m openpe pv --kwp 500 --lat 48.1 --lon 11.6 --finance --battery-kwh 100 --report report.html --plot losses.png
+python -m openpe pv --weather Munich.epw --module "550 W bifacial" --inverter "100 kW" --kwp 500 --gcr 0.4 --horizon 90:4,180:12,270:4
+python -m openpe pv --module vendor.PAN --inverter vendor.OND --weather pvgis_hourly.csv --lat 48.1 --lon 11.6
+python -m openpe power powersystems/solar_feeder.psys                       # PV on a weak feeder: load flow, fault level, harmonics
+```
+
+**How it compares with the market tools.** The models are the textbook ones those tools use (Hay-Davies transposition, ASHRAE incidence modifier, the
+single-diode module model, a quadratic inverter loss curve); no claim is made that results match a particular vendor to the percent.  Differences to
+keep in mind: no spectral correction, no ray-traced bifacial rear side (a view-factor model with ground and structure shading), row-to-row shading by an
+infinite-row model (no 3D scene or obstacle shading beyond a horizon profile), mismatch and soiling as loss factors, a statistical rather than measured
+weather year unless you load a file, generic library devices unless you load `.PAN` / `.OND` files, no tax or debt model.  What it adds is
+what those tools do not do: the converter, MPPT and control circuit simulated at switching level (netlist `P`, `MPPT`), PV inside the power-system
+studies (short circuit, harmonics, stability), and the EV-charging station with solar and storage.
+
 ## Feature overview
 
 | PSIM-style feature | OpenPE implementation |
@@ -690,7 +735,7 @@ MPPT algorithms are the two textbook ones (no global search for the multi-peak c
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 317 tests, ~170 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 336 tests, ~170 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -717,6 +762,7 @@ Every script in `examples/` is self-contained and writes plots to
 | `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
 | `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
 | `19_measurement_instruments.py` | Bench of `.meter` instruments on a buck converter: voltmeter, ammeter, wattmeter, power analyser with THD, scope, spectrum, energy, indicator, gauge, CSV logger | 12.00 V mean, 24 W in the load, 25 % indicator duty, 18 % THD of the ripple |
+| `24_solar_plant_study.py` | Complete plant study: weather file, string and array design with bill of materials, hourly yield with loss tree and P50/P90, tilt / tracking / bifacial / shading alternatives, economics with and without a battery, grid hosting capacity | 530 kWp plant: 999 kWh/kWp, PR 0.84, P90 486 MWh; tracker +15 %, bifacial +10 %; IRR 21 %, payback 4.9 years |
 | `23_solar_power.py` | Solar power: single-diode module and I-V curves, partial shading, a day and a year of yield, tilt and tracking, a boost converter with MPPT through an irradiance drop | 250.1 W module; partly shaded string has two power peaks (global 911 W); 10 kWp at 48 N: 1,060 kWh/kWp; P&O MPPT within 1.5 % of the maximum |
 | `22_ev_station_design.py` | Design and plan a charging station from a brief: Erlang-B start, simulation-driven sizing, cost, alternatives and a ten-year expansion plan | retail park: 4 DC150 + 7 AC11 for 457 thousand; staging beats the upfront build (NPV 0.78 million against 0.43 million) |
 | `21_generator_simulation.py` | Generators as circuit elements: open-circuit characteristic and load regulation, AVR and governor on a load step, sudden short circuit, a generator on a stiff network, a PM wind generator behind a rectifier, a self-excited DC generator | line voltage within 0.1 % of the phasor solution; steady fault current 191.8 A (E/Z 191.8 A); swing 4.14 Hz (predicted 4.14 Hz) |
@@ -923,6 +969,11 @@ openpe/
                  distribution module (load flow, faults, protection, harmonics, bill of materials), .evs files
   pv.py          photovoltaic module: single-diode model fitted to datasheet values, I-V curves, partial shading
   solar.py       sun position, irradiance, cell temperature, inverter, daily and annual yield, tilt optimisation
+  weather.py     hourly weather: EPW / PVGIS / csv readers, synthetic typical years
+  pvdb.py        module and inverter library, PVsyst .PAN / .OND readers
+  plant.py       hourly plant simulation: shading, IAM, bifacial, loss tree, P50 / P90, HTML report
+  solarlayout.py string sizing, array design, cable sizing, bill of materials
+  solarfin.py    self-consumption, battery dispatch, LCOE / NPV / IRR / payback
   machines.py    generators as circuit elements: synchronous (wound field or PM) and DC, with prime-mover torque input
   batterymodel.py  lithium-ion cell data shared by the Battery element and openpe.ev
   power/         ETAP-style power-system studies: load flow, short circuit, protection, arc flash, motor starting,
@@ -930,7 +981,7 @@ openpe/
   gui.py         OpenPE Studio desktop GUI (Tkinter + matplotlib)
   server.py      local web server for the schematic editor (/api/simulate)
   editor/        the drag-and-drop schematic editor (single HTML file, no dependencies)
-  __main__.py    command-line interface (gui, editor, run, power, ev, solar, blocks); no arguments = desktop GUI
+  __main__.py    command-line interface (gui, editor, run, power, ev, solar, pv, blocks); no arguments = desktop GUI
 examples/        runnable showcase scripts (+ output/ plots)
 circuits/        example netlists
 powersystems/    example power-system (.psys) cases

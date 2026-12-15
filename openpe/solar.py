@@ -114,19 +114,25 @@ def cloud_series(n, dt_min, mean=1.0, seed=1):
     return np.clip(mean + sd * z, 0.05, 1.05)
 
 
-def plane_of_array(zenith_deg, azimuth_deg, dni, dhi, ghi, tilt_deg, surf_azimuth_deg, albedo=0.2, day=172):
-    """Irradiance on a tilted plane (W/m2): beam + Hay-Davies sky diffuse + ground reflection.  Returns (poa, cos of incidence)."""
+def plane_of_array_components(zenith_deg, azimuth_deg, dni, dhi, ghi, tilt_deg, surf_azimuth_deg, albedo=0.2, day=172):
+    """Irradiance on a tilted plane split into its parts (W/m2): (beam, sky diffuse (Hay-Davies), ground reflected, cos of incidence)."""
     z = np.radians(zenith_deg)
     b = np.radians(tilt_deg)
     cosz = np.cos(z)
     cosi = np.clip(cosz * np.cos(b) + np.sin(z) * np.sin(b) * np.cos(np.radians(azimuth_deg - surf_azimuth_deg)), 0.0, 1.0)
-    beam = dni * cosi
+    up = cosz > 0.0
+    beam = np.where(up, dni * cosi, 0.0)
     ai = np.clip(dni / extraterrestrial(day), 0.0, 1.0)                   # anisotropy index
     rb = cosi / np.maximum(cosz, 0.087)
-    sky = dhi * ((1.0 - ai) * (1.0 + np.cos(b)) / 2.0 + ai * rb)
-    ground = ghi * albedo * (1.0 - np.cos(b)) / 2.0
-    poa = np.where(cosz > 0.0, beam + sky + ground, 0.0)
-    return poa, cosi
+    sky = np.where(up, dhi * ((1.0 - ai) * (1.0 + np.cos(b)) / 2.0 + ai * rb), 0.0)
+    ground = np.where(up, ghi * albedo * (1.0 - np.cos(b)) / 2.0, 0.0)
+    return beam, sky, ground, cosi
+
+
+def plane_of_array(zenith_deg, azimuth_deg, dni, dhi, ghi, tilt_deg, surf_azimuth_deg, albedo=0.2, day=172):
+    """Irradiance on a tilted plane (W/m2): beam + Hay-Davies sky diffuse + ground reflection.  Returns (poa, cos of incidence)."""
+    beam, sky, ground, cosi = plane_of_array_components(zenith_deg, azimuth_deg, dni, dhi, ghi, tilt_deg, surf_azimuth_deg, albedo, day)
+    return beam + sky + ground, cosi
 
 
 def tracker_angles(zenith_deg, azimuth_deg, max_rotation=60.0):

@@ -1,0 +1,16 @@
+# A 1 MW rooftop-and-carport PV plant on a 400 V bus of a weak 11 kV feeder, with the factory load behind the same transformer.
+# The inverters feed 1.2 x their rated current into a close-in fault, add no zero-sequence current and inject the usual inverter harmonics.
+# python -m openpe power powersystems/solar_feeder.psys
+system name="Solar feeder" base_mva=10 freq=50
+bus GRID kv=11
+bus MV kv=11
+bus LV kv=0.4
+utility U1 bus=GRID mva_sc=150 xr=7
+line FEEDER from=GRID to=MV r=0.6 x=0.8 unit=ohm
+transformer T1 from=MV to=LV mva=1.6 z_pct=6 xr=7 conn=D,YG
+load FACTORY bus=LV mw=0.55 mvar=0.2
+pv PV1 bus=LV mw=0.9 pf=0.98 mva=1.0 fault_pu=1.2 harmonics=1
+
+analysis loadflow
+analysis shortcircuit
+analysis harmonics

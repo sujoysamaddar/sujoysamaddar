@@ -7,6 +7,7 @@
     utility U1 bus=MV mva_sc=500 xr=10
     transformer T1 from=MV to=LV mva=2.5 z_pct=5.75 xr=6 conn=D,YG
     load L1 bus=LV mw=1.8 mvar=1.1
+    pv PV1 bus=LV mw=0.9 pf=0.98 mva=1.0 fault_pu=1.2 harmonics=1     # PV plant behind inverters
     relay R1 pickup=120 tms=0.3 curve=IEC-NI
     analysis loadflow
     analysis shortcircuit
@@ -28,7 +29,7 @@ from .shortcircuit import ShortCircuit
 from .stability import Fault, TransientStability
 from .system import PowerSystem, PowerSystemError
 
-ELEMENTS = ("bus", "utility", "line", "transformer", "generator", "load", "motor", "shunt", "filter", "harmonic")
+ELEMENTS = ("bus", "utility", "line", "transformer", "generator", "pv", "load", "motor", "shunt", "filter", "harmonic")
 
 
 @dataclass
@@ -140,6 +141,9 @@ def _apply(case, kind, tok, lineno):
                          n("x2"), n("x0", 0.05), n("ra", 0.0), n("H", 3.0), n("D", 0.0), n("qmin"), n("qmax"),
                          n("zn_ohm", 0.0), kw.get("grounded", "1") not in ("0", "false", "no"),
                          kw.get("slack", "0") in ("1", "true", "yes"))
+    elif kind == "pv":                                      # PV plant behind inverters: pv NAME bus=B mw= [mvar= | pf=] [mva=] [fault_pu=1.2] [harmonics=1]
+        ps.add_pv(name, kw["bus"], n("mw", req=True), n("mvar", 0.0), n("pf"), n("mva"), n("fault_pu", 1.2),
+                  kw.get("harmonics", "0") in ("1", "true", "yes"))
     elif kind == "load":
         ps.add_load(name, kw["bus"], n("mw", req=True), n("mvar"), n("pf"), n("zfrac", 0.0))
     elif kind == "motor":

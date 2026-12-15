@@ -1,0 +1,7 @@
+* I-V and P-V characteristic of a photovoltaic module: a voltage source sweeps the terminal from short circuit to open circuit
+.title PV module I-V curve
+P1 a 0 voc=37.8 isc=8.9 vmp=30.5 imp=8.2 ns=60 g=1000 t=25
+V1 a 0 0
+.dc V1 0 38 0.5
+.plot I(P1) power(P1)
+.end

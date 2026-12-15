@@ -79,6 +79,13 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
       assert(near(v2[0], 400, 0.01) && near(v2[v2.length - 1], 375.75, 0.3), `first vehicle bus ${v2[0]} -> ${v2[v2.length - 1]}`);
       assert(near(v3[v3.length - 1], 358.67, 0.3), `far bus ${v3[v3.length - 1]}`);
     }
+    if (name.startsWith("Solar PV")) {
+      const p = r.res.tran.signals["power(P1)"], n = p.length, avg = (a, b) => { const w = p.slice(Math.floor(a * n), Math.floor(b * n)); return w.reduce((x, y) => x + y, 0) / w.length; };
+      const full = avg(0.38, 0.5), dim = avg(0.9, 1.0);
+      assert(near(full, 500, 40), `the tracker finds the 500 W maximum power point: ${full}`);
+      assert(dim > 250 && dim < 305 && dim < full * 0.65, `after the irradiance drop (600 W/m2, 300 W available): ${dim}`);
+      assert(/^P1 .* voc=37.8 .* series=2 /m.test(r.text) && /MPPT duty_MP1 .* algo=po/.test(r.text) && /\.change 130m P1 600/.test(r.text), `PV netlist\n${r.text}`);
+    }
     if (name.startsWith("Common")) {
       const vc = r.res.op.voltages["c"];
       assert(near(vc, 9.0, 0.3), `CE collector ${vc}`);
@@ -90,8 +97,8 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     cats: [...document.querySelectorAll(".cat")].map((x) => x.textContent),
     types: [...document.querySelectorAll('.item[data-type]')].map((x) => x.dataset.type),
   }));
-  assert(palette.cats.includes("Measurement") && palette.cats.includes("EV station"), "palette has the Measurement and EV station categories");
-  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE", "SGEN", "PMGEN", "DCGEN", "BAT", "EVBAT", "EVCHG", "EVLOAD", "CABLE"])
+  assert(palette.cats.includes("Measurement") && palette.cats.includes("EV station") && palette.cats.includes("Solar"), "palette has the Measurement, Solar and EV station categories");
+  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE", "SGEN", "PMGEN", "DCGEN", "BAT", "EVBAT", "EVCHG", "EVLOAD", "CABLE", "PV", "PVMPPT"])
     assert(palette.types.includes(t), `palette has ${t}`);
   console.log("palette: Measurement instruments present");
 

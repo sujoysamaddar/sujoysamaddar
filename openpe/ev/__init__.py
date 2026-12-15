@@ -22,7 +22,7 @@ from .planning import (Brief, Design, Evaluation, Plan, Site, Spec, Targets, ana
                        sweep_text)
 from .policies import POLICIES, allocate
 from .report import plot_charge_curve, plot_dashboard
-from .station import Cluster, EssSpec, GridSpec, PvSpec, Session, Station, StationResult, Tariff, pv_profile, simulate
+from .station import Cluster, EssSpec, GridSpec, PvSpec, Session, Station, StationResult, Tariff, pv_profile, pv_series, simulate
 from .vehicles import CATALOG, Vehicle, VehicleType, generate_fleet, load_fleet_csv
 
 __all__ = [n for n in dir() if not n.startswith("_")]

@@ -310,6 +310,9 @@ const SYM = {
          '<path d="M-23-10H-15M-23 10H-15M-19 6V14" class="st thin"/>',
   gnd: '<path d="M0-10V0M-10 0H10M-6 4H6M-2 8H2" class="st"/>',
   label: '<path d="M0 0L6-7H34V7H6Z" class="st thin"/>',
+  pv: '<path d="M0-30V-18M0 18V30" class="st"/><rect x="-16" y="-18" width="32" height="36" rx="2" class="st"/><path d="M-16-6H16M-16 6H16M-5-18V18M5-18V18" class="st thin"/><path d="M24-24L18-16M30-18L22-12M24-12L18-6" class="st thin"/>',
+  pvmppt: '<rect x="-40" y="-24" width="80" height="48" rx="5" class="st"/><path d="M-40-12H-48M40-12H48M0 24V32" class="st"/>' +
+    '<path d="M-26-6L-14-6M-14-6L-8 6M-8 6L8 6M8 6L14-6L26-6" class="st thin"/><text x="0" y="-12" text-anchor="middle" class="sym small">MPPT</text><text x="0" y="18" text-anchor="middle" class="sym small">boost</text>',
   evbat: '<path d="M0-30V-14M0 14V30" class="st"/><rect x="-14" y="-14" width="28" height="28" rx="4" class="st"/><path d="M-6 2L0-8L0 0L6-3L0 8L0 0Z" class="fl"/>',
   evchg: '<rect x="-40" y="-24" width="80" height="48" rx="5" class="st"/><path d="M-40-12H-48M40-12H48M0 24V32" class="st"/>' +
     '<path d="M-8-14L2-14L-2-4L8-4L-6 12L-2 2L-10 2Z" class="fl"/><text x="12" y="10" text-anchor="middle" class="sym small">DC</text><text x="-28" y="-2" text-anchor="middle" class="sym small">in</text><text x="28" y="-2" text-anchor="middle" class="sym small">out</text>',
@@ -495,6 +498,26 @@ const TYPES = {
       ["tm", "Torque if constant (N m)", "0"], ["plotI", "Plot armature current", "no", "yes|no"], ["plotSpeed", "Plot speed", "no", "yes|no"]],
     show: (p) => `${p.vr}V ${p.rpm}rpm`,
     emit: (c, N, p) => [`${nm(c, "N")} ${N[0]} ${N[1]} ${N[2]} ${N[3]} vr=${p.vr} rpm=${p.rpm} if=${p.if} ra=${p.ra} la=${p.la} rf=${p.rf} lf=${p.lf} j=${p.j} res=${p.res} isat=${p.isat} tm=${p.tmode === "signal" ? N[4] : p.tm}`] },
+  // ---------------- solar
+  PV: vert({ cat: "Solar", title: "PV module / array", prefix: "P", svg: SYM.pv, bbox: [-16, -30, 30, 30], label: [36, 0],
+    props: [["voc", "Open-circuit voltage Voc (V)", "37.8"], ["isc", "Short-circuit current Isc (A)", "8.9"], ["vmp", "Voltage at max power Vmp (V)", "30.5"], ["imp", "Current at max power Imp (A)", "8.2"],
+      ["cells", "Cells per module", "60"], ["series", "Modules in series", "1"], ["parallel", "Strings in parallel", "1"], ["g", "Irradiance (W/m2)", "1000"], ["t", "Cell temperature (degC)", "25"],
+      ["plotI", "Plot current", "no", "yes|no"], ["plotPow", "Plot power", "no", "yes|no"], ["chgT", "Change irradiance at time", ""], ["chgV", "Change irradiance to", ""]],
+    show: (p) => `${(parseVal(p.vmp) * parseVal(p.imp) * parseVal(p.series) * parseVal(p.parallel)).toFixed(0)}W ${p.g}W/m2`,
+    emit: (c, N, p) => [`${nm(c, "P")} ${N[0]} ${N[1]} voc=${p.voc} isc=${p.isc} vmp=${p.vmp} imp=${p.imp} ns=${p.cells} series=${p.series} parallel=${p.parallel} g=${p.g} t=${p.t}`] }),
+  PVMPPT: { cat: "Solar", title: "MPPT boost converter", prefix: "MP", svg: SYM.pvmppt, bbox: [-48, -24, 48, 32], label: [0, -32],
+    pins: [P(-48, -12, "pv+"), P(48, -12, "out+"), P(0, 32, "com")],
+    props: [["algo", "Algorithm", "po", "po|inc"], ["step", "Duty step", "0.01"], ["ts", "Update period", "3m"], ["d0", "Start duty", "0.35"], ["fsw", "Switching frequency", "25k"], ["l", "Inductor", "1m"],
+      ["cin", "Input capacitor", "100u"], ["cout", "Output capacitor", "47u"], ["vout0", "Output capacitor initial V", "100"]],
+    show: (p) => `${p.algo === "inc" ? "IncCond" : "P&O"} ${p.fsw}Hz`,
+    emit: (c, N, p) => {                     // boost power stage + averaged PV voltage/current + MPPT block + PWM, all inside one part
+      const n = String(c.props.name).replace(/\s+/g, ""), sg = (k) => `${k}_${n}`, B = (k) => `B${n}${k}`;
+      return [`C${n}i ${N[0]} ${N[2]} ${p.cin}`, `L${n} ${N[0]} ${sg("sw")} ${p.l}`, `S${n} ${sg("sw")} ${N[2]} ${sg("gate")}`, `D${n} ${sg("sw")} ${N[1]}`,
+        `C${n}o ${N[1]} ${N[2]} ${p.cout}` + (parseVal(p.vout0) ? ` ic=${p.vout0}` : ""),
+        `${B("a")} VSENSOR ${sg("vr")} ${N[0]} ${N[2]}`, `${B("b")} ISENSOR ${sg("ir")} L${n}`, `${B("c")} AVERAGE ${sg("v")} ${sg("vr")} freq=${p.fsw}`,
+        `${B("d")} AVERAGE ${sg("i")} ${sg("ir")} freq=${p.fsw}`, `${B("e")} MPPT ${sg("duty")} ${sg("v")} ${sg("i")} algo=${p.algo} step=${p.step} ts=${p.ts} d0=${p.d0} lo=0.1 hi=0.9`,
+        `${B("f")} PWM ${sg("gate")} ${sg("duty")} freq=${p.fsw}`];
+    } },
   // ---------------- EV charging station components
   EVBAT: vert({ cat: "EV station", title: "EV battery pack", prefix: "Y", svg: SYM.evbat, bbox: [-16, -30, 16, 30], label: [24, 0],
     props: [["pack", "Vehicle pack", "Sedan 75 kWh", Object.keys(EV_PACKS).join("|")], ["cells", "Series cells (custom)", "96"], ["ah", "Capacity Ah (custom)", "60"],
@@ -587,7 +610,7 @@ const TYPES = {
     props: [["fs", "Sample rate", "10k"]], show: (p) => `${p.fs}Hz`,
     emit: (c, N, p) => [`B${c.props.name} ZOH ${N[1]} ${N[0]} fs=${p.fs}`] }),
 };
-const CATS = ["Passive", "Sources", "Semiconductors", "Machines", "EV station", "Sensors & probes", "Measurement", "Connectors", "Control"];
+const CATS = ["Passive", "Sources", "Semiconductors", "Machines", "Solar", "EV station", "Sensors & probes", "Measurement", "Connectors", "Control"];
 const PROBE_LIKE = ["PROBE", "SCOPE", "SPEC", "IND", "GAUGE"];
 function nm(c, letter) {
   const n = String(c.props.name).replace(/\s+/g, "");
@@ -846,6 +869,7 @@ function buildNetlist() {
       if (nn && nn !== "0") plots.push(nets.kinds.get(r) === "s" ? nn : `V(${nn})`);
     }
     if (c.props.plotSoc === "yes") plots.push(`soc(${nm(c, "Y")})`);
+    if (c.props.plotPow === "yes") plots.push(`power(${nm(c, "P")})`);
     if (c.props.plotSpeed === "yes") plots.push(`speed(${nm(c, T.prefix)})`);
     if (c.props.plotI === "yes") {
       let ename = c.props.name;
@@ -1835,6 +1859,17 @@ const EXAMPLES = {
     S.add("PROBE", 450, 200); S.wirePts([[430, 200], [450, 200]]);
     S.add("LABEL", 360, 200, 0, { net: "out" });
     return S.done({ tran: true, dt: "0.5u", tend: "6m", title: "Battery charging" });
+  },
+  "Solar PV with MPPT boost converter": () => {
+    const S = new Builder();
+    const pv = S.add("PV", 100, 230, 0, { series: "2", g: "1000", plotPow: "yes", chgT: "130m", chgV: "600" });   // two 250 W modules; the sun drops at 130 ms
+    const mp = S.add("PVMPPT", 250, 200, 0, {});
+    const r = S.add("R", 400, 230, 1, { value: "30" });
+    S.add("GND", 100, 270);
+    S.wire(pv, 0, mp, 0); S.wire(mp, 1, r, 0);
+    S.wirePts([[100, 260], [400, 260]]); S.wirePts([[250, 232], [250, 260]]);        // common return rail
+    S.add("PROBE", 330, 170); S.wirePts([[330, 170], [330, 188]]);
+    return S.done({ tran: true, dt: "2u", tend: "260m", title: "Solar PV with MPPT" });
   },
   "EV DC fast charger": () => {
     const S = new Builder();

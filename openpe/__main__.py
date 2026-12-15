@@ -114,6 +114,48 @@ def _power(args):
     return 0
 
 
+def _solar(args):
+    from . import solar as sl
+    from .pv import PVModule
+    if args.curves:
+        m = PVModule.from_datasheet(args.voc, args.isc, args.vmp, args.imp, cells=args.cells)
+        print(f"module {args.voc:g} V open circuit, {args.isc:g} A short circuit, {args.vmp * args.imp:.0f} W; single-diode fit: "
+              f"n={m.n:g}, Rs={m.rs:.3f} ohm, Rsh={m.rsh_ref:.0f} ohm")
+        print(f"{'G (W/m2)':>10}{'T (degC)':>10}{'Vmp':>8}{'Imp':>8}{'Pmp (W)':>9}{'Voc':>8}{'Isc':>8}")
+        for g, t in ((1000, 25), (800, 25), (600, 25), (400, 25), (200, 25), (1000, 45), (1000, 65)):
+            v, i, p = m.mpp(g, t)
+            print(f"{g:>10}{t:>10}{v:>8.2f}{i:>8.2f}{p:>9.1f}{m.voc_at(g, t):>8.2f}{m.isc_at(g, t):>8.2f}")
+        sh = m.string_mpp([1000.0] * (m.substrings - 1) + [300.0])
+        print(f"one of {m.substrings} substrings shaded to 300 W/m2: global maximum {sh[2]:.0f} W at {sh[0]:.1f} V, "
+              f"{len(sh[3])} power peak(s)")
+        if args.plot:
+            sl.plot_curves(m, save=args.plot, shaded=[1000.0] * (m.substrings - 1) + [300.0])
+            print(f"curves written to {args.plot}")
+        return 0
+    tilt = abs(args.lat) if args.tilt is None else args.tilt
+    sysm = sl.PVSystem(kwp=args.kwp, lat=args.lat, lon=args.lon, tz=args.tz, tilt=tilt, azimuth=args.azimuth, tracking=args.tracking)
+    if args.optimize:
+        best, az, table = sl.optimize_tilt(sysm, tilts=list(range(0, 91, 5)), climate=args.climate)
+        for tl, _, y in table:
+            print(f"  tilt {tl:>4.0f}  {y:>7.0f} kWh/kWp")
+        print(f"best tilt {best:g} degrees (latitude {args.lat:g})")
+        return 0
+    if args.annual:
+        res = sysm.year(args.climate)
+        print(f"{args.kwp:g} kWp at latitude {args.lat:g}, {args.tracking} tilt {tilt:g}, azimuth {args.azimuth:g}, {args.climate} climate")
+        print(res.to_text())
+        if args.plot:
+            sl.plot_year(res, save=args.plot)
+            print(f"plot written to {args.plot}")
+        return 0
+    res = sysm.day(args.day, 10.0, args.sky)
+    print(res.to_text())
+    if args.plot:
+        sl.plot_day(res, save=args.plot)
+        print(f"plot written to {args.plot}")
+    return 0
+
+
 def _ev(args):
     from .ev import compare_policies, load_evs, plot_dashboard, plot_one_line, run_evs, to_psys
     from .power import PowerSystemError
@@ -191,6 +233,26 @@ def main(argv=None):
     ev.add_argument("--sld", metavar="PNG", help="save the one-line diagram at the peak")
     ev.add_argument("--psys", metavar="FILE", help="write the distribution system as a .psys file")
     ev.add_argument("--export", metavar="FILE", help="for a design brief: write the designed station as a .evs file you can tune and simulate")
+    so = sub.add_parser("solar", help="solar power: energy yield of a photovoltaic system, a day, a year, or a module's I-V curves")
+    so.add_argument("--lat", type=float, default=48.0, help="latitude in degrees (south negative)")
+    so.add_argument("--lon", type=float, default=11.0, help="longitude in degrees (east positive)")
+    so.add_argument("--tz", type=float, default=1.0, help="time zone offset from UTC in hours")
+    so.add_argument("--kwp", type=float, default=10.0, help="array size in kWp")
+    so.add_argument("--tilt", type=float, help="module tilt in degrees (default: the latitude)")
+    so.add_argument("--azimuth", type=float, default=180.0, help="degrees from north; 180 faces south")
+    so.add_argument("--tracking", choices=["fixed", "single_axis"], default="fixed")
+    so.add_argument("--day", type=int, default=172, help="day of the year for the daily simulation (172 = 21 June)")
+    so.add_argument("--sky", type=float, default=1.0, help="mean cloud multiplier for the day (1 clear, 0.5 cloudy)")
+    so.add_argument("--annual", action="store_true", help="simulate a year")
+    so.add_argument("--climate", choices=["sunny", "temperate", "cloudy", "tropical"], default="temperate")
+    so.add_argument("--optimize", action="store_true", help="find the tilt that maximises the annual energy")
+    so.add_argument("--curves", action="store_true", help="print the I-V curve summary of the module (--voc --isc --vmp --imp --cells)")
+    so.add_argument("--voc", type=float, default=37.8)
+    so.add_argument("--isc", type=float, default=8.9)
+    so.add_argument("--vmp", type=float, default=30.5)
+    so.add_argument("--imp", type=float, default=8.2)
+    so.add_argument("--cells", type=int, default=60)
+    so.add_argument("--plot", metavar="PNG", help="save the plot (day, year or module curves)")
     sub.add_parser("blocks", help="list control block types")
     gui = sub.add_parser("gui", help="start OpenPE Studio, the desktop GUI (default)")
     gui.add_argument("netlist", nargs="?", help="netlist to open")
@@ -231,6 +293,8 @@ def main(argv=None):
         return _power(args)
     if args.cmd == "ev":
         return _ev(args)
+    if args.cmd == "solar":
+        return _solar(args)
 
     from .designparams import apply_overrides, extract_params, params_table
     from .netlist import parse

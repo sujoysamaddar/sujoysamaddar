@@ -8,7 +8,7 @@
     cluster A feeder_m=100 cable_mm2=150 runs=1
     charger A type=DC150 count=2               # AC7 AC11 AC22 DC50 DC150 DC350 DC60OLD
     ess A kwh=200 kw=100 soc=0.5
-    pv B kwp=80 cloud=0.15
+    pv B kwp=80 cloud=0.15 [lat=48 lon=11.6 tz=1 tilt=35 azimuth=180 day=172 tracking=fixed]
     fleet mix=city:0.3,sedan:0.35,suv:0.2,van:0.1,truck:0.05 shape=commuter park_hours=4 fast_target=0.8 park_target=0.95     # or  fleet file=arrivals.csv
                                     # shape: commuter | evening | uniform | retail
     run profile=15                              # optional: voltage-profile interval in minutes
@@ -151,6 +151,13 @@ def parse_evs(text, title=""):
                 cl.ess = EssSpec(n("kwh", 100.0), n("kw", 50.0), n("soc", 0.5), n("soc_min", 0.1), n("soc_max", 0.95), n("eff", 0.95))
             else:
                 cl.pv = PvSpec(n("kwp", 50.0), n("perf", 0.8), n("cloud", 0.15))
+                if "lat" in kw:                     # physical solar model: lat= [lon= tz= tilt= azimuth= day= tracking=]
+                    cl.pv.lat, cl.pv.lon, cl.pv.tz = n("lat", 0.0), n("lon", 0.0), n("tz", 0.0)
+                    cl.pv.tilt = n("tilt", abs(cl.pv.lat))
+                    cl.pv.azimuth, cl.pv.day = n("azimuth", 180.0), int(n("day", 172))
+                    cl.pv.tracking = kw.get("tracking", "fixed").lower()
+                    if cl.pv.tracking not in ("fixed", "single_axis"):
+                        raise PowerSystemError(f"line {lineno}: tracking must be fixed or single_axis")
         elif kind == "fleet":
             if "mix" in kw:
                 try:

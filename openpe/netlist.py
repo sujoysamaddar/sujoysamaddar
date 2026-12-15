@@ -55,6 +55,10 @@ Directives:
     W<name> a b c n [f1 f2] vll= f= p= xs= ra= j= if= rf= lf= tm=    (synchronous generator; PM: psi= and no f1 f2)
     N<name> a b f1 f2 vr= rpm= if= ra= la= rf= lf= j= res= tm=       (DC generator: separate / shunt / series by wiring)
     Y<name> + - [cells=96] [ah=60] [soc=0.2] [r=ohm] [accel=1]      (lithium-ion battery pack; SOC probe soc(Y1))
+    P<name> + - voc= isc= vmp= imp= [ns=60] [series=1] [parallel=1] [ki=] [kv=] [g=1000] [t=25] [noct=]
+                                                                   (PV panel; g W/m2 and t degC may be a control signal;
+                                                                    probes power(P1), irr(P1), tcell(P1))
+    B<name> MPPT duty v i [algo=po|inc] [step=] [ts=] [d0=] [lo=] [hi=] [pol=-1]   (maximum-power-point tracker)
     .param name=value              (use {name} anywhere later)
     .end
 
@@ -105,6 +109,7 @@ BLOCK_TYPES = {
     "ZOH": (ctl.SampleHold, 1, 1),
     "LOOKUP": (ctl.LookupTable, 1, 1),
     "SVPWM": (ctl.SVPWM, 3, 3),
+    "MPPT": (ctl.MPPT, 1, 2),
     "AVERAGE": (ctl.MovingAverage, 1, 1),
     "RMS": (ctl.RMSMeter, 1, 1),
     "VSENSOR": None,
@@ -441,6 +446,13 @@ def parse(text, title=None, _subckts=None):
                 opts = {k: _num(v) for k, v in kw.items()}
                 names = {"ah": "capacity_ah", "soc": "soc0", "r": "r_int"}
                 c.add(el.Battery(head, pos[0], pos[1], **{names.get(k, k): v for k, v in opts.items()}))
+            elif kind == "P":                       # PV panel: P name + - voc= isc= vmp= imp= cells= series= parallel= ki= kv= g= t= noct=
+                opts = {}
+                for k, v in kw.items():
+                    opts[k] = v if (k in ("g", "t") and not re.match(r"^[-+.\d]", v)) else _num(v)
+                if "ns" in opts:
+                    opts["cells"] = opts.pop("ns")
+                c.add(dv.SolarPanel(head, pos[0], pos[1], **opts))
             elif kind == "G":
                 c.add(el.ThreePhaseSource(head, *pos[:4], parse_value(pos[4]), parse_value(pos[5]),
                                           *(parse_value(p) for p in pos[6:7])))
@@ -494,7 +506,7 @@ def _parse_block(pos, kw):
     for k, v in kw.items():
         if k in ("num", "den", "xs", "ys"):
             params[k] = _numlist(v)
-        elif k in ("signs", "carrier", "op"):
+        elif k in ("signs", "carrier", "op", "algo"):
             params[k] = v
         elif k == "out_comp":
             params[k] = v
@@ -508,7 +520,7 @@ def _parse_block(pos, kw):
         return cls(outs[0], outs[1], outs[2], ins[0], ins[1], ins[2], **params)
     if btype == "DEADTIME":
         return cls(outs[0], outs[1], ins[0], **params)
-    if btype == "COMPARATOR":
+    if btype in ("COMPARATOR", "MPPT"):
         return cls(outs[0], ins[0], ins[1], **params)
     if btype == "DIVIDE":
         return cls(outs[0], ins[0], ins[1], **params)

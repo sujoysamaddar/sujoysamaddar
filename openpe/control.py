@@ -499,6 +499,71 @@ class LowPass(TransferFunction):
         super().__init__(out, inp, [wc], [1.0, wc])
 
 
+class PR(TransferFunction):
+    """Proportional-resonant controller  kp + kr 2 wc s / (s^2 + 2 wc s + w0^2): the resonance at ``f0`` gives (almost) infinite gain at the
+    fundamental, so an AC reference is tracked without steady-state error (grid-connected and standalone inverters); ``fc`` (Hz) sets the width of
+    the resonance (1 - 5 Hz), which keeps it from being too sensitive to a frequency drift.  Discretised with the bilinear transform pre-warped
+    at f0 so that the resonance sits exactly at the right frequency whatever the step."""
+
+    def __init__(self, out, inp, kp, kr, f0, fc=1.0):
+        self.kp, self.kr, self.f0, self.fc = float(kp), float(kr), float(f0), float(fc)
+        w0, wc = 2 * math.pi * self.f0, 2 * math.pi * self.fc
+        den = [1.0, 2 * wc, w0 * w0]
+        num = [self.kp, 2 * wc * self.kp + 2 * wc * self.kr, self.kp * w0 * w0]
+        super().__init__(out, inp, num, den)
+
+    def init(self, ctx):
+        w0 = 2 * math.pi * self.f0
+        # pre-warping: use k = w0 / tan(w0 dt / 2) in place of 2 / dt by rescaling time, so that the resonance is exact
+        dt_eff = 2.0 * math.tan(w0 * ctx.dt / 2.0) / w0
+        self.b, self.a = _tustin(self.num, self.den, dt_eff)
+        self.z = np.zeros(max(len(self.a), len(self.b)) - 1)
+
+
+class SOGI(Block):
+    """Second-order generalised integrator: from one AC signal produce its in-phase component (``alpha``) and the quadrature component 90 degrees behind
+    (``beta``) at the frequency ``f0``, filtering harmonics.  The building block of single-phase PLLs and of single-phase dq control.
+    ``k`` sets the bandwidth (1.414 = critically damped)."""
+
+    def __init__(self, out_alpha, out_beta, inp, f0, k=1.414):
+        super().__init__([out_alpha, out_beta], inp)
+        self.f0, self.k = float(f0), float(k)
+
+    def init(self, ctx):
+        w = 2 * math.pi * self.f0
+        A = np.array([[-self.k * w, -w], [w, 0.0]])
+        B = np.array([[self.k * w], [0.0]])
+        n = 2
+        M = np.zeros((n + 1, n + 1))
+        M[:n, :n], M[:n, n:] = A * ctx.dt, B * ctx.dt
+        E, term = np.eye(n + 1), np.eye(n + 1)
+        for i in range(1, 25):
+            term = term @ M / i
+            E = E + term
+        self.Ad, self.Bd = E[:n, :n], E[:n, n:]
+        self.x = np.zeros((2, 1))
+
+    def step(self, u, ctx):
+        y = (float(self.x[0, 0]), float(self.x[1, 0]))
+        self.x = self.Ad @ self.x + self.Bd * u[0]
+        return y
+
+
+class Quantizer(Block):
+    """Quantise a signal to 2^bits levels between ``lo`` and ``hi`` (the resolution of a digital PWM counter or an ADC)."""
+
+    def __init__(self, out, inp, bits, lo=0.0, hi=1.0):
+        super().__init__(out, inp)
+        self.bits, self.lo, self.hi = int(bits), float(lo), float(hi)
+        if self.bits < 1:
+            raise ValueError("bits must be at least 1")
+
+    def step(self, u, ctx):
+        levels = 2 ** self.bits - 1
+        x = min(max((u[0] - self.lo) / (self.hi - self.lo), 0.0), 1.0)
+        return self.lo + round(x * levels) / levels * (self.hi - self.lo)
+
+
 class UnitDelay(Block):
     """Output equals the input of the previous time step (breaks loops)."""
     feedthrough = False

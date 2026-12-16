@@ -561,6 +561,29 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
   assert(await page.evaluate(() => /Cannot use notes.txt/.test(document.querySelector("#stMsg").textContent)), "other files are refused with a message");
   console.log("file drop ok");
 
+  // ---- 8. converter wizard: design a boost converter from a specification and simulate its generated netlist
+  await page.locator('.tab[data-tab="conv"]').click();
+  await page.locator('[data-cv="topology"]').selectOption("boost");
+  for (const [k, v] of [["vin", "12"], ["vout", "24"], ["iout", "2"], ["fsw", "50k"], ["rc", "20m"]]) await page.locator(`[data-cv="${k}"]`).fill(v);
+  await page.locator('[data-cv="control"]').selectOption("auto");                  // the blur from the last field must not swallow the click below
+  await page.locator("#cvDesign").click();
+  await page.waitForFunction(() => OpenPE.convState.design || OpenPE.convState.err, null, { timeout: 30000 });
+  const des = await page.evaluate(() => OpenPE.convState.design);
+  assert(des && /boost: 12 V -> 24 V/.test(des.text) && /right-half-plane zero/.test(des.text) && des.margins.pm > 50, "converter design: " + JSON.stringify(des && des.text) + (await page.evaluate(() => OpenPE.convState.err)));
+  assert((await page.locator("#tabBody canvas.plot").count()) === 2 && /inductor/.test(des.magnetics), "the loop Bode plots and the inductor design are shown");
+  assert(await page.locator("#cvSim").isEnabled(), "Simulate is enabled once there is a design");
+  await page.locator('[data-cv="vout"]').fill("28");                               // editing the form invalidates the design on show
+  await page.locator('[data-cv="iout"]').click();
+  assert(await page.locator("#cvSim").isDisabled(), "a stale design cannot be simulated");
+  await page.locator('[data-cv="vout"]').fill("24");
+  await page.locator("#cvDesign").click();
+  await page.waitForFunction(() => OpenPE.convState.design && !OpenPE.convState.stale, null, { timeout: 30000 });
+  await page.locator("#cvSim").click();
+  await page.waitForFunction(() => OpenPE.results && /^boost converter/.test(OpenPE.results.title || "") && OpenPE.results.tran && OpenPE.results.tran.signals["V(out)"], null, { timeout: 120000 });
+  const vconv = await page.evaluate(() => { const v = OpenPE.results.tran.signals["V(out)"]; return v.slice(-150).reduce((a, b) => a + b, 0) / 150; });
+  assert(near(vconv, 24.0, 0.3), `the simulated converter regulates at ${vconv} V`);
+  console.log("converter wizard ok");
+
   if (shot) {
     await page.evaluate(() => OpenPE.runSim());
     await page.waitForFunction(() => OpenPE.results && OpenPE.results.tran);

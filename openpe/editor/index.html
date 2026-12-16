@@ -66,6 +66,9 @@ button, input, select { font: inherit; color: inherit; }
 #canvasWrap.filedrop { outline: 3px dashed var(--accent); outline-offset: -6px; }
 .field label[data-scrub] { cursor: ew-resize; user-select: none; touch-action: none; }
 .field label[data-scrub]:hover { color: var(--accent); }
+.cvform { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-bottom: 8px; }
+.cvf { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); gap: 2px; }
+.cvf input, .cvf select { padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink); width: 130px; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; align-items: center; }
 .chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-size: 11px; background: var(--bg); }
 .chip b { cursor: pointer; color: var(--muted); margin-left: 4px; } .chip b:hover { color: var(--err); }
@@ -234,6 +237,7 @@ svg .flow .polt { fill: #fff; font: 700 9px system-ui, sans-serif; }
     <div id="tabs">
       <span class="tab on" data-tab="wave">Waveforms</span>
       <span class="tab" data-tab="ac">AC / DC sweep</span>
+      <span class="tab" data-tab="conv" title="Size a power converter, design its compensator and simulate it">Converter</span>
       <span class="tab" data-tab="op">Operating point</span>
       <span class="tab" data-tab="loss">Losses</span>
       <span class="tab" data-tab="netlist">Netlist</span>
@@ -2553,9 +2557,9 @@ document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () 
 function showNetlistTab(n) { curTab = "netlist"; lastNetlist = n; renderTab(); }
 let lastNetlist = null, messages = [];
 let simRunning = false, simPending = false;
-async function runSim(quiet = false) {
+async function runSim(quiet = false, override = null) {
   if (simRunning) { simPending = true; return; }
-  const n = buildNetlist();
+  const n = override ? { errors: [], warnings: [], text: override, plots: [] } : buildNetlist();
   lastNetlist = n;
   messages = [...n.errors.map((x) => ["err", x]), ...n.warnings.map((x) => ["warn", x])];
   if (n.errors.length) { curTab = "msg"; renderTab(); setMsg(`Cannot run: ${n.errors[0]}`, true); return; }
@@ -2589,6 +2593,52 @@ async function runSim(quiet = false) {
     if (simPending) { simPending = false; runSim(true); }
   }
 }
+// ---- converter wizard: size a topology, design the compensator on the averaged model, simulate the generated netlist at switching level
+const CONV_TOPOLOGIES = [["buck", "Buck"], ["boost", "Boost"], ["buckboost", "Buck-boost (inverting)"], ["sepic", "SEPIC"], ["cuk", "Cuk"], ["flyback", "Flyback"],
+  ["llc", "LLC half-bridge"], ["dab", "Dual active bridge"], ["inverter", "Single-phase inverter"], ["inverter3", "Three-phase inverter"]];
+const convState = { form: { topology: "buck", vin: "24", vout: "12", iout: "5", fsw: "100k", control: "auto", rc: "0" }, design: null, busy: false, err: "" };
+function renderConverterTab(body) {
+  const f = convState.form, d = convState.design;
+  const sel = (k, opts) => `<select data-cv="${k}">${opts.map(([v, l]) => `<option value="${v}" ${f[k] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  const inp = (k, label) => `<label class="cvf">${label}<input type="text" data-cv="${k}" value="${esc(f[k])}" spellcheck="false"></label>`;
+  let h = `<div class="cvform"><label class="cvf">Topology${sel("topology", CONV_TOPOLOGIES)}</label>${inp("vin", "Vin (V)")}${inp("vout", "Vout (V, rms for inverters)")}${inp("iout", "Iout (A)")}` +
+    `${inp("fsw", "fsw")}${inp("rc", "Cap ESR (ohm)")}<label class="cvf">Control${sel("control", [["open", "open loop"], ["auto", "closed loop: auto compensator"], ["pi", "PI"], ["type2", "type 2"], ["type3", "type 3"]])}</label>` +
+    `<button class="btn" id="cvDesign">Design</button><button class="btn primary" id="cvSim" ${d ? "" : "disabled"} title="Run the generated netlist at switching level">▶ Simulate</button>` +
+    `<button class="btn" id="cvNet" ${d ? "" : "disabled"} title="Download the generated netlist">Netlist ⤓</button></div>`;
+  if (convState.err) h += `<div class="msg-err">${esc(convState.err)}</div>`;
+  if (!d) h += `<p class="hint">Pick a topology and the specification, then <b>Design</b>: the sizing, stress and loss estimate, the compensator and loop margins (buck, boost, buck-boost, SEPIC, Cuk, flyback) and a runnable netlist.</p>`;
+  else {
+    h += `<pre>${esc(d.text)}${d.compensator ? "\ncompensator: " + esc(d.compensator) : ""}${d.margins && d.margins.fc ? `\nloop crossover ${d.margins.fc.toFixed(0)} Hz, phase margin ${d.margins.pm.toFixed(0)} deg` + (d.margins.gm_db ? `, gain margin ${d.margins.gm_db.toFixed(0)} dB` : "") : ""}` +
+      `\nefficiency: ${d.efficiency.map(([x, e]) => `${(100 * x).toFixed(0)} % load ${(100 * e).toFixed(1)} %`).join(", ")}${d.magnetics ? "\n\n" + esc(d.magnetics) : ""}</pre>`;
+  }
+  body.innerHTML = h;
+  if (d && d.bode) {
+    const b = d.bode, S = [{ name: "plant Gvd (dB)", data: b.plant_db, color: COLORS[7] }];
+    if (b.loop_db) S.push({ name: "loop gain (dB)", data: b.loop_db, color: COLORS[0] });
+    addPlot(body, b.freq, S, { logx: true, xunit: "Hz", yunit: "dB" });
+    const P = [{ name: "plant phase", data: b.plant_deg, color: COLORS[7] }];
+    if (b.loop_deg) P.push({ name: "loop phase", data: b.loop_deg, color: COLORS[0] });
+    addPlot(body, b.freq, P, { logx: true, xunit: "Hz", yunit: "°" });
+  }
+  body.querySelectorAll("[data-cv]").forEach((e) => e.addEventListener("change", () => {          // no re-render here: it would swallow the click that caused the blur
+    convState.form[e.dataset.cv] = e.value;
+    for (const id of ["#cvSim", "#cvNet"]) { const b = $(id); if (b) b.disabled = true; }            // the design on show no longer matches the form
+    convState.stale = true;
+  }));
+  $("#cvDesign").onclick = convDesign;
+  if (d) { $("#cvSim").onclick = () => { setMsg(`Simulating the ${d.title} (generated netlist)…`); runSim(false, d.netlist); }; $("#cvNet").onclick = () => download("converter.net", d.netlist, "text/plain"); }
+}
+async function convDesign() {
+  convState.err = ""; $("#cvDesign").disabled = true; $("#cvDesign").textContent = "Designing…";
+  try {
+    const resp = await fetch("/api/converter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(convState.form) });
+    const res = await resp.json();
+    if (!res.ok) throw new Error(res.error);
+    convState.design = res; convState.stale = false;
+    setMsg(`${res.title}: duty ${res.duty.toFixed(3)}`);
+  } catch (err) { convState.design = null; convState.err = String(err.message || err); }
+  curTab = "conv"; renderTab();
+}
 function renderTab() {
   plotRegistry.length = 0;
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === curTab));
@@ -2603,6 +2653,7 @@ function renderTab() {
       : '<p class="hint">No messages. Press ▶ Run to simulate.</p>';
     return;
   }
+  if (curTab === "conv") { renderConverterTab(body); return; }
   if (curTab === "op") {
     if (!r || !r.op) { body.innerHTML = '<p class="hint">Enable “Operating point” in Analyses… and run. Node voltages are then shown on the schematic.</p>'; return; }
     const rows = (o, unit) => Object.entries(o).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${fmtEng(v, unit)}</td></tr>`).join("");
@@ -2870,7 +2921,7 @@ window.OpenPE = {
   setFlow(v) { flowOn = !!v; flowUi(); render(); }, setCursor(t) { cursorSlider = t; cursorChanged(); }, undo, redo, get selection() { return [...sel]; }, EXAMPLES,
   alignSel, findInsertion, applyInsertion, saveSelectionAsBlock, placeBlock, get blocks() { return userBlocks; }, get favourites() { return favs; }, toggleFav, deleteBlock,
   handleFiles, parsePAN, addPlotsFor, plotSignalOf, startPlacingBlock, importBlocks, select(ids) { sel = new Set(ids); render(); renderProps(); },
-  eNearest, eStep, E_TABLES, openTuner, get tunerOpen() { return !!tuner; }, parseVal, fmtSpice,
+  convState, convDesign, eNearest, eStep, E_TABLES, openTuner, get tunerOpen() { return !!tuner; }, parseVal, fmtSpice,
 };
 </script>
 </body>

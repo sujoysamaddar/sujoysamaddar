@@ -61,6 +61,9 @@ Directives:
     P<name> + - voc= isc= vmp= imp= [ns=60] [series=1] [parallel=1] [ki=] [kv=] [g=1000] [t=25] [noct=]
                                                                    (PV panel; g W/m2 and t degC may be a control signal;
                                                                     probes power(P1), irr(P1), tcell(P1))
+    B<name> PR out in kp= kr= f0= [fc=1]            (proportional-resonant controller for AC tracking)
+    B<name> SOGI alpha beta in f0= [k=1.414]       (quadrature signal generator; beta lags alpha by 90 degrees)
+    B<name> QUANT out in bits= [lo=0 hi=1]         (quantiser: digital PWM / ADC resolution)
     B<name> MPPT duty v i [algo=po|inc] [step=] [ts=] [d0=] [lo=] [hi=] [pol=-1]   (maximum-power-point tracker)
     .param name=value              (use {name} anywhere later)
     .end
@@ -114,6 +117,9 @@ BLOCK_TYPES = {
     "LOOKUP": (ctl.LookupTable, 1, 1),
     "SVPWM": (ctl.SVPWM, 3, 3),
     "MPPT": (ctl.MPPT, 1, 2),
+    "PR": (ctl.PR, 1, 1),
+    "SOGI": (ctl.SOGI, 2, 1),
+    "QUANT": (ctl.Quantizer, 1, 1),
     "AVERAGE": (ctl.MovingAverage, 1, 1),
     "RMS": (ctl.RMSMeter, 1, 1),
     "VSENSOR": None,
@@ -534,7 +540,7 @@ def _parse_block(pos, kw):
         return cls(outs[0], ins, **params)
     if btype == "SVPWM":
         return cls(outs[0], outs[1], outs[2], ins[0], ins[1], ins[2], **params)
-    if btype == "DEADTIME":
+    if btype in ("DEADTIME", "SOGI"):
         return cls(outs[0], outs[1], ins[0], **params)
     if btype in ("COMPARATOR", "MPPT"):
         return cls(outs[0], ins[0], ins[1], **params)

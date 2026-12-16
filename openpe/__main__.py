@@ -156,6 +156,62 @@ def _solar(args):
     return 0
 
 
+def _converter(args):
+    import numpy as np
+    from . import converters as cvt, magnetics as mg, smallsignal as ss
+    from .units import parse_value
+    try:
+        fsw = parse_value(args.fsw)
+        d = cvt.design(args.topology, args.vin, args.vout, args.iout, fsw, args.ripple_i, args.ripple_v, rc=args.rc)
+        print(d.to_text())
+        if args.efficiency:
+            print("efficiency estimate: " + ", ".join(f"{100 * f:.0f} % load {100 * d.efficiency(f * args.iout)['efficiency']:.1f} %" for f in (0.1, 0.25, 0.5, 0.75, 1.0)))
+        if args.magnetics:
+            p = d.parts
+            if "L" in p and args.topology in ("buck", "boost", "buckboost"):
+                st = d.stress
+                print("\ninductor:\n" + mg.design_inductor(p["L"], st["iL_peak"], st["iL_rms"], fsw, di_pp=2 * (st["iL_peak"] - st["iL_avg"])).to_text())
+            elif args.topology == "flyback":
+                st = d.stress
+                print("\nflyback transformer:\n" + mg.design_flyback_transformer(p["Lm"], st["i_primary_peak"], st["i_primary_peak"] * 0.55, p["n"], fsw, args.iout).to_text())
+            elif args.topology == "llc":
+                print("\nresonant inductor and transformer are tank elements: use the LLC values above with the transformer from `design_transformer`")
+            else:
+                print("\n(magnetics design is available for buck, boost, buckboost and flyback; use openpe.magnetics for the others)")
+        if args.control != "open" and d.model is None:
+            print("note: there is no averaged model for this topology; the netlist uses a slow integral loop")
+        if args.bode:
+            if d.model is None:
+                raise ValueError("no averaged model for this topology")
+            rhp = d.model.rhp_zero_hz
+            comp = None
+            if args.control not in ("open",):
+                comp, mgn = ss.auto_compensator(d.model.gvd, min(fsw / 12, rhp / 5 if rhp else 1e9), args.pm) if args.control == "auto" else \
+                    (lambda c: (c, ss.margins(c.tf * d.model.gvd)))(ss.design_compensator(d.model.gvd, fsw / 12, args.pm, args.control))
+                print("compensator: " + comp.to_text() + f"; loop crossover {mgn['fc']:.0f} Hz, phase margin {mgn['pm']:.0f} deg")
+            ss.plot_loop(d.model.gvd, comp, fmax=fsw / 2, save=args.bode)
+            print(f"loop plot written to {args.bode}")
+        text = d.netlist(args.control)
+        if args.netlist:
+            with open(args.netlist, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            print(f"netlist written to {args.netlist}")
+        if args.run:
+            from .netlist import parse
+            nl = parse(text)
+            res = nl.run()
+            res = res if hasattr(res, "data") else res[0]
+            t = np.array(res.t if hasattr(res, "t") else res.data["t"])
+            key = "V(out)" if "V(out)" in res.data else next(k for k in res.data if k.startswith("V("))
+            last = t > t[-1] - min(0.3 * t[-1], 20.0 / fsw * 5)
+            v = np.array(res.data[key])[last]
+            print(f"simulated {len(t)} steps: mean {key} = {v.mean():.4g} V, peak-to-peak {v.max() - v.min():.3g} V over the last {t[-1] - t[last][0]:.3g} s")
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _optics(args):
     from . import optics as ox
     from .units import parse_value
@@ -431,6 +487,22 @@ def main(argv=None):
     op.add_argument("--resp", type=float, default=0.8, help="receiver: responsivity A/W")
     op.add_argument("--rf", default="10k", help="receiver: transimpedance or load resistor")
     op.add_argument("--ber", type=float, default=1e-9)
+    cv = sub.add_parser("converter", help="power-converter design: sizing, stress and loss estimate, compensator design, magnetics, generated netlist, simulation")
+    cv.add_argument("topology", help="buck boost buckboost sepic cuk flyback llc dab inverter inverter3")
+    cv.add_argument("--vin", type=float, required=True)
+    cv.add_argument("--vout", type=float, required=True, help="output voltage (rms for the inverters)")
+    cv.add_argument("--iout", type=float, required=True, help="load current (rms for the inverters)")
+    cv.add_argument("--fsw", default="100k", help="switching frequency")
+    cv.add_argument("--ripple-i", type=float, default=0.3, help="inductor current ripple (peak to peak, fraction)")
+    cv.add_argument("--ripple-v", type=float, default=0.01, help="output voltage ripple (peak to peak, fraction)")
+    cv.add_argument("--rc", type=float, default=0.0, help="capacitor ESR (ohm)")
+    cv.add_argument("--control", default="open", help="open | auto | pi | type2 | type3 (closed loop from the averaged model)")
+    cv.add_argument("--pm", type=float, default=60.0, help="phase margin target for the compensator")
+    cv.add_argument("--magnetics", action="store_true", help="design the inductor / transformer")
+    cv.add_argument("--netlist", metavar="FILE", help="write the generated netlist")
+    cv.add_argument("--run", action="store_true", help="simulate the generated netlist at switching level and print the result")
+    cv.add_argument("--bode", metavar="PNG", help="plot the plant, compensator and loop gain (topologies with an averaged model)")
+    cv.add_argument("--efficiency", action="store_true", help="estimated efficiency at 10 / 25 / 50 / 75 / 100 % load")
     sub.add_parser("blocks", help="list control block types")
     gui = sub.add_parser("gui", help="start OpenPE Studio, the desktop GUI (default)")
     gui.add_argument("netlist", nargs="?", help="netlist to open")
@@ -477,6 +549,8 @@ def main(argv=None):
         return _pv(args)
     if args.cmd == "optics":
         return _optics(args)
+    if args.cmd == "converter":
+        return _converter(args)
 
     from .designparams import apply_overrides, extract_params, params_table
     from .netlist import parse

@@ -481,6 +481,7 @@ step is much shorter than the electrical period and the inertia is not tiny; no 
 
 | Level | What | Where |
 |---|---|---|
+| **Converter design** | Ten converter topologies with design equations and loss estimates, averaged small-signal models, compensator design with loop margins, magnetics design, PR / SOGI / QUANT control blocks, and a converter wizard tab in the editor. See *Power-converter design*. | `converters.py`, `smallsignal.py`, `magnetics.py` |
 | **Optoelectronics** | LED and laser diode with light output, droop, lumens and self-heating; photodiode and solar cell with a light input; optocoupler with CTR roll-off and bandwidth; design tools for LED strings and drivers, flicker, illuminance, optical link budgets and receiver noise. See *Optoelectronics*. | `optoelectronics.py`, `optics.py` |
 | **Solar** | Single-diode PV module fitted to datasheet values, partial shading with bypass diodes, sun position and irradiance, cell temperature, inverter, daily and annual yield, tilt optimisation and tracking. The panel is a **circuit element** (`P`, `SolarPanel`) with an `MPPT` block (P&O, incremental conductance) for boost and buck converters. See *Solar power simulation*. | `pv.py`, `solar.py`, `devices.SolarPanel`, `control.MPPT` |
 | **Battery** | Lithium-ion pack: open-circuit voltage against SOC, series resistance, C-rate and constant-voltage limits, taper above 80 %, hot and cold derating, heating. The same model is a **circuit element** (`Y` in a netlist, `Battery` in Python, *Battery pack* in the drag-and-drop editor) whose SOC is integrated from its current, with an `accel=` factor so an hours-long charge shows up in a millisecond switching simulation. | `ev/battery.py`, `elements.Battery` |
@@ -739,6 +740,45 @@ In Python: `led_resistor`, `design_led_array`, `buck_led_driver`, `flicker_metri
 voltage dependent) and there is no dark-current noise in the time-domain simulation (the noise analysis is in `Receiver`); the optocoupler has no isolation voltage or
 leakage model; illuminance is for a horizontal work plane with downward Lambertian sources and no reflections.
 
+## Power-converter design (topologies, small-signal models, compensators, magnetics)
+
+OpenPE simulates converters at switching level; this layer adds the design work that comes before and around the simulation.  A specification goes in, a sized,
+loop-compensated and runnable converter comes out:
+
+```bash
+python -m openpe converter boost --vin 12 --vout 24 --iout 2 --fsw 50k --rc 20m --control auto --magnetics --efficiency --bode loop.png --netlist boost.net --run
+```
+
+| Module | What it does |
+|---|---|
+| `openpe.converters` | `design(topology, vin, vout, iout, fsw, ...)` for **buck, boost, inverting buck-boost, SEPIC, Cuk, flyback, LLC half bridge, dual active bridge, single-phase and three-phase inverters**: duty ratio (with the diode drop and conduction losses), inductor and capacitor from the ripple targets, CCM / DCM check, switch and diode stress, loss breakdown and efficiency against load; `.netlist(control=...)` writes a runnable switching-level netlist, `.run()` simulates it |
+| `openpe.smallsignal` | State-space **averaged models** (CCM, with inductor resistance and capacitor ESR) giving `Gvd`, `Gvg` and `Zout` for buck, boost, buck-boost, SEPIC, Cuk and flyback, the right-half-plane zero, `TF` algebra (series, feedback, poles, step response), loop `margins`, and **compensator design**: PI, type 2, type 3 (k-factor method) and a resonance-cancelling type 3c, with `auto_compensator` choosing the fastest design that keeps 60 degrees of phase margin and 6 dB of gain margin |
+| `openpe.magnetics` | Area-product design of a gapped-ferrite **inductor**, **flyback transformer** and forward / bridge **transformer** from a generic core catalogue: turns, air gap with fringing, wire (litz-like strands past two skin depths), Dowell AC resistance, Steinmetz core loss, temperature rise; `spice_line()` gives the saturating-inductor line for the simulation |
+| control blocks | `PR` (proportional-resonant, for AC regulation), `SOGI` (quadrature signal generator for single-phase PLLs), `QUANT` (digital PWM or ADC resolution), next to the existing `PI`, `TF`, `PWM`, `MPPT`, `PLL`, `SVPWM` |
+| Editor: *Converter* tab | pick a topology and the specification, **Design** shows the sizing, compensator, margins, loop Bode plots and the inductor design, **Simulate** runs the generated netlist and shows the waveforms |
+
+Closed loops use voltage-mode control with the duty ratio fed forward, so the compensator only trims: `control="auto"` designs it on the averaged model and the
+netlist carries the resulting `PI` or `TF` block. The averaged models are checked against the switching simulation by small-signal injection (gain within about
+1 dB). Two behaviours worth knowing: a simulated duty ratio is quantised to one step of the time grid, so the output resolution is `Gvd(0) / steps per cycle` (250 steps
+per cycle are used in closed loop; raise `per=` for a high-gain boost), and the lightly damped LC resonance of a low-loss converter limits what a plain PI or type 3
+can do, which is what type 3c (complex zeros on the resonance) is for.
+
+```python
+from openpe import converters as cv, smallsignal as ss, magnetics as mg
+d = cv.design("boost", 12, 24, 2, 50e3, rc=0.02)
+comp, margin = ss.auto_compensator(d.model.gvd, d.model.rhp_zero_hz / 5)        # type3c: crossover 625 Hz, phase margin 73 degrees
+res = d.run("auto")                                                              # switching-level simulation of the generated netlist
+ind = mg.design_inductor(d.parts["L"], d.stress["iL_peak"], d.stress["iL_rms"], 50e3)
+print(ind.to_text(), ind.spice_line("L1", "in", "sw"))
+```
+
+Bundled netlists made this way: `circuits/converter_boost_closed_loop.net`, `converter_flyback_closed_loop.net`, `converter_sepic_closed_loop.net`, `converter_llc_halfbridge.net`,
+`converter_dab.net`. See `examples/26_converter_design.py`.
+
+**Limits:** continuous conduction only in the averaged models (no DCM or peak-current-mode models), ideal first-pass sizing of one operating point, the LLC design is
+the first-harmonic approximation (fixed-frequency netlist, no frequency control loop), the DAB netlist is open loop, the inverters are open loop (modulation index from
+the DC link), the core catalogue is generic, and EMI and component tolerances are not covered.
+
 ## Feature overview
 
 | PSIM-style feature | OpenPE implementation |
@@ -794,7 +834,7 @@ leakage model; illuminance is for a horizontal work plane with downward Lamberti
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 373 tests, ~200 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 413 tests, ~300 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -821,6 +861,7 @@ Every script in `examples/` is self-contained and writes plots to
 | `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
 | `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
 | `19_measurement_instruments.py` | Bench of `.meter` instruments on a buck converter: voltmeter, ammeter, wattmeter, power analyser with THD, scope, spectrum, energy, indicator, gauge, CSV logger | 12.00 V mean, 24 W in the load, 25 % indicator duty, 18 % THD of the ripple |
+| `26_converter_design.py` | Ten converter topologies sized from a specification; the averaged boost model checked against the switching simulation; PI, type 2, type 3 and resonance-cancelling compensators with margins; a closed-loop buck through a load step; inductor and flyback transformer design; LLC gain and DAB power curves; a PR controller | boost model within 1 dB of the switching simulation; type 3c crossover 1.25 kHz at 73 degrees where a PI manages 200 Hz; buck load step 5 A to 7.5 A dips 0.7 V and recovers to 12.000 V |
 | `25_optoelectronics.py` | LED colours, droop and self-heating, laser L-I, photodiode as detector and solar cell, optocoupler CTR and bandwidth, an IR data link with TIA, LED driver and PWM flicker, downlight illuminance, fibre link budget | white power LED 366 mA: 132 lm, junction +10 K; optocoupler CTR peaks at 1.12; IR link decodes 99.3 % of samples |
 | `24_solar_plant_study.py` | Complete plant study: weather file, string and array design with bill of materials, hourly yield with loss tree and P50/P90, tilt / tracking / bifacial / shading alternatives, economics with and without a battery, grid hosting capacity | 530 kWp plant: 999 kWh/kWp, PR 0.84, P90 486 MWh; tracker +15 %, bifacial +10 %; IRR 21 %, payback 4.9 years |
 | `23_solar_power.py` | Solar power: single-diode module and I-V curves, partial shading, a day and a year of yield, tilt and tracking, a boost converter with MPPT through an irradiance drop | 250.1 W module; partly shaded string has two power peaks (global 911 W); 10 kWp at 48 N: 1,060 kWh/kWp; P&O MPPT within 1.5 % of the maximum |
@@ -1033,6 +1074,9 @@ openpe/
   pv.py          photovoltaic module: single-diode model fitted to datasheet values, I-V curves, partial shading
   solar.py       sun position, irradiance, cell temperature, inverter, daily and annual yield, tilt optimisation
   weather.py     hourly weather: EPW / PVGIS / csv readers, synthetic typical years
+  converters.py  converter topology library: design equations, stress and loss estimates, generated netlists
+  smallsignal.py averaged small-signal converter models, loop margins, compensator design
+  magnetics.py   inductor and transformer design (gapped ferrite), core and copper loss
   optoelectronics.py  LED / laser, photodiode / solar cell and optocoupler circuit elements (netlist O, Z, A)
   optics.py      photometry, LED strings and drivers, flicker, illuminance, optical link budget, receiver noise
   pvdb.py        module and inverter library, PVsyst .PAN / .OND readers
@@ -1046,7 +1090,7 @@ openpe/
   gui.py         OpenPE Studio desktop GUI (Tkinter + matplotlib)
   server.py      local web server for the schematic editor (/api/simulate)
   editor/        the drag-and-drop schematic editor (single HTML file, no dependencies)
-  __main__.py    command-line interface (gui, editor, run, power, ev, solar, pv, optics, blocks); no arguments = desktop GUI
+  __main__.py    command-line interface (gui, editor, run, power, ev, solar, pv, optics, converter, blocks); no arguments = desktop GUI
 examples/        runnable showcase scripts (+ output/ plots)
 circuits/        example netlists
 powersystems/    example power-system (.psys) cases

@@ -4,6 +4,7 @@
 
 GET  /              -> the drag-and-drop schematic editor (single HTML file)
 GET  /api/ping      -> {"ok": true, "version": ...}
+POST /api/converter -> body {"topology", "vin", "vout", "iout", "fsw", "control"}: converter design for the editor wizard
 POST /api/simulate  -> body {"netlist": "..."}; runs every analysis in the
                        netlist (.tran/.op/.dc/.ac) and returns JSON results
 
@@ -11,6 +12,7 @@ The server binds to 127.0.0.1 by default and only parses netlist text (no
 code execution), so it is safe to run on a workstation.
 """
 import json
+import math
 import os
 import threading
 import webbrowser
@@ -192,6 +194,42 @@ def simulate_netlist(text, max_points=4000):
     return out
 
 
+def converter_design(req):
+    """The editor's converter wizard: size a topology, design the compensator and return the text, the loop Bode data and a runnable netlist."""
+    from . import converters as cvt, magnetics as mg, smallsignal as ss
+    from .units import parse_value
+    num = lambda k, d: parse_value(str(req.get(k, d)))                      # noqa: E731
+    fsw = num("fsw", "100k")
+    d = cvt.design(str(req.get("topology", "buck")), num("vin", 24), num("vout", 12), num("iout", 5), fsw, num("ripple_i", 0.3), num("ripple_v", 0.01),
+                   rc=num("rc", 0))
+    control = str(req.get("control", "open"))
+    netlist = d.netlist(control)
+    out = {"ok": True, "text": d.to_text(), "netlist": netlist, "duty": d.duty, "title": f"{d.topology} converter"}
+    if d.model is not None:
+        f = np.logspace(1, math.log10(fsw / 2), 220)
+        plant = d.model.gvd.freq_response(f)
+        bode = {"freq": _clean(f), "plant_db": _clean(plant["mag_db"]), "plant_deg": _clean(plant["phase_deg"])}
+        comp = getattr(d, "compensator", None) if control != "open" else None
+        if comp is not None:
+            loop = comp.tf * d.model.gvd
+            lr = loop.freq_response(f)
+            bode.update({"loop_db": _clean(lr["mag_db"]), "loop_deg": _clean(lr["phase_deg"])})
+            mgn = getattr(d, "loop_margins", None) or ss.margins(loop, 1.0, fsw / 2)
+            out["compensator"] = comp.to_text()
+            out["margins"] = {k: (float(v) if v is not None else None) for k, v in mgn.items()}
+        out["bode"] = bode
+    try:
+        p, st = d.parts, d.stress
+        if d.topology in ("buck", "boost", "buckboost"):
+            out["magnetics"] = mg.design_inductor(p["L"], st["iL_peak"], st["iL_rms"], fsw, di_pp=2 * (st["iL_peak"] - st["iL_avg"])).to_text()
+        elif d.topology == "flyback":
+            out["magnetics"] = mg.design_flyback_transformer(p["Lm"], st["i_primary_peak"], st["i_primary_peak"] * 0.55, p["n"], fsw, d.spec["iout"]).to_text()
+    except ValueError as exc:
+        out["magnetics"] = f"(no catalogue core fits: {exc})"
+    out["efficiency"] = [[f, d.efficiency(f * d.spec["iout"])["efficiency"]] for f in (0.1, 0.25, 0.5, 0.75, 1.0)]
+    return out
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "OpenPE"
 
@@ -220,7 +258,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"ok": False, "error": "not found"})
 
     def do_POST(self):
-        if self.path.split("?", 1)[0] != "/api/simulate":
+        path = self.path.split("?", 1)[0]
+        if path not in ("/api/simulate", "/api/converter"):
             self._send(404, {"ok": False, "error": "not found"})
             return
         try:
@@ -228,7 +267,7 @@ class _Handler(BaseHTTPRequestHandler):
             if n > MAX_BODY:
                 raise ValueError("request too large")
             req = json.loads(self.rfile.read(n) or b"{}")
-            result = simulate_netlist(str(req.get("netlist", "")))
+            result = converter_design(req) if path == "/api/converter" else simulate_netlist(str(req.get("netlist", "")))
             self._send(200, result)
         except Exception as exc:  # report any simulation error to the editor
             self._send(200, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})

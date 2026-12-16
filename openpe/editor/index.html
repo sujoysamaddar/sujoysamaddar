@@ -51,6 +51,26 @@ button, input, select { font: inherit; color: inherit; }
   user-select: none; background: var(--panel); font-size: 11px; touch-action: none; }
 .item:hover { background: var(--hover); border-color: var(--accent); }
 .item.armed { outline: 2px solid var(--accent); }
+.item { position: relative; }
+.item .star { position: absolute; top: 1px; right: 4px; font-size: 12px; color: var(--muted); opacity: 0; cursor: pointer; line-height: 1; }
+.item:hover .star, .item .star.on { opacity: 1; }
+.item .star.on { color: var(--sel); }
+.item .del { position: absolute; top: 0; right: 4px; font-size: 14px; color: var(--muted); opacity: 0; cursor: pointer; line-height: 1.2; }
+.item:hover .del { opacity: 1; } .item .del:hover { color: var(--err); }
+.item.block svg { height: 44px; }
+.favzone { margin: 4px 0 2px; padding: 3px 6px; border: 1px dashed var(--line); border-radius: 6px; font-size: 11px; color: var(--muted); text-align: center; }
+.favzone.over { border-color: var(--sel); background: var(--hover); color: var(--ink); }
+.cat .tools { float: right; text-transform: none; letter-spacing: 0; }
+.cat .tools span { cursor: pointer; margin-left: 6px; color: var(--accent); }
+#bottom.dropping { outline: 2px dashed var(--accent); outline-offset: -3px; }
+#canvasWrap.filedrop { outline: 3px dashed var(--accent); outline-offset: -6px; }
+.field label[data-scrub] { cursor: ew-resize; user-select: none; touch-action: none; }
+.field label[data-scrub]:hover { color: var(--accent); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; align-items: center; }
+.chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; font-size: 11px; background: var(--bg); }
+.chip b { cursor: pointer; color: var(--muted); margin-left: 4px; } .chip b:hover { color: var(--err); }
+.arrange { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; margin: 4px 0; }
+.arrange .btn { padding: 3px 0; text-align: center; }
 .item svg { width: 100%; height: 34px; display: block; color: var(--comp); }
 #canvasWrap { grid-area: canvas; position: relative; overflow: hidden; background: var(--canvas); }
 #svg { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; outline: none; }
@@ -102,6 +122,7 @@ svg .wire { stroke: var(--wire); stroke-width: 2; fill: none; stroke-linecap: ro
 svg .wire.sig { stroke: var(--sig); stroke-dasharray: 6 3; }
 svg .wire.sel { stroke: var(--sel); stroke-width: 3; }
 svg .wire.hl { stroke-width: 4; }
+svg .wire.ins { stroke: var(--accent); stroke-width: 5; opacity: .85; }
 svg .wire.preview { stroke: var(--accent); stroke-dasharray: 4 3; }
 svg .jdot { fill: var(--wire); }
 svg .pin { fill: var(--canvas); stroke: var(--pin); stroke-width: 1.2; }
@@ -169,12 +190,15 @@ svg .flow .polt { fill: #fff; font: 700 9px system-ui, sans-serif; }
     <span class="sep"></span>
     <button class="btn" id="bTheme" title="Toggle light/dark">◐</button>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
+    <input type="file" id="blockIn" accept=".json,application/json" hidden>
   </div>
   <div id="palette">
     <input type="search" id="search" placeholder="Search parts…  ( / )" autocomplete="off">
+    <div class="favzone" id="favZone">★ drop a part here to pin it</div>
     <div id="palList"></div>
     <p class="hint" style="margin-top:12px">Drag a part onto the canvas, or click it and click on the canvas
-      (hold <kbd>Shift</kbd> to place several). Drag from a pin to draw a wire.</p>
+      (hold <kbd>Shift</kbd> to place several). Drag from a pin to draw a wire. Drop a two-pin part on a wire to insert it in series.
+      Drag a wire or part from the schematic onto the waveform panel to plot it. Drop a .json schematic or a PVsyst .PAN file on the canvas.</p>
   </div>
   <div id="canvasWrap">
     <svg id="svg" tabindex="0" aria-label="Schematic canvas"></svg>
@@ -310,6 +334,11 @@ const SYM = {
          '<path d="M-23-10H-15M-23 10H-15M-19 6V14" class="st thin"/>',
   gnd: '<path d="M0-10V0M-10 0H10M-6 4H6M-2 8H2" class="st"/>',
   label: '<path d="M0 0L6-7H34V7H6Z" class="st thin"/>',
+  led: '<path d="M-30 0H-8M8 0H30M8-9V9" class="st"/><path d="M-8-9V9L8 0Z" class="fl"/><path d="M-1-13L7-22M3-10L11-19" class="st thin"/><path d="M7-22H3M7-22V-18M11-19H7M11-19V-15" class="st thin"/>',
+  laser: '<path d="M-30 0H-8M8 0H30M8-9V9" class="st"/><path d="M-8-9V9L8 0Z" class="fl"/><path d="M12 0H26" class="st thin dash"/><path d="M22-3L26 0L22 3" class="st thin"/><path d="M8-12H14" class="st thin"/>',
+  photodiode: '<path d="M-30 0H-8M8 0H30M8-9V9" class="st"/><path d="M-8-9V9L8 0Z" class="st"/><path d="M-12-24L-4-15M-6-27L2-18" class="st thin"/><path d="M-4-15H-8M-4-15V-19M2-18H-2M2-18V-22" class="st thin"/>',
+  opto: '<rect x="-40" y="-24" width="80" height="48" rx="5" class="st"/><path d="M-40-14H-30M-40 14H-30M30-14H40M30 14H40" class="st"/><path d="M-22-8V8M-22-8L-30-14M-22 8L-30 14" class="st thin"/>' +
+    '<path d="M-14-6L-6-6M-14 2L-6 2" class="st thin"/><path d="M14-8V8M14-3L26-12M14 3L26 12" class="st"/><path d="M-8-3L6-3M-8 5L6 5" class="st thin dash"/><path d="M4-5L8-3L4-1" class="st thin"/>',
   pv: '<path d="M0-30V-18M0 18V30" class="st"/><rect x="-16" y="-18" width="32" height="36" rx="2" class="st"/><path d="M-16-6H16M-16 6H16M-5-18V18M5-18V18" class="st thin"/><path d="M24-24L18-16M30-18L22-12M24-12L18-6" class="st thin"/>',
   pvmppt: '<rect x="-40" y="-24" width="80" height="48" rx="5" class="st"/><path d="M-40-12H-48M40-12H48M0 24V32" class="st"/>' +
     '<path d="M-26-6L-14-6M-14-6L-8 6M-8 6L8 6M8 6L14-6L26-6" class="st thin"/><text x="0" y="-12" text-anchor="middle" class="sym small">MPPT</text><text x="0" y="18" text-anchor="middle" class="sym small">boost</text>',
@@ -518,6 +547,30 @@ const TYPES = {
         `${B("d")} AVERAGE ${sg("i")} ${sg("ir")} freq=${p.fsw}`, `${B("e")} MPPT ${sg("duty")} ${sg("v")} ${sg("i")} algo=${p.algo} step=${p.step} ts=${p.ts} d0=${p.d0} lo=0.1 hi=0.9`,
         `${B("f")} PWM ${sg("gate")} ${sg("duty")} freq=${p.fsw}`];
     } },
+  // ---------------- optoelectronics
+  LED: two({ cat: "Optoelectronics", title: "LED", prefix: "O", svg: SYM.led, pins: [P(-30, 0, "A"), P(30, 0, "K")], bbox: [-30, -24, 30, 12], label: [0, 22],
+    props: [["color", "Colour", "red", "red|amber|green|blue|white|uv|ir850|ir940"], ["if", "Rated current", "20m"], ["vf", "Vf at rated current (0 = typical)", "0"], ["rth", "Rth junction-ambient (K/W)", "0"],
+      ["cth", "Thermal capacitance (J/K)", "0"], ["ta", "Ambient (degC)", "25"], ["plotI", "Plot current", "no", "yes|no"], ["plotLm", "Plot luminous flux", "no", "yes|no"],
+      ["plotPop", "Plot optical power", "no", "yes|no"], ["plotTj", "Plot junction temperature", "no", "yes|no"]],
+    show: (p) => `${p.color} ${p.if}A`,
+    emit: (c, N, p) => [`${nm(c, "O")} ${N[0]} ${N[1]} color=${p.color} if=${p.if}` + (parseVal(p.vf) ? ` vf=${p.vf}` : "") +
+      (parseVal(p.rth) ? ` rth=${p.rth} cth=${p.cth} ta=${p.ta}` : "")] }),
+  LASER: two({ cat: "Optoelectronics", title: "Laser diode", prefix: "O", svg: SYM.laser, pins: [P(-30, 0, "A"), P(30, 0, "K")], bbox: [-30, -14, 30, 12], label: [0, 22],
+    props: [["wl", "Wavelength (nm)", "650"], ["ith", "Threshold current", "20m"], ["eta_s", "Slope efficiency (W/A)", "0.6"], ["plotI", "Plot current", "no", "yes|no"],
+      ["plotPop", "Plot optical power", "no", "yes|no"]],
+    show: (p) => `${p.wl}nm Ith ${p.ith}A`,
+    emit: (c, N, p) => [`${nm(c, "O")} ${N[0]} ${N[1]} color=laser wl=${p.wl} ith=${p.ith} eta_s=${p.eta_s}`] }),
+  PHOTODIODE: two({ cat: "Optoelectronics", title: "Photodiode / solar cell", prefix: "Z", svg: SYM.photodiode, pins: [P(-30, 0, "A"), P(30, 0, "K")], bbox: [-30, -28, 30, 12], label: [0, 22],
+    props: [["light", "Optical power (W)", "100u"], ["wl", "Wavelength (nm)", "850"], ["qe", "Quantum efficiency", "0.8"], ["cj", "Capacitance", "0"], ["rsh", "Shunt resistance (0 = none)", "0"],
+      ["plotI", "Plot current", "no", "yes|no"], ["plotIph", "Plot photocurrent", "no", "yes|no"], ["chgT", "Change light at time", ""], ["chgV", "Change light to (W)", ""]],
+    show: (p) => `${p.light}W ${p.wl}nm`,
+    emit: (c, N, p) => [`${nm(c, "Z")} ${N[0]} ${N[1]} light=${p.light} wl=${p.wl} qe=${p.qe}` + (parseVal(p.cj) ? ` cj=${p.cj}` : "") + (parseVal(p.rsh) ? ` rsh=${p.rsh}` : "")] }),
+  OPTO: { cat: "Optoelectronics", title: "Optocoupler", prefix: "A", svg: SYM.opto, bbox: [-40, -24, 40, 24], label: [0, -32],
+    pins: [P(-40, -14, "A"), P(-40, 14, "K"), P(40, -14, "C"), P(40, 14, "E")],
+    props: [["ctr", "Current transfer ratio", "1"], ["if", "Rated LED current", "5m"], ["vf", "LED Vf at rated current", "1.2"], ["vsat", "Vce(sat)", "0.3"], ["bw", "Bandwidth (Hz, 0 = instant)", "0"],
+      ["plotI", "Plot LED current", "no", "yes|no"], ["plotIc", "Plot output current", "no", "yes|no"]],
+    show: (p) => `CTR ${p.ctr}`,
+    emit: (c, N, p) => [`${nm(c, "A")} ${N[0]} ${N[1]} ${N[2]} ${N[3]} ctr=${p.ctr} if=${p.if} vf=${p.vf} vsat=${p.vsat}` + (parseVal(p.bw) ? ` bw=${p.bw}` : "")] },
   // ---------------- EV charging station components
   EVBAT: vert({ cat: "EV station", title: "EV battery pack", prefix: "Y", svg: SYM.evbat, bbox: [-16, -30, 16, 30], label: [24, 0],
     props: [["pack", "Vehicle pack", "Sedan 75 kWh", Object.keys(EV_PACKS).join("|")], ["cells", "Series cells (custom)", "96"], ["ah", "Capacity Ah (custom)", "60"],
@@ -610,7 +663,7 @@ const TYPES = {
     props: [["fs", "Sample rate", "10k"]], show: (p) => `${p.fs}Hz`,
     emit: (c, N, p) => [`B${c.props.name} ZOH ${N[1]} ${N[0]} fs=${p.fs}`] }),
 };
-const CATS = ["Passive", "Sources", "Semiconductors", "Machines", "Solar", "EV station", "Sensors & probes", "Measurement", "Connectors", "Control"];
+const CATS = ["Passive", "Sources", "Semiconductors", "Machines", "Solar", "Optoelectronics", "EV station", "Sensors & probes", "Measurement", "Connectors", "Control"];
 const PROBE_LIKE = ["PROBE", "SCOPE", "SPEC", "IND", "GAUGE"];
 function nm(c, letter) {
   const n = String(c.props.name).replace(/\s+/g, "");
@@ -624,7 +677,7 @@ const defaultSim = () => ({
   tran: true, dt: "1u", tend: "10m", tstart: "0", init: "ic",
   op: false, ac: false, acpts: "20", acstart: "10", acstop: "1meg",
   dc: false, dcsrc: "", dcstart: "0", dcstop: "5", dcstep: "0.1", title: "schematic",
-  loss: false, lossIn: "", lossOut: "",
+  loss: false, lossIn: "", lossOut: "", extraPlots: [],
 });
 let doc = { comps: [], wires: [], sim: defaultSim(), nextId: 1 };
 let sel = new Set();           // selected ids ("c12", "w3")
@@ -870,6 +923,7 @@ function buildNetlist() {
     }
     if (c.props.plotSoc === "yes") plots.push(`soc(${nm(c, "Y")})`);
     if (c.props.plotPow === "yes") plots.push(`power(${nm(c, "P")})`);
+    for (const [flag, sig] of [["plotLm", "lumen"], ["plotPop", "popt"], ["plotTj", "tj"], ["plotIph", "iph"], ["plotIc", "Ic"]]) if (c.props[flag] === "yes") plots.push(`${sig}(${nm(c, T.prefix)})`);
     if (c.props.plotSpeed === "yes") plots.push(`speed(${nm(c, T.prefix)})`);
     if (c.props.plotI === "yes") {
       let ename = c.props.name;
@@ -889,6 +943,7 @@ function buildNetlist() {
     if (!s.tran) errors.push("Loss report needs the Transient analysis");
     else lines.push(".losses" + (String(s.lossIn).trim() ? ` in=${String(s.lossIn).trim()}` : "") + (String(s.lossOut).trim() ? ` out=${String(s.lossOut).trim()}` : ""));
   }
+  for (const x of s.extraPlots || []) plots.push(x);                 // signals dragged onto the waveform panel
   if (plots.length) lines.push(".plot " + [...new Set(plots)].join(" "));
   lines.push(".end");
   return { text: lines.join("\n") + "\n", errors, warnings, plots };
@@ -948,6 +1003,8 @@ function render() {
   const r = svg.getBoundingClientRect();
   const W = r.width / view.k, H = r.height / view.k;
   const nets = computeNets();
+  const hint = insertionHint();
+  const insId = hint && hint.ins ? hint.ins.w.id : null;
   let s = `<defs><style>
     .st{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
     .st.thin{stroke-width:1.4}.st.dash{stroke-dasharray:3 2}.st.blk{fill:var(--panel)}.st.sigl{stroke:var(--sig)}
@@ -965,7 +1022,7 @@ function render() {
     const isSig = root && nets.kinds.get(root) === "s";
     const hl = hoverNet && root === hoverNet;
     const d = "M" + w.pts.map((p) => p.join(" ")).join("L");
-    s += `<path class="wire ${isSig ? "sig" : ""} ${sel.has(w.id) ? "sel" : ""} ${hl ? "hl" : ""}" d="${d}" data-id="${w.id}"/>`;
+    s += `<path class="wire ${isSig ? "sig" : ""} ${sel.has(w.id) ? "sel" : ""} ${hl ? "hl" : ""} ${w.id === insId ? "ins" : ""}" d="${d}" data-id="${w.id}"/>`;
   }
   // junction dots
   for (const [k, n] of nets.conn) if (n >= 3) { const [x, y] = k.split(",").map(Number); s += `<circle class="jdot" cx="${x}" cy="${y}" r="3.2"/>`; }
@@ -993,8 +1050,12 @@ function render() {
   if (flowOn && flowData) s += flowMarkup();
   // transient overlays
   if (mode.t === "place" && !mode.hidden) {
-    const g = makeGhost();
-    s += compMarkup(g, "ghost");
+    if (mode.block) s += blockMarkup(mode.block, mode.x, mode.y, "ghost");
+    else {
+      const g = hint.g;
+      if (hint.ins) { g.rot = hint.ins.rot; g.x = hint.ins.x; g.y = hint.ins.y; }
+      s += compMarkup(g, "ghost");
+    }
   }
   if (mode.t === "wire") {
     const pts = mode.pts.concat(route(mode.pts[mode.pts.length - 1], mode.cursor, wireHFirst()));
@@ -1183,6 +1244,7 @@ function setTool(t) {
   updateButtons(); render();
 }
 function makeGhost() {
+  if (!mode.type) return null;
   const g = makeComp(mode.type, mode.x, mode.y, mode.rot, mode.flip);
   doc.nextId--;                            // ghosts don't consume ids
   g.props.name = TYPES[mode.type].noName ? "" : uniqueName(TYPES[mode.type].prefix);
@@ -1195,11 +1257,67 @@ function startPlacing(type, keep = false) {
   updateButtons(); render(); svg.focus();
   setMsg(`Placing ${TYPES[type].title}: click to drop · R rotate · F flip · Esc cancel`);
 }
+function startPlacingBlock(b, keep = false) {
+  mode = { t: "place", type: null, block: b, rot: 0, flip: false, x: snap(mouseWorld[0]), y: snap(mouseWorld[1]), keep };
+  tool = "place";
+  svg.classList.add("placing");
+  updateButtons(); render(); svg.focus();
+  setMsg(`Placing block ${b.name}: click to drop · Esc cancel`);
+}
+// ---- drop a two-pin part onto a wire: the wire is cut and the part inserted in series
+const isInsertable = (c) => { const T = TYPES[c.type]; return T.pins.length === 2 && !T.block && !T.noName && T.pins.every((q) => q.k === "p") && !PROBE_LIKE.includes(c.type); };
+const midOf = (c) => { const q = pinsOf(c); return [(q[0].x + q[1].x) / 2, (q[0].y + q[1].y) / 2]; };
+function findInsertion(c, wx, wy) {
+  if (!isInsertable(c)) return null;
+  const h = hitWire(wx, wy);
+  if (!h) return null;
+  const a = h.w.pts[h.seg - 1], b = h.w.pts[h.seg];
+  const horiz = a[1] === b[1];
+  for (const rot of [c.rot & 3, 0, 1, 2, 3]) {
+    const pp = pinsOf(Object.assign({}, c, { rot, x: 0, y: 0 }));
+    if (horiz ? pp[0].y !== pp[1].y : pp[0].x !== pp[1].x) continue;
+    const mx = (pp[0].x + pp[1].x) / 2, my = (pp[0].y + pp[1].y) / 2;
+    const tx = horiz ? snap(wx) : a[0], ty = horiz ? a[1] : snap(wy);
+    const x = tx - mx, y = ty - my;
+    const pins = pp.map((q) => ({ x: q.x + x, y: q.y + y }));
+    const lo = horiz ? Math.min(a[0], b[0]) : Math.min(a[1], b[1]), hi = horiz ? Math.max(a[0], b[0]) : Math.max(a[1], b[1]);
+    if (!pins.every((q) => (horiz ? q.x : q.y) >= lo && (horiz ? q.x : q.y) <= hi)) continue;
+    return { w: h.w, seg: h.seg, rot, x, y, pins, horiz };
+  }
+  return null;
+}
+function applyInsertion(c, ins) {
+  c.rot = ins.rot; c.x = ins.x; c.y = ins.y;
+  const w = ins.w, j = ins.seg, a = w.pts[j - 1], b = w.pts[j];
+  const co = (q) => (ins.horiz ? q.x : q.y);
+  const dir = Math.sign((ins.horiz ? b[0] - a[0] : b[1] - a[1]) || 1);
+  const [q0, q1] = ins.pins.slice().sort((p, q) => dir * (co(p) - co(q)));
+  const left = simplify(w.pts.slice(0, j).concat([[q0.x, q0.y]]));
+  const right = simplify([[q1.x, q1.y]].concat(w.pts.slice(j)));
+  const repl = [];
+  if (left.length >= 2) { w.pts = left; repl.push(w); }
+  if (right.length >= 2) repl.push({ id: "w" + doc.nextId++, pts: right });
+  doc.wires.splice(doc.wires.indexOf(w), 1, ...repl);
+}
+function insertionHint() {
+  if (mode.t === "place" && !mode.hidden && !mode.block) {
+    const g = makeGhost();
+    const ins = findInsertion(g, mouseWorld[0], mouseWorld[1]);
+    return { g, ins };
+  }
+  if (mode.t === "drag" && mode.canInsert && mode.moved) {
+    const c = mode.comps[0].c, [mx, my] = midOf(c);
+    return { g: null, ins: findInsertion(c, mx, my) };
+  }
+  return null;
+}
 function placeAt(type, x, y, rot = 0, flip = false) {
   const c = makeComp(type, snap(x), snap(y), rot, flip);
+  const ins = findInsertion(c, x, y);
+  if (ins) applyInsertion(c, ins);
   doc.comps.push(c);
   sel = new Set([c.id]);
-  commit(`Added ${c.props.name || TYPES[type].title}`);
+  commit(ins ? `Inserted ${c.props.name || TYPES[type].title} in series` : `Added ${c.props.name || TYPES[type].title}`);
   return c;
 }
 function wireHFirst() {
@@ -1257,7 +1375,7 @@ svg.addEventListener("pointerdown", (e) => {
   }
   if (e.button === 2) return;
   if (mode.t === "place") {
-    placeAt(mode.type, wx, wy, mode.rot, mode.flip);
+    if (mode.block) placeBlock(mode.block, wx, wy); else placeAt(mode.type, wx, wy, mode.rot, mode.flip);
     if (e.shiftKey || mode.keep) { mode = Object.assign({}, mode); render(); }
     else { mode = { t: "idle" }; tool = "select"; svg.classList.remove("placing"); updateButtons(); render(); }
     return;
@@ -1319,7 +1437,12 @@ function startDrag(at) {
     const a = movedPins.has(key(...w.pts[0])), b = movedPins.has(key(...w.pts[w.pts.length - 1]));
     return { w, orig: w.pts.map((p) => [p[0], p[1]]), selected, a, b };
   }).filter((r) => r.selected || r.a || r.b);
-  mode = { t: "drag", start: at, comps: comps.map((c) => ({ c, x: c.x, y: c.y })), wires, moved: false };
+  let canInsert = false;
+  if (comps.length === 1 && isInsertable(comps[0]) && ![...sel].some((id) => id[0] === "w")) {   // a loose two-pin part can be dropped onto a wire
+    const conn = computeNets().conn;
+    canInsert = pinsOf(comps[0]).every((q) => (conn.get(key(q.x, q.y)) || 0) < 2);
+  }
+  mode = { t: "drag", start: at, comps: comps.map((c) => ({ c, x: c.x, y: c.y })), wires, moved: false, canInsert };
 }
 function applyDrag(dx, dy) {
   for (const r of mode.comps) { r.c.x = r.x + dx; r.c.y = r.y + dy; }
@@ -1356,6 +1479,9 @@ svg.addEventListener("pointermove", (e) => {
   if (mode.t === "drag") {
     const dx = snap(wx - mode.start[0]), dy = snap(wy - mode.start[1]);
     if (dx || dy) mode.moved = true;
+    const over = document.elementFromPoint(e.clientX, e.clientY);          // over the waveform panel: drop to plot
+    const onPanel = !!(over && over.closest && over.closest("#bottom"));
+    if (onPanel !== !!mode.plotDrop) { mode.plotDrop = onPanel; $("#bottom").classList.toggle("dropping", onPanel); }
     applyDrag(dx, dy); netCache = null; render(); return;
   }
   if (mode.t === "box") {
@@ -1409,9 +1535,25 @@ svg.addEventListener("pointerup", (e) => {
   const [wx, wy] = worldFromEvent(e);
   if (mode.t === "pan") { mode = mode.prev && mode.prev.t === "wire" ? mode.prev : { t: "idle" }; svg.classList.remove("panning"); return; }
   if (mode.t === "drag") {
-    const moved = mode.moved;
+    const { moved, canInsert, plotDrop } = mode;
+    const dragged = mode.comps.map((r) => r.c);
+    $("#bottom").classList.remove("dropping");
     mode = { t: "idle" };
-    if (moved) { cleanupWires(); commit("Moved"); } else { render(); }
+    if (moved && plotDrop) {                       // dropped on the waveform panel: put everything back and plot it
+      const ids = [...sel];
+      restore(lastSnap);
+      addPlotsFor(ids);
+      return;
+    }
+    if (moved) {
+      let label = "Moved";
+      if (canInsert && dragged.length === 1) {
+        const [mx, my] = midOf(dragged[0]);
+        const ins = findInsertion(dragged[0], mx, my);
+        if (ins) { applyInsertion(dragged[0], ins); label = `Inserted ${dragged[0].props.name || TYPES[dragged[0].type].title} in series`; }
+      }
+      cleanupWires(); commit(label);
+    } else { render(); }
     return;
   }
   if (mode.t === "box") { mode = { t: "idle" }; render(); renderProps(); return; }
@@ -1455,35 +1597,112 @@ function cleanupWires() {
   doc.wires = doc.wires.filter((w) => w.pts.length >= 2);
 }
 
-// ---------------- palette (HTML5 drag-and-drop + click-to-place)
+// ---------------- palette (pointer drag-and-drop + click-to-place), favourites and reusable blocks
+const PAL_STYLE = '<style>.st{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.st.thin{stroke-width:1.4}.st.blk{fill:none}.st.sigl{stroke:var(--sig)}.st.dash{stroke-dasharray:3 2}.fl{fill:currentColor}.sym{fill:currentColor;font-size:13px;font-weight:600}.sym.small{font-size:11px}.lbl,.val{font-size:9px;fill:currentColor}</style>';
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } },
+};
+let favs = store.get("openpe-favs", []).filter((k) => TYPES[k]);
+let userBlocks = store.get("openpe-blocks", []).filter((b) => b && Array.isArray(b.comps) && b.comps.every((c) => TYPES[c.type]));
+function toggleFav(k, on) {
+  const has = favs.includes(k);
+  if (on === undefined) on = !has;
+  if (on && !has) favs.push(k); else if (!on && has) favs = favs.filter((x) => x !== k);
+  store.set("openpe-favs", favs); buildPalette();
+}
+function partItem(k) {
+  const T = TYPES[k], [x0, y0, x1, y1] = T.bbox, pad = 6, fav = favs.includes(k);
+  return `<div class="item" data-type="${k}" title="${esc(T.title)} — drag onto the canvas (onto a wire to insert it in series), or click then click on the canvas">` +
+    `<span class="star ${fav ? "on" : ""}" data-star="${k}" title="${fav ? "Remove from" : "Add to"} favourites">${fav ? "★" : "☆"}</span>` +
+    `<svg viewBox="${x0 - pad} ${y0 - pad} ${x1 - x0 + 2 * pad} ${y1 - y0 + 2 * pad}">${PAL_STYLE}${T.svg}</svg>${esc(T.title)}</div>`;
+}
+function blockBounds(b) {
+  const xs = [], ys = [];
+  for (const c of b.comps) { const bb = bboxOf(Object.assign({ id: "p" }, c)); xs.push(bb[0], bb[2]); ys.push(bb[1], bb[3]); }
+  for (const w of b.wires || []) for (const p of w.pts) { xs.push(p[0]); ys.push(p[1]); }
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+function blockMarkup(b, dx = 0, dy = 0, cls = "") {
+  let m = "";
+  (b.wires || []).forEach((w) => { m += `<path class="wire ${cls ? "preview" : ""}" ${cls ? "" : 'style="stroke:var(--wire);stroke-width:2;fill:none"'} d="M${w.pts.map((q) => `${q[0] + dx} ${q[1] + dy}`).join("L")}"/>`; });
+  b.comps.forEach((c, i) => { m += compMarkup(Object.assign({}, c, { id: "g" + i, x: c.x + dx, y: c.y + dy }), cls); });
+  return m;
+}
+function blockItem(b) {
+  const [x0, y0, x1, y1] = blockBounds(b), pad = 8;
+  const n = b.comps.length;
+  return `<div class="item block" data-block="${esc(b.id)}" title="${esc(b.name)}: ${n} part${n > 1 ? "s" : ""} — drag onto the canvas, or click then click on the canvas">` +
+    `<span class="del" data-del="${esc(b.id)}" title="Delete this block">×</span>` +
+    `<svg viewBox="${x0 - pad} ${y0 - pad} ${x1 - x0 + 2 * pad} ${y1 - y0 + 2 * pad}">${PAL_STYLE}${blockMarkup(b)}</svg>${esc(b.name)}</div>`;
+}
 function buildPalette() {
   const list = $("#palList");
   const q = $("#search").value.trim().toLowerCase();
+  const match = (k, T, cat) => !q || T.title.toLowerCase().includes(q) || k.toLowerCase().includes(q) || cat.toLowerCase().includes(q);
   let html = "";
+  const fv = favs.filter((k) => match(k, TYPES[k], TYPES[k].cat));
+  if (fv.length) html += `<div class="cat">★ Favourites</div><div class="items">${fv.map(partItem).join("")}</div>`;
+  const bl = userBlocks.filter((b) => !q || b.name.toLowerCase().includes(q) || "my blocks".includes(q));
+  html += `<div class="cat">My blocks<span class="tools"><span data-blk="export" title="Download all blocks as a file">export</span><span data-blk="import" title="Load blocks from a file (or drop it on the canvas)">import</span></span></div>`;
+  html += bl.length ? `<div class="items">${bl.map(blockItem).join("")}</div>`
+    : `<p class="hint" style="margin:2px 0">Select parts on the canvas and press <b>Save as block</b> to keep them here.</p>`;
   for (const cat of CATS) {
-    const items = Object.entries(TYPES).filter(([k, T]) => T.cat === cat &&
-      (!q || T.title.toLowerCase().includes(q) || k.toLowerCase().includes(q) || cat.toLowerCase().includes(q)));
+    const items = Object.entries(TYPES).filter(([k, T]) => T.cat === cat && match(k, T, cat));
     if (!items.length) continue;
-    html += `<div class="cat">${cat}</div><div class="items">`;
-    for (const [k, T] of items) {
-      const [x0, y0, x1, y1] = T.bbox;
-      const pad = 6;
-      html += `<div class="item" data-type="${k}" title="${esc(T.title)} — drag onto the canvas, or click then click on the canvas">` +
-        `<svg viewBox="${x0 - pad} ${y0 - pad} ${x1 - x0 + 2 * pad} ${y1 - y0 + 2 * pad}"><style>.st{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.st.thin{stroke-width:1.4}.st.blk{fill:none}.st.sigl{stroke:var(--sig)}.st.dash{stroke-dasharray:3 2}.fl{fill:currentColor}.sym{fill:currentColor;font-size:13px;font-weight:600}.sym.small{font-size:11px}</style>${T.svg}</svg>` +
-        `${esc(T.title)}</div>`;
-    }
-    html += "</div>";
+    html += `<div class="cat">${cat}</div><div class="items">${items.map(([k]) => partItem(k)).join("")}</div>`;
   }
   list.innerHTML = html || '<p class="hint">No parts match.</p>';
+}
+const findBlock = (id) => userBlocks.find((b) => b.id === id);
+const cloneJSON = (o) => JSON.parse(JSON.stringify(o));
+function saveBlocks() { store.set("openpe-blocks", userBlocks); buildPalette(); }
+function saveSelectionAsBlock(name) {
+  const comps = doc.comps.filter((c) => sel.has(c.id));
+  const wires = doc.wires.filter((w) => sel.has(w.id));
+  if (!comps.length) { setMsg("Select at least one part to save as a block", true); return null; }
+  name = String(name || "").trim() || `Block ${userBlocks.length + 1}`;
+  const b0 = blockBounds({ comps, wires });
+  const ox = snap((b0[0] + b0[2]) / 2), oy = snap((b0[1] + b0[3]) / 2);
+  const blk = {
+    id: "b" + Date.now().toString(36) + Math.floor(Math.random() * 1e4), name,
+    comps: comps.map((c) => ({ type: c.type, x: c.x - ox, y: c.y - oy, rot: c.rot, flip: c.flip, props: Object.assign({}, c.props) })),
+    wires: wires.map((w) => ({ pts: w.pts.map(([x, y]) => [x - ox, y - oy]) })),
+  };
+  userBlocks.push(blk); saveBlocks();
+  setMsg(`Saved block “${name}” (${comps.length} part${comps.length > 1 ? "s" : ""}) — find it in the palette under My blocks`);
+  return blk;
+}
+function deleteBlock(id) { userBlocks = userBlocks.filter((b) => b.id !== id); saveBlocks(); setMsg("Block deleted"); }
+function placeBlock(b, x, y) {
+  insertItems(cloneJSON(b.comps), cloneJSON(b.wires || []), [snap(x), snap(y)]);
+  commit(`Added block ${b.name}`);
+}
+function exportBlocks() {
+  if (!userBlocks.length) { setMsg("No blocks to export", true); return; }
+  download("openpe-blocks.json", JSON.stringify({ format: "openpe-blocks", version: 1, blocks: userBlocks }, null, 1), "application/json");
+}
+function importBlocks(o) {
+  const add = (o.blocks || []).filter((b) => b && Array.isArray(b.comps) && b.comps.length && b.comps.every((c) => TYPES[c.type]));
+  if (!add.length) throw new Error("no usable blocks in that file");
+  for (const b of add) { b.id = "b" + Date.now().toString(36) + Math.floor(Math.random() * 1e4); b.wires = b.wires || []; userBlocks.push(b); }
+  saveBlocks(); setMsg(`Imported ${add.length} block${add.length > 1 ? "s" : ""}`);
 }
 // Pointer-based drag-and-drop from the palette: works with mouse, pen and
 // touch (HTML5 drag-and-drop does not fire on touch screens).  A short press
 // without movement arms click-to-place instead.
 let palDrag = null;
 $("#palList").addEventListener("pointerdown", (e) => {
-  const it = e.target.closest(".item"); if (!it || e.button !== 0) return;
+  if (e.button !== 0) return;
+  const star = e.target.closest(".star");
+  if (star) { e.preventDefault(); toggleFav(star.dataset.star); return; }
+  const del = e.target.closest(".del");
+  if (del) { e.preventDefault(); deleteBlock(del.dataset.del); return; }
+  const tool = e.target.closest("[data-blk]");
+  if (tool) { e.preventDefault(); if (tool.dataset.blk === "export") exportBlocks(); else $("#blockIn").click(); return; }
+  const it = e.target.closest(".item"); if (!it) return;
   e.preventDefault();
-  palDrag = { type: it.dataset.type, x0: e.clientX, y0: e.clientY, active: false, el: it, shift: e.shiftKey };
+  palDrag = { type: it.dataset.type, block: it.dataset.block ? findBlock(it.dataset.block) : null, x0: e.clientX, y0: e.clientY, active: false, el: it, shift: e.shiftKey, overFav: false };
   it.setPointerCapture(e.pointerId);
 });
 $("#palList").addEventListener("pointermove", (e) => {
@@ -1491,10 +1710,13 @@ $("#palList").addEventListener("pointermove", (e) => {
   if (!palDrag.active && Math.hypot(e.clientX - palDrag.x0, e.clientY - palDrag.y0) > 4) {
     palDrag.active = true;
     document.body.style.cursor = "copy";
-    mode = { t: "place", type: palDrag.type, rot: 0, flip: false, x: 0, y: 0, fromDrag: true, hidden: true };
+    mode = { t: "place", type: palDrag.type, block: palDrag.block, rot: 0, flip: false, x: 0, y: 0, fromDrag: true, hidden: true };
     tool = "place"; updateButtons();
   }
   if (!palDrag.active) return;
+  const over = document.elementFromPoint(e.clientX, e.clientY);
+  palDrag.overFav = !!(over && over.closest && over.closest("#favZone")) && !palDrag.block;
+  $("#favZone").classList.toggle("over", palDrag.overFav);
   const r = svg.getBoundingClientRect();
   const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
   const [wx, wy] = worldFromEvent(e);
@@ -1506,22 +1728,36 @@ function endPalDrag(e, cancelled) {
   if (!palDrag) return;
   const d = palDrag; palDrag = null;
   document.body.style.cursor = "";
+  $("#favZone").classList.remove("over");
   if (!d.active) {                         // a click: arm click-to-place
     document.querySelectorAll(".item.armed").forEach((x) => x.classList.remove("armed"));
     d.el.classList.add("armed");
-    startPlacing(d.type, d.shift);
+    if (d.block) startPlacingBlock(d.block, d.shift); else startPlacing(d.type, d.shift);
+    return;
+  }
+  if (d.overFav && !cancelled && d.type) {
+    mode = { t: "idle" }; tool = "select"; updateButtons(); render();
+    toggleFav(d.type, true); setMsg(`${TYPES[d.type].title} pinned to Favourites`);
     return;
   }
   const r = svg.getBoundingClientRect();
   const inside = !cancelled && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
   const rot = mode.rot || 0, flip = !!mode.flip;
   mode = { t: "idle" }; tool = "select"; updateButtons();
-  if (inside) { const [wx, wy] = worldFromEvent(e); placeAt(d.type, wx, wy, rot, flip); svg.focus(); }
-  else { render(); setMsg("Drop cancelled"); }
+  if (inside) {
+    const [wx, wy] = worldFromEvent(e);
+    if (d.block) placeBlock(d.block, wx, wy); else placeAt(d.type, wx, wy, rot, flip);
+    svg.focus();
+  } else { render(); setMsg("Drop cancelled"); }
 }
 $("#palList").addEventListener("pointerup", (e) => endPalDrag(e, false));
 $("#palList").addEventListener("pointercancel", (e) => endPalDrag(e, true));
 $("#search").addEventListener("input", buildPalette);
+$("#blockIn").addEventListener("change", async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { importBlocks(JSON.parse(await f.text())); } catch (err) { setMsg("Cannot import: " + err.message, true); }
+  e.target.value = "";
+});
 
 // ---------------- editing commands
 function cancelMode() {
@@ -1692,7 +1928,7 @@ function renderProps() {
     h += `<p class="hint">Tune values with <kbd>↑</kbd>/<kbd>↓</kbd> (±10 %, <kbd>Shift</kbd> ×10) or the mouse wheel; turn on <b>Auto-run</b> to see results update live.</p>`;
     h += `<h4>Connections</h4><table class="op">${N}</table>`;
     h += `<h4>Arrange</h4><div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn" data-act="rot">⟳ Rotate</button>` +
-      `<button class="btn" data-act="flip">⇋ Flip</button><button class="btn" data-act="dup">Duplicate</button><button class="btn" data-act="del">Delete</button></div>`;
+      `<button class="btn" data-act="flip">⇋ Flip</button><button class="btn" data-act="dup">Duplicate</button><button class="btn" data-act="del">Delete</button></div>` + blockSaveHtml();
     el.innerHTML = h;
     el.querySelectorAll("[data-k]").forEach((inp) => {
       const k = inp.dataset.k;
@@ -1718,15 +1954,19 @@ function renderProps() {
       }, { passive: false });
     });
     el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
-      ({ rot: () => rotateSel(1), flip: flipSel, dup: () => duplicateSelection(), del: deleteSel })[b.dataset.act]();
+      panelAction(b.dataset.act);
     }));
   } else if (ids.length > 1) {
+    const nComp = doc.comps.filter((c) => sel.has(c.id)).length;
     el.innerHTML = `<h3>${ids.length} items selected</h3><p class="hint">Drag to move them together; attached wires follow.</p>` +
       `<div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn" data-act="rot">⟳ Rotate</button><button class="btn" data-act="flip">⇋ Flip</button>` +
-      `<button class="btn" data-act="dup">Duplicate</button><button class="btn" data-act="del">Delete</button></div>`;
-    el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
-      ({ rot: () => rotateSel(1), flip: flipSel, dup: () => duplicateSelection(), del: deleteSel })[b.dataset.act]();
-    }));
+      `<button class="btn" data-act="dup">Duplicate</button><button class="btn" data-act="del">Delete</button></div>` +
+      (nComp >= 2 ? `<h4>Align and distribute</h4><div class="arrange">` +
+        [["left", "⇤", "Align left edges"], ["hcenter", "↔", "Centre horizontally"], ["right", "⇥", "Align right edges"], ["top", "⤒", "Align top edges"],
+          ["vcenter", "↕", "Centre vertically"], ["bottom", "⤓", "Align bottom edges"], ["hdist", "⇹", "Distribute horizontally (3 or more)"], ["vdist", "⥮", "Distribute vertically (3 or more)"]]
+          .map(([a, g, t]) => `<button class="btn" data-align="${a}" title="${t}">${g}</button>`).join("") + `</div>` : "") + blockSaveHtml();
+    el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => panelAction(b.dataset.act)));
+    el.querySelectorAll("[data-align]").forEach((b) => b.addEventListener("click", () => alignSel(b.dataset.align)));
   } else renderSimSettings(el);
 }
 // design-time tuning: step a numeric value by ±10 % (Shift: ×10 / ÷10)
@@ -1745,7 +1985,157 @@ function field(k, label, v, opts) {
     const o = opts.split("|").map((x) => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("");
     return `<div class="field"><label>${esc(label)}</label><select data-k="${k}">${o}</select></div>`;
   }
-  return `<div class="field"><label>${esc(label)}</label><input type="text" data-k="${k}" value="${esc(v)}" spellcheck="false"></div>`;
+  const scrub = !["name", "net", "num", "den", "chgT", "chgV"].includes(k) && !isNaN(parseVal(v)) && parseVal(v) !== 0;
+  return `<div class="field"><label${scrub ? ` data-scrub="${k}" title="Drag left or right to change the value (Shift: faster)"` : ""}>${esc(label)}</label>` +
+    `<input type="text" data-k="${k}" value="${esc(v)}" spellcheck="false"></div>`;
+}
+const blockSaveHtml = () => `<h4>Reusable block</h4><div class="field" style="grid-template-columns:1fr auto"><input type="text" id="blkName" placeholder="Block name" spellcheck="false">` +
+  `<button class="btn" data-act="blk" title="Keep the selected parts and wires as a block in the palette (My blocks)">Save as block</button></div>`;
+function panelAction(a) {
+  if (a === "blk") { const inp = $("#blkName"); saveSelectionAsBlock(inp ? inp.value : ""); return; }
+  ({ rot: () => rotateSel(1), flip: flipSel, dup: () => duplicateSelection(), del: deleteSel })[a]();
+}
+// ---- value scrubbing: drag a property label sideways to change its value
+let scrub = null;
+$("#props").addEventListener("pointerdown", (e) => {
+  const lb = e.target.closest("label[data-scrub]");
+  if (!lb || e.button !== 0) return;
+  const inp = lb.parentElement.querySelector("input[data-k]");
+  const v0 = parseVal(inp.value);
+  if (!inp || isNaN(v0) || v0 === 0) return;
+  e.preventDefault();
+  scrub = { inp, v0, x0: e.clientX, moved: false };
+  lb.setPointerCapture(e.pointerId);
+});
+$("#props").addEventListener("pointermove", (e) => {
+  if (!scrub) return;
+  const dx = e.clientX - scrub.x0;
+  if (Math.abs(dx) < 3 && !scrub.moved) return;
+  scrub.moved = true;
+  scrub.inp.value = fmtSpice(scrub.v0 * Math.exp(dx * (e.shiftKey ? 0.05 : 0.01)));
+  scrub.inp.classList.remove("bad");
+});
+const endScrub = () => { if (!scrub) return; const s0 = scrub; scrub = null; if (s0.moved) s0.inp.dispatchEvent(new Event("change")); };
+$("#props").addEventListener("pointerup", endScrub);
+$("#props").addEventListener("pointercancel", endScrub);
+
+// ---- align and distribute the selected parts (attached wires follow)
+function alignSel(how) {
+  const comps = doc.comps.filter((c) => sel.has(c.id));
+  if (comps.length < 2) return;
+  const bx = comps.map((c) => ({ c, b: bboxOf(c) }));
+  const L = Math.min(...bx.map((r) => r.b[0])), R = Math.max(...bx.map((r) => r.b[2]));
+  const T = Math.min(...bx.map((r) => r.b[1])), B = Math.max(...bx.map((r) => r.b[3]));
+  const rnd = (v) => (snapOn ? Math.round(v / G) * G : Math.round(v));
+  const mv = new Map();
+  if (how === "hdist" || how === "vdist") {
+    if (comps.length < 3) { setMsg("Distribute needs three or more parts", true); return; }
+    const h = how === "hdist", cen = (r) => (h ? (r.b[0] + r.b[2]) / 2 : (r.b[1] + r.b[3]) / 2);
+    const sorted = bx.slice().sort((p, q) => cen(p) - cen(q));
+    const first = cen(sorted[0]), step = (cen(sorted[sorted.length - 1]) - first) / (sorted.length - 1);
+    sorted.forEach((r, i) => mv.set(r.c, h ? [rnd(first + i * step - cen(r)), 0] : [0, rnd(first + i * step - cen(r))]));
+  } else {
+    for (const r of bx) {
+      const [x0, y0, x1, y1] = r.b;
+      const d = { left: [L - x0, 0], right: [R - x1, 0], hcenter: [(L + R) / 2 - (x0 + x1) / 2, 0],
+        top: [0, T - y0], bottom: [0, B - y1], vcenter: [0, (T + B) / 2 - (y0 + y1) / 2] }[how];
+      if (!d) return;
+      mv.set(r.c, [rnd(d[0]), rnd(d[1])]);
+    }
+  }
+  let any = false;
+  for (const [c, [dx, dy]] of mv) { if (dx || dy) any = true; c.x += dx; c.y += dy; }
+  if (!any) { setMsg("Already aligned"); return; }
+  reattachWires(comps);
+  commit("Aligned");
+}
+
+// ---- drag a wire or part from the schematic onto the waveform panel to plot it
+function plotSignalOf(id, nets) {
+  const c = findComp(id);
+  if (c) {
+    const T = TYPES[c.type];
+    if (T.noName || T.block) return null;
+    if (PROBE_LIKE.includes(c.type)) { const r = nets.pinNet.get(c.id + ":0"), n = nets.names.get(r); return n && n !== "0" ? (nets.kinds.get(r) === "s" ? n : `V(${n})`) : null; }
+    const N = T.pins.map((q, i) => pinNetName(c, i));
+    return `I(${nm(c, T.emit(c, N, c.props)[0][0])})`;
+  }
+  const w = findWire(id);
+  if (w) {
+    const r = nets.pointNet(...w.pts[0]), n = nets.names.get(r);
+    return n && n !== "0" ? (nets.kinds.get(r) === "s" ? n : `V(${n})`) : null;
+  }
+  return null;
+}
+function addPlotsFor(ids) {
+  const nets = computeNets(), got = [];
+  for (const id of ids) { const sg = plotSignalOf(id, nets); if (sg && !got.includes(sg)) got.push(sg); }
+  if (!got.length) { setMsg("Drop a wire (its voltage) or a power part (its current) on the waveform panel to plot it", true); return; }
+  const cur = doc.sim.extraPlots || [];
+  doc.sim.extraPlots = cur.concat(got.filter((x) => !cur.includes(x)));
+  curTab = "wave";
+  commit(`Plotting ${got.join(", ")}`);
+  if (doc.sim.tran && !buildNetlist().errors.length) runSim(); else renderTab();
+}
+$("#tabBody").addEventListener("click", (e) => {
+  const x = e.target.closest("[data-rm]");
+  if (!x) return;
+  const list = (doc.sim.extraPlots || []).slice();
+  list.splice(+x.dataset.rm, 1);
+  doc.sim.extraPlots = list; commit("Plot removed");
+  if (doc.sim.tran && lastResults && !buildNetlist().errors.length) runSim(); else renderTab();
+});
+const plotChips = () => {
+  const l = doc.sim.extraPlots || [];
+  return `<div class="chips"><span class="hint">${l.length ? "Plot list (dragged in):" : "Drag a wire or part from the schematic onto this panel to plot it."}</span>` +
+    l.map((p, i) => `<span class="chip">${esc(p)}<b data-rm="${i}" title="Remove">×</b></span>`).join("") + `</div>`;
+};
+
+// ---- files dropped on the canvas: schematics, block libraries and PVsyst module files
+function parsePAN(text) {
+  const kv = {};
+  for (const ln of text.split(/\r?\n/)) { const m = ln.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.*?)\s*$/); if (m && !(m[1] in kv)) kv[m[1]] = m[2]; }
+  const n = (k) => parseFloat(String(kv[k] === undefined ? "" : kv[k]).split(",")[0]);
+  const o = { voc: n("Voc"), isc: n("Isc"), vmp: n("Vmp"), imp: n("Imp"), cells: n("NCelS") };
+  if (Object.values(o).some(isNaN)) throw new Error("not a PAN file with Voc, Isc, Vmp, Imp and NCelS");
+  return { model: kv.Model || "", props: Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)])) };
+}
+async function handleFiles(files, at, merge) {
+  for (const f of files) {
+    const lower = f.name.toLowerCase();
+    try {
+      if (lower.endsWith(".json")) {
+        const o = JSON.parse(await f.text());
+        if (o.format === "openpe-blocks") { importBlocks(o); continue; }
+        if (!Array.isArray(o.comps)) throw new Error("not an OpenPE schematic or block file");
+        for (const c of o.comps) if (!TYPES[c.type]) throw new Error(`unknown part type ${c.type}`);
+        if (merge) {                                   // Shift-drop: add to the current schematic at the drop point
+          const b0 = blockBounds({ comps: o.comps, wires: o.wires || [] });
+          insertItems(cloneJSON(o.comps), cloneJSON(o.wires || []), [snap(at[0] - b0[0]), snap(at[1] - b0[1])]);
+          commit(`Merged ${f.name}`);
+        } else loadDoc(o, `Opened ${f.name}`);
+      } else if (lower.endsWith(".pan")) {
+        const m = parsePAN(await f.text());
+        let c = hitComp(at[0], at[1]);
+        if (!c || c.type !== "PV") c = doc.comps.find((x) => x.type === "PV" && sel.has(x.id));
+        if (!c || c.type !== "PV") c = placeAt("PV", at[0], at[1]);
+        Object.assign(c.props, m.props);
+        sel = new Set([c.id]);
+        commit(`PV module set from ${f.name}${m.model ? ` (${m.model})` : ""}`);
+      } else setMsg(`Cannot use ${f.name}: drop a .json schematic, a block library or a PVsyst .PAN file`, true);
+    } catch (err) { setMsg(`${f.name}: ${err.message}`, true); }
+  }
+}
+{
+  const wrap = $("#canvasWrap");
+  const hasFiles = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+  wrap.addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); wrap.classList.add("filedrop"); } });
+  wrap.addEventListener("dragleave", (e) => { if (e.target === wrap || !wrap.contains(e.relatedTarget)) wrap.classList.remove("filedrop"); });
+  wrap.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); wrap.classList.remove("filedrop");
+    handleFiles([...e.dataTransfer.files], worldFromEvent(e), e.shiftKey);
+  });
 }
 function renderSimSettings(el) {
   const s = doc.sim;
@@ -1765,7 +2155,9 @@ function renderSimSettings(el) {
       <div><kbd>W</kbd> wire tool · drag from a pin to wire</div><div><kbd>R</kbd>/<kbd>Shift R</kbd> rotate · <kbd>F</kbd> flip</div>
       <div><kbd>Ctrl C</kbd>/<kbd>V</kbd>/<kbd>D</kbd> copy, paste, duplicate</div><div><kbd>Alt</kbd>+drag duplicates</div>
       <div><kbd>Ctrl Z</kbd>/<kbd>Y</kbd> undo, redo · <kbd>Del</kbd> delete</div><div><kbd>/</kbd> flip wire corner while routing</div>
-      <div>Wheel zoom · <kbd>Space</kbd>+drag or middle-drag pan · <kbd>Home</kbd> fit</div><div>Arrows nudge · <kbd>G</kbd> snap · <kbd>F5</kbd> run</div></div>`;
+      <div>Wheel zoom · <kbd>Space</kbd>+drag or middle-drag pan · <kbd>Home</kbd> fit</div><div>Arrows nudge · <kbd>G</kbd> snap · <kbd>F5</kbd> run</div>
+      <div>Drop a 2-pin part on a wire: inserted in series</div><div>Drag a wire or part onto the waveform panel: plot it</div>
+      <div>Drop a .json schematic (<kbd>Shift</kbd>: merge) or a .PAN module file on the canvas</div></div>`;
   el.querySelectorAll("[data-s]").forEach((inp) => {
     const k = inp.dataset.s;
     inp.addEventListener("change", () => {
@@ -1870,6 +2262,45 @@ const EXAMPLES = {
     S.wirePts([[100, 260], [400, 260]]); S.wirePts([[250, 232], [250, 260]]);        // common return rail
     S.add("PROBE", 330, 170); S.wirePts([[330, 170], [330, 188]]);
     return S.done({ tran: true, dt: "2u", tend: "260m", title: "Solar PV with MPPT" });
+  },
+  "LED with a series resistor (light, heat)": () => {
+    const S = new Builder();
+    const v = S.add("V", 100, 230, 0, { dc: "12" });
+    const r = S.add("R", 190, 200, 0, { value: "24" });
+    const d = S.add("LED", 280, 200, 0, { color: "white", if: "350m", vf: "3.05", rth: "15", cth: "1m", plotLm: "yes", plotTj: "yes", plotI: "yes" });
+    S.add("GND", 100, 270);
+    S.wire(v, 0, r, 0); S.wire(r, 1, d, 0);
+    S.wirePts([[310, 200], [340, 200], [340, 260], [100, 260]]);
+    return S.done({ tran: true, dt: "20u", tend: "30m", title: "LED with series resistor" });
+  },
+  "Photodiode transimpedance amplifier": () => {
+    const S = new Builder();
+    const pd = S.add("PHOTODIODE", 150, 200, 3, { light: "10u", wl: "850", plotIph: "yes", chgT: "0.2m", chgV: "40u" });   // cathode up to the amplifier, anode to ground
+    const rf = S.add("R", 290, 150, 0, { value: "100k" });
+    const cf = S.add("C", 290, 90, 0, { value: "1p" });
+    const u = S.add("OPAMP", 300, 210, 0, { gbw: "20meg", vmax: "12", vmin: "-12" });
+    S.add("GND", 150, 240); S.add("GND", 260, 240);
+    S.wirePts([[150, 230], [150, 240]]); S.wirePts([[260, 220], [260, 230]]);
+    S.wirePts([[150, 170], [150, 150], [260, 150], [260, 200]]);           // photodiode cathode, feedback node, inverting input
+    S.wirePts([[260, 90], [260, 150]]); S.wirePts([[320, 90], [320, 150]]);
+    S.wirePts([[320, 150], [360, 150], [360, 210], [340, 210]]);           // feedback to the output
+    S.add("PROBE", 380, 210); S.wirePts([[360, 210], [380, 210]]);
+    return S.done({ tran: true, dt: "0.2u", tend: "0.5m", title: "Photodiode TIA" });
+  },
+  "Optocoupler isolation": () => {
+    const S = new Builder();
+    const vin = S.add("VPULSE", 80, 230, 0, { v1: "0", v2: "5", freq: "5k", duty: "0.5" });
+    const rl = S.add("R", 170, 200, 0, { value: "760" });
+    const oc = S.add("OPTO", 280, 200, 0, { ctr: "1", if: "5m", bw: "50k", plotIc: "yes", plotI: "yes" });
+    const rp = S.add("R", 370, 186, 0, { value: "2.2k" });
+    const vcc = S.add("V", 420, 230, 0, { dc: "12" });
+    S.add("GND", 80, 270); S.add("GND", 240, 240); S.add("GND", 320, 240); S.add("GND", 420, 270);
+    S.wire(vin, 0, rl, 0); S.wire(rl, 1, oc, 0);
+    S.wirePts([[240, 214], [240, 230]]); S.wirePts([[320, 214], [320, 230]]);
+    S.wirePts([[320, 186], [340, 186]]); S.wirePts([[400, 186], [420, 186], [420, 200]]);
+    S.wirePts([[80, 260], [80, 270]]); S.wirePts([[420, 260], [420, 270]]);
+    S.add("PROBE", 330, 160); S.wirePts([[330, 160], [330, 186]]);
+    return S.done({ tran: true, dt: "0.5u", tend: "0.6m", title: "Optocoupler" });
   },
   "EV DC fast charger": () => {
     const S = new Builder();
@@ -2191,8 +2622,8 @@ function renderTab() {
     return;
   }
   if (curTab === "wave") {
-    if (!r || !r.tran) { body.innerHTML = '<p class="hint">Place <b>Probe</b> parts (or set “Plot current”), enable Transient and press ▶ Run.</p>'; return; }
-    body.innerHTML = "";
+    if (!r || !r.tran) { body.innerHTML = plotChips() + '<p class="hint">Place <b>Probe</b> parts (or set “Plot current”), enable Transient and press ▶ Run.</p>'; return; }
+    body.innerHTML = plotChips();
     const names = Object.keys(r.tran.signals);
     names.forEach((n, i) => addPlot(body, r.tran.t, [{ name: n, data: r.tran.signals[n], color: COLORS[i % COLORS.length] }], { xunit: "s", yunit: n.startsWith("I(") ? "A" : n.startsWith("V(") ? "V" : "",
       marks: (r.changes || []).map((c) => ({ x: c.t, label: `${c.target} → ${fmtEng(c.value)}` })) }));
@@ -2437,6 +2868,8 @@ window.OpenPE = {
   get view() { return view; }, worldToScreen: (x, y) => { const r = svg.getBoundingClientRect(); return [r.left + (x - view.x) * view.k, r.top + (y - view.y) * view.k]; },
   get results() { return lastResults; }, get flowData() { return flowData; }, flowMarkup, redrawPlots, plotRegistry, zoomState,
   setFlow(v) { flowOn = !!v; flowUi(); render(); }, setCursor(t) { cursorSlider = t; cursorChanged(); }, undo, redo, get selection() { return [...sel]; }, EXAMPLES,
+  alignSel, findInsertion, applyInsertion, saveSelectionAsBlock, placeBlock, get blocks() { return userBlocks; }, get favourites() { return favs; }, toggleFav, deleteBlock,
+  handleFiles, parsePAN, addPlotsFor, plotSignalOf, startPlacingBlock, importBlocks, select(ids) { sel = new Set(ids); render(); renderProps(); },
   eNearest, eStep, E_TABLES, openTuner, get tunerOpen() { return !!tuner; }, parseVal, fmtSpice,
 };
 </script>

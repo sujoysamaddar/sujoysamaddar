@@ -1,0 +1,21 @@
+* A short optical data link: an infrared LED sends a 20 kbit/s pattern over a free-space gap (1 % of its light reaches the photodiode),
+* a photodiode transimpedance amplifier turns the light back into a voltage and a comparator recovers the bits
+.title IR link with photodiode TIA
+V1    a 0   DC 5
+Rl    a k   220
+O1    k c   color=ir940
+S1    c 0   gate
+B1 SQUARE   gate freq=10k duty=0.5 vmin=0 vmax=1
+* the optical channel: 1 % of the radiant power reaches the detector
+B2 PROBE    popt popt(O1) gain=0.01
+Z1    0 n   light=popt wl=940 cj=8p rs=20
+X1    OPAMP 0 n tia gbw=20meg
+Rf    tia n 47k
+Cf    tia n 2p
+B5 VSENSOR  vtia tia 0
+B4 CONST    vth value=0.3
+B3 COMPARATOR bits vtia vth hysteresis=0.1
+.tran 0.1u 400u
+.plot gate,bits tia popt(O1)
+.measure max V(tia)
+.end

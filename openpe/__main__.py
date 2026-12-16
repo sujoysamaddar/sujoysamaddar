@@ -156,6 +156,74 @@ def _solar(args):
     return 0
 
 
+def _optics(args):
+    from . import optics as ox
+    from .units import parse_value
+    try:
+        cur = parse_value(args.current)
+        if args.what == "led":
+            p = ox.led_point(args.color, cur, args.tj, **({"if_ref": cur} if cur >= 0.1 else {}))
+            print(f"{args.color} LED ({p['wl']:g} nm) at {cur * 1e3:g} mA, junction {args.tj:g} degC: Vf {p['vf']:.3f} V, electrical {p['p_elec'] * 1e3:.1f} mW, "
+                  f"optical {p['p_opt'] * 1e3:.2f} mW, {p['lumen']:.2f} lm, {p['efficacy']:.1f} lm/W, wall-plug {100 * p['wallplug']:.1f} %")
+            if args.plot:
+                ox.plot_led_curves(args.color, save=args.plot)
+                print(f"curves written to {args.plot}")
+        elif args.what == "string":
+            vf = ox.led_point(args.color, cur, **({"if_ref": cur} if cur >= 0.1 else {}))["vf"]
+            d = ox.design_led_array(args.vs, vf, cur, n_leds=args.leds)
+            print(f"{args.color} LED, Vf {vf:.2f} V at {cur * 1e3:g} mA, supply {args.vs:g} V: {d['series']} in series x {d['strings']} strings = {d['leds']} LEDs, "
+                  f"{d['current_total'] * 1e3:.0f} mA total, LED power {d['p_led']:.2f} W")
+            if d["ballast"]:
+                b = d["ballast"]
+                print(f"ballast per string {b['r']:.2f} ohm -> {b['r_std']:g} ohm (E24), {b['i_actual'] * 1e3:.1f} mA, {b['p_resistor']:.2f} W in the resistor, "
+                      f"efficiency {100 * d['efficiency']:.0f} %; a constant-current driver would avoid that loss (`optics driver`)")
+        elif args.what == "driver":
+            vf = ox.led_point(args.color, cur, **({"if_ref": cur} if cur >= 0.1 else {}))["vf"]
+            n = max(int((args.vs - 1.0) // vf), 1)
+            d = ox.buck_led_driver(args.vs, n * vf, cur, parse_value(args.fsw))
+            print(f"{n} x {args.color} LED ({n * vf:.1f} V) from {args.vs:g} V at {cur * 1e3:g} mA: duty {d['duty']:.3f}, inductor {d['L'] * 1e6:.0f} uH "
+                  f"({d['ripple_a'] * 1e3:.0f} mA ripple), sense resistor {d['r_sense']:.2f} ohm, input power {d['p_in']:.2f} W (see circuits/led_driver_buck.net)")
+        elif args.what == "lighting":
+            nx, ny = (int(v) for v in args.grid.lower().split("x"))
+            leds = ox.led_grid(nx, ny, args.pitch, args.height, args.flux, args.half_angle)
+            ex = max(nx, ny) * args.pitch / 2.0
+            m = ox.illuminance_map(leds, (-ex, ex), (-ex, ex), 61)
+            print(f"{nx * ny} luminaires of {args.flux:g} lm ({args.half_angle:g} degree half angle) at {args.height:g} m, pitch {args.pitch:g} m: average {m['avg']:.0f} lux, "
+                  f"min {m['min']:.0f}, max {m['max']:.0f}; uniformity min/avg {m['uniformity']:.2f}, min/max {m['min_max']:.2f}")
+            if args.plot:
+                ox.plot_illuminance(m, save=args.plot)
+                print(f"map written to {args.plot}")
+        elif args.what == "link":
+            lb = ox.LinkBudget(args.tx_dbm, -30.0, args.atten, args.km, args.coupling_db, args.connectors, 0.5, args.splices)
+            rx = ox.Receiver(args.resp, parse_value(args.rf), 0.7 * args.rate)
+            lb.rx_sensitivity_dbm = ox.dbm(rx.sensitivity(args.ber))
+            print(f"receiver at {args.rate / 1e6:g} Mbit/s, {args.resp:g} A/W, {args.rf} ohm: sensitivity {lb.rx_sensitivity_dbm:.1f} dBm for BER {args.ber:g}")
+            print(lb.to_text())
+        elif args.what == "receiver":
+            rx = ox.Receiver(args.resp, parse_value(args.rf), 0.7 * args.rate)
+            print(f"{args.rate / 1e6:g} Mbit/s, {args.resp:g} A/W, {args.rf} ohm: thermal noise {rx.thermal_a() * 1e9:.1f} nA rms, "
+                  f"sensitivity {ox.dbm(rx.sensitivity(args.ber)):.1f} dBm at BER {args.ber:g}")
+        elif args.what == "flicker":
+            if not args.file or not args.signal:
+                raise ValueError("flicker needs a netlist and --signal, e.g. optics flicker circuits/led_pwm_dimming.net --signal 'lumen(O1)'")
+            from .netlist import load
+            nl = load(args.file)
+            res = nl.run()
+            res = res if hasattr(res, "data") else res[0]
+            t = list(res.t) if hasattr(res, "t") else list(res.data["t"])
+            if args.window:
+                w = tuple(parse_value(x) for x in args.window.split(":"))
+            else:
+                w = (t[len(t) // 2], t[-1])
+            m = ox.flicker_metrics(t, res.data[args.signal], w)
+            print(f"{args.signal}: mean {m['mean']:.4g}, percent flicker {m['percent']:.1f} %, flicker index {m['index']:.3f}, frequency {m['frequency']:.0f} Hz; "
+                  f"IEEE 1789: {m['ieee1789']}")
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _pv(args):
     from . import pvdb, solarfin, solarlayout, weather as wx
     if args.library:
@@ -336,6 +404,33 @@ def main(argv=None):
     pv.add_argument("--export-price", type=float, default=0.07, help="0 or negative: net metering at the import price")
     pv.add_argument("--battery-kwh", type=float, default=0.0)
     pv.add_argument("--discount", type=float, default=0.06)
+    op = sub.add_parser("optics", help="optoelectronics design: LED operating point, LED string and driver, flicker, lighting, optical link budget, receiver")
+    op.add_argument("what", choices=["led", "string", "driver", "flicker", "lighting", "link", "receiver"])
+    op.add_argument("file", nargs="?", help="flicker: a netlist to simulate")
+    op.add_argument("--color", default="white", help="led, string: red green blue white amber uv ir850 ir940 laser")
+    op.add_argument("--current", default="20m", help="LED current (SPICE suffixes allowed)")
+    op.add_argument("--tj", type=float, default=25.0, help="junction temperature for the led operating point")
+    op.add_argument("--vs", type=float, default=12.0, help="supply or input voltage")
+    op.add_argument("--leds", type=int, help="string: LEDs wanted in total")
+    op.add_argument("--fsw", default="200k", help="driver: switching frequency")
+    op.add_argument("--signal", help="flicker: the light signal to analyse, e.g. 'lumen(O1)'")
+    op.add_argument("--window", help="flicker: analysis window as T0:T1 in seconds (default: the last half)")
+    op.add_argument("--flux", type=float, default=800.0, help="lighting: lumens per luminaire")
+    op.add_argument("--half-angle", type=float, default=60.0, help="lighting, link: half-intensity angle (degrees)")
+    op.add_argument("--height", type=float, default=2.5, help="lighting: mounting height above the work plane (m)")
+    op.add_argument("--grid", default="4x4", help="lighting: luminaires as NXxNY")
+    op.add_argument("--pitch", type=float, default=1.5, help="lighting: spacing between luminaires (m)")
+    op.add_argument("--plot", metavar="PNG", help="save a figure (led curves, illuminance map)")
+    op.add_argument("--tx-dbm", type=float, default=-3.0, help="link: transmitter power")
+    op.add_argument("--km", type=float, default=10.0, help="link: fibre length")
+    op.add_argument("--atten", type=float, default=0.35, help="link: fibre attenuation (dB/km)")
+    op.add_argument("--connectors", type=int, default=2)
+    op.add_argument("--splices", type=int, default=0)
+    op.add_argument("--coupling-db", type=float, default=3.0)
+    op.add_argument("--rate", type=float, default=1e9, help="link, receiver: bit rate (the noise bandwidth is 0.7 x rate)")
+    op.add_argument("--resp", type=float, default=0.8, help="receiver: responsivity A/W")
+    op.add_argument("--rf", default="10k", help="receiver: transimpedance or load resistor")
+    op.add_argument("--ber", type=float, default=1e-9)
     sub.add_parser("blocks", help="list control block types")
     gui = sub.add_parser("gui", help="start OpenPE Studio, the desktop GUI (default)")
     gui.add_argument("netlist", nargs="?", help="netlist to open")
@@ -380,6 +475,8 @@ def main(argv=None):
         return _solar(args)
     if args.cmd == "pv":
         return _pv(args)
+    if args.cmd == "optics":
+        return _optics(args)
 
     from .designparams import apply_overrides, extract_params, params_table
     from .netlist import parse

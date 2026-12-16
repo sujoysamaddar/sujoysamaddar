@@ -284,6 +284,17 @@ local server, which binds to `127.0.0.1` and only parses netlists.
   or touch. A grid-snapped ghost follows the cursor, and you can rotate it
   (`R`) or flip it (`F`) before dropping. Clicking a part instead arms
   click-to-place; hold `Shift` to place several.
+* **Drop on a wire:** drop a two-pin part (resistor, capacitor, diode, source, cable ...) on a wire, from the palette or by moving it, and the wire is cut and
+  the part inserted in series, turned to fit the wire. The target wire lights up while you hover. A part that is already wired in is only moved.
+* **Favourites and My blocks:** hover a palette part and click its ☆, or drag it onto the dashed *drop a part here* strip, to pin it at the top of the palette.
+  Select parts and wires, give a name and press **Save as block** to keep them as a reusable block; it appears under *My blocks*, drags onto the canvas like a part
+  (a second copy gets fresh names), survives a reload, and can be exported and imported as a file.
+* **Drag to plot:** drag a wire (its voltage) or a part (its current) from the schematic onto the waveform panel; the signal is added to the plot list (shown as
+  chips you can remove) and the simulation re-runs. The part snaps back to where it was.
+* **Drop files on the canvas:** a `.json` schematic opens (hold `Shift` to merge it in at the drop point), a block library is imported, and a PVsyst `.PAN`
+  module file creates a PV array part with its voltage, current and cell count (or updates the PV part it is dropped on).
+* **Align and distribute:** select two or more parts for the align buttons (edges and centres), three or more for even spacing; attached wires follow.
+* **Value scrubbing:** drag a property label in the panel sideways to change its value smoothly (`Shift` for faster); one drag is one undo step.
 * **Wiring:** drag from any pin to draw a wire. Wires route at right angles
   automatically, and `/` flips the corner. Click to add bends, and end on
   any pin or wire to make a T-junction (junction dots appear by
@@ -470,6 +481,7 @@ step is much shorter than the electrical period and the inertia is not tiny; no 
 
 | Level | What | Where |
 |---|---|---|
+| **Optoelectronics** | LED and laser diode with light output, droop, lumens and self-heating; photodiode and solar cell with a light input; optocoupler with CTR roll-off and bandwidth; design tools for LED strings and drivers, flicker, illuminance, optical link budgets and receiver noise. See *Optoelectronics*. | `optoelectronics.py`, `optics.py` |
 | **Solar** | Single-diode PV module fitted to datasheet values, partial shading with bypass diodes, sun position and irradiance, cell temperature, inverter, daily and annual yield, tilt optimisation and tracking. The panel is a **circuit element** (`P`, `SolarPanel`) with an `MPPT` block (P&O, incremental conductance) for boost and buck converters. See *Solar power simulation*. | `pv.py`, `solar.py`, `devices.SolarPanel`, `control.MPPT` |
 | **Battery** | Lithium-ion pack: open-circuit voltage against SOC, series resistance, C-rate and constant-voltage limits, taper above 80 %, hot and cold derating, heating. The same model is a **circuit element** (`Y` in a netlist, `Battery` in Python, *Battery pack* in the drag-and-drop editor) whose SOC is integrated from its current, with an `accel=` factor so an hours-long charge shows up in a millisecond switching simulation. | `ev/battery.py`, `elements.Battery` |
 | **Charger** | Power stage and control loops of a DC fast charger (800 V bus, buck converter, CC-CV control) charging a pack: `circuits/ev_dc_fast_charger.net`. | `python -m openpe run circuits/ev_dc_fast_charger.net` |
@@ -680,6 +692,53 @@ weather year unless you load a file, generic library devices unless you load `.P
 what those tools do not do: the converter, MPPT and control circuit simulated at switching level (netlist `P`, `MPPT`), PV inside the power-system
 studies (short circuit, harmonics, stability), and the EV-charging station with solar and storage.
 
+## Optoelectronics (LED, laser, photodiode, optocoupler, optical links, lighting)
+
+**Circuit elements** (`openpe.optoelectronics`; netlist letters `O`, `Z`, `A`; drag-and-drop parts in the *Optoelectronics* palette category):
+
+```
+O1  a k color=white if=350m vf=3.05 eqe=0.55 droop=1.5 rth=15 cth=1m ta=25     # LED: colours red amber green blue white uv ir850 ir940 laser
+O2  a k color=laser wl=650 ith=20m eta_s=0.6                                    # laser diode: no light below the threshold current
+Z1  0 n light=10u wl=850 qe=0.8 cj=8p rsh=100meg                                # photodiode / solar cell; light = watts, a number or a control signal
+A1  a k c e ctr=1.0 if=5m vsat=0.3 bw=50k                                       # optocoupler: LED a-k, phototransistor c-e, no electrical link
+B2 PROBE popt popt(O1) gain=0.01                                                # an optical channel: 1 % of the LED's light reaches a photodiode (light=popt)
+```
+
+* **LED**: Shockley diode set from the forward voltage at the rated current (colour table or `vf=`); radiant power = external quantum efficiency
+  x photon energy x current, with efficiency droop at high current and a loss with junction temperature; luminous flux from the eye's photopic
+  response (or lumens per watt for phosphor white); junction temperature from the dissipated heat through `rth` and `cth` (the forward voltage
+  falls 2 mV/K). Probes `popt`, `lumen`, `tj`, `eff` (wall-plug efficiency), `I`, `Vd`.
+* **Laser diode**: threshold current and slope efficiency (L-I curve).
+* **Photodiode**: photocurrent = responsivity (qe x wavelength / 1240, or `resp=`) x optical power x avalanche gain, in parallel with the diode, so the same part is a
+  reverse-biased detector, a transimpedance-amplifier input or a solar cell. `.change 2m Z1 light=0.5m` steps the light.
+* **Optocoupler**: current transfer ratio at the rated LED current, rolling off at low and high current, collector saturation below `vsat`, Early slope, dark current
+  and an output bandwidth.
+
+| File | What it shows |
+|------|---------------|
+| `circuits/led_driver_buck.net` | constant-current buck driver for three white power LEDs (350 mA, average-current-mode control) with thermal LED models |
+| `circuits/led_pwm_dimming.net` | PWM dimming: light follows the duty ratio, the frequency sets the flicker |
+| `circuits/optical_link_tia.net` | IR LED, 1 % optical coupling, photodiode, transimpedance amplifier, comparator: a data link in one simulation |
+
+**Design tools** (`openpe.optics`, command `python -m openpe optics ...`):
+
+| Command | What it gives |
+|---|---|
+| `optics led --color white --current 350m --tj 85 [--plot curves.png]` | forward voltage, optical power, lumens, efficacy and wall-plug efficiency at a junction temperature; Vf / flux / efficacy curves against current |
+| `optics string --vs 24 --color white --current 350m --leds 40` | LEDs per string, number of strings, E24 ballast resistor, its loss |
+| `optics driver --vs 24 --color white --current 350m` | constant-current buck driver: duty, inductor for the ripple, sense resistor |
+| `optics flicker circuits/led_pwm_dimming.net --signal 'lumen(O1)'` | percent flicker, flicker index, frequency and the IEEE 1789-2015 assessment of a simulated light waveform |
+| `optics lighting --flux 900 --grid 4x3 --height 2.5 --pitch 1.5 --plot map.png` | illuminance map of a luminaire array (generalised Lambertian), average, minimum, uniformity |
+| `optics link --km 20 --rate 1e9` / `optics receiver` | fibre loss budget (coupling, attenuation, connectors, splices, margin), longest reach, receiver sensitivity for a bit-error rate from thermal, shot and avalanche noise |
+
+In Python: `led_resistor`, `design_led_array`, `buck_led_driver`, `flicker_metrics`, `illuminance_map`, `led_grid`, `LinkBudget`, `free_space_power`, `Receiver`
+(`noise_a`, `snr`, `q_factor`, `sensitivity`), `tia_design` (compensation capacitor and bandwidth), `opto_design` (resistors with CTR ageing margin),
+`rise_time_budget`, `luminous_flux`. See `examples/25_optoelectronics.py`.
+
+**Limits:** the LED model is a first-order behavioural model (one efficiency curve, no spectrum shift or colour point); the photodiode capacitance is a constant (not
+voltage dependent) and there is no dark-current noise in the time-domain simulation (the noise analysis is in `Receiver`); the optocoupler has no isolation voltage or
+leakage model; illuminance is for a horizontal work plane with downward Lambertian sources and no reflections.
+
 ## Feature overview
 
 | PSIM-style feature | OpenPE implementation |
@@ -735,7 +794,7 @@ studies (short circuit, harmonics, stability), and the EV-charging station with 
 
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 336 tests, ~170 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 373 tests, ~200 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples
@@ -762,6 +821,7 @@ Every script in `examples/` is self-contained and writes plots to
 | `16_interleaved_buck_subckt.py` | Two-phase interleaved buck from one `.subckt` used twice; loss report across both instances | Output ripple 133 mV → 4.4 mV; summed inductor ripple 0.01 A |
 | `17_svpwm_and_saturation.py` | SVPWM three-phase inverter beyond the sine-PWM limit; buck with a saturating inductor under an overload step | 220.0 V fundamental at 0.55 Vdc, THD 0.14 %; ripple 2.3 → 8.5 A when the inductor saturates |
 | `19_measurement_instruments.py` | Bench of `.meter` instruments on a buck converter: voltmeter, ammeter, wattmeter, power analyser with THD, scope, spectrum, energy, indicator, gauge, CSV logger | 12.00 V mean, 24 W in the load, 25 % indicator duty, 18 % THD of the ripple |
+| `25_optoelectronics.py` | LED colours, droop and self-heating, laser L-I, photodiode as detector and solar cell, optocoupler CTR and bandwidth, an IR data link with TIA, LED driver and PWM flicker, downlight illuminance, fibre link budget | white power LED 366 mA: 132 lm, junction +10 K; optocoupler CTR peaks at 1.12; IR link decodes 99.3 % of samples |
 | `24_solar_plant_study.py` | Complete plant study: weather file, string and array design with bill of materials, hourly yield with loss tree and P50/P90, tilt / tracking / bifacial / shading alternatives, economics with and without a battery, grid hosting capacity | 530 kWp plant: 999 kWh/kWp, PR 0.84, P90 486 MWh; tracker +15 %, bifacial +10 %; IRR 21 %, payback 4.9 years |
 | `23_solar_power.py` | Solar power: single-diode module and I-V curves, partial shading, a day and a year of yield, tilt and tracking, a boost converter with MPPT through an irradiance drop | 250.1 W module; partly shaded string has two power peaks (global 911 W); 10 kWp at 48 N: 1,060 kWh/kWp; P&O MPPT within 1.5 % of the maximum |
 | `22_ev_station_design.py` | Design and plan a charging station from a brief: Erlang-B start, simulation-driven sizing, cost, alternatives and a ten-year expansion plan | retail park: 4 DC150 + 7 AC11 for 457 thousand; staging beats the upfront build (NPV 0.78 million against 0.43 million) |
@@ -852,6 +912,9 @@ G1    a b c 0 400 50                  ; 3-phase source, VLL rms, f
 W1    a b c 0 f1 f2 vll=400 f=50 p=2 xs=1.2 ra=0.1 j=4 if=2 rf=10 lf=1 tm=tmech   ; synchronous generator (psi= for permanent magnets)
 N1    a b f1 f2 vr=230 rpm=1500 if=1 ra=0.5 la=5m rf=230 lf=5 j=1 res=0.03 tm=0   ; DC generator (separate / shunt / series by wiring)
 Y1    bat 0 cells=96 ah=60 soc=0.5 accel=2.4e5   ; lithium-ion battery pack: EMF(SOC) behind R, SOC probe soc(Y1)
+O1    b 0 color=white if=350m rth=15 cth=1m                  ; LED / laser diode (light output, lumens, junction temperature probes)
+Z1    0 n light=10u wl=850                                    ; photodiode / solar cell (light in watts, or a control signal)
+A1    a k c e ctr=1.0 if=5m bw=50k                            ; optocoupler: LED a-k, phototransistor c-e
 P1    pv 0 voc=37.8 isc=8.9 vmp=30.5 imp=8.2 ns=60 series=2 g=1000 t=25   ; PV panel/array (g W/m2, t degC; g and t may be a control signal; noct=45 makes t the ambient)
 B5 MPPT duty vpv ipv algo=po step=0.01 ts=3m d0=0.35               ; maximum-power-point tracker (algo=po|inc) for a PV converter
 * analog devices
@@ -970,6 +1033,8 @@ openpe/
   pv.py          photovoltaic module: single-diode model fitted to datasheet values, I-V curves, partial shading
   solar.py       sun position, irradiance, cell temperature, inverter, daily and annual yield, tilt optimisation
   weather.py     hourly weather: EPW / PVGIS / csv readers, synthetic typical years
+  optoelectronics.py  LED / laser, photodiode / solar cell and optocoupler circuit elements (netlist O, Z, A)
+  optics.py      photometry, LED strings and drivers, flicker, illuminance, optical link budget, receiver noise
   pvdb.py        module and inverter library, PVsyst .PAN / .OND readers
   plant.py       hourly plant simulation: shading, IAM, bifacial, loss tree, P50 / P90, HTML report
   solarlayout.py string sizing, array design, cable sizing, bill of materials
@@ -981,7 +1046,7 @@ openpe/
   gui.py         OpenPE Studio desktop GUI (Tkinter + matplotlib)
   server.py      local web server for the schematic editor (/api/simulate)
   editor/        the drag-and-drop schematic editor (single HTML file, no dependencies)
-  __main__.py    command-line interface (gui, editor, run, power, ev, solar, pv, blocks); no arguments = desktop GUI
+  __main__.py    command-line interface (gui, editor, run, power, ev, solar, pv, optics, blocks); no arguments = desktop GUI
 examples/        runnable showcase scripts (+ output/ plots)
 circuits/        example netlists
 powersystems/    example power-system (.psys) cases

@@ -16,5 +16,7 @@ cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--name", 
        "--add-data", f"{os.path.join(ROOT, 'openpe', 'editor')}{sep}openpe/editor"]
 for d in ("circuits", "powersystems", "evstations", "examples"):
     cmd += ["--add-data", f"{os.path.join(ROOT, d)}{sep}openpe/data/{d}"]
-cmd += ["--exclude-module", "tkinter", os.path.join(ROOT, "packaging", "openpe_launcher.py")]
+if os.name != "nt":                                                     # the Windows build keeps Tkinter (python.org Python ships it) for OpenPE Studio
+    cmd += ["--exclude-module", "tkinter"]
+cmd += [os.path.join(ROOT, "packaging", "openpe_launcher.py")]
 sys.exit(subprocess.call(cmd, cwd=ROOT))

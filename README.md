@@ -843,6 +843,8 @@ openpe examples my-examples    # copy the example circuits, power systems, charg
 openpe run my-examples/circuits/buck_current_mode.net --summary
 ```
 
+**Windows installer** (no Python needed): download `OpenPE-<version>-setup.exe` from the *Releases* page, run it (no administrator rights needed), and use the *OpenPE Schematic Editor* shortcut in the Start menu; the optional PATH task gives you the `openpe` command in any terminal. It is built by `packaging/openpe.iss` (Inno Setup) on a Windows runner in `.github/workflows/release.yml`.
+
 **As a standalone application** (no Python needed): download the zip for your system from the *Releases* page (built by `.github/workflows/release.yml` on every `v*` tag) and unzip it;
 `openpe` starts the editor when double-clicked and accepts the same commands as above. To build it yourself on any system: `pip install ".[exe]"` then `python packaging/build_exe.py`
 (output in `dist/openpe/`). To build the wheel and source package: `pip install build && python -m build`.

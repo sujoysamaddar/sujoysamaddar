@@ -1,0 +1,8 @@
+include LICENSE README.md
+recursive-include openpe/editor *.html
+recursive-include circuits *.net
+recursive-include powersystems *.psys
+recursive-include evstations *.evs
+recursive-include examples *.py
+prune examples/output
+global-exclude __pycache__ *.pyc

@@ -156,6 +156,28 @@ def _solar(args):
     return 0
 
 
+def _examples(args):
+    """Copy the bundled data (circuits, powersystems, evstations, examples) next to the user: from the installed package, or from a source checkout."""
+    import shutil
+    here = os.path.dirname(os.path.abspath(__file__))
+    roots = [os.path.join(here, "data"), os.path.dirname(here)]
+    root = next((r for r in roots if os.path.isdir(os.path.join(r, "circuits"))), None)
+    if root is None:
+        print("error: no bundled examples found in this installation", file=sys.stderr)
+        return 2
+    if os.path.exists(args.folder) and os.listdir(args.folder):
+        print(f"error: {args.folder} exists and is not empty", file=sys.stderr)
+        return 2
+    n = 0
+    for name in ("circuits", "powersystems", "evstations", "examples"):
+        src = os.path.join(root, name)
+        if os.path.isdir(src):
+            shutil.copytree(src, os.path.join(args.folder, name), ignore=shutil.ignore_patterns("__pycache__", "output"))
+            n += sum(len(f) for _, _, f in os.walk(os.path.join(args.folder, name)))
+    print(f"{n} files copied to {args.folder}; try:  openpe run {os.path.join(args.folder, 'circuits', 'buck_current_mode.net')} --summary")
+    return 0
+
+
 def _converter(args):
     import numpy as np
     from . import converters as cvt, magnetics as mg, smallsignal as ss
@@ -371,7 +393,11 @@ def _ev(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="openpe", description="OpenPE power-electronics simulator")
+    from . import __version__
+    ap.add_argument("--version", action="version", version=f"OpenPE {__version__}")
     sub = ap.add_subparsers(dest="cmd")
+    ex = sub.add_parser("examples", help="copy the bundled example circuits, power systems, charging stations and scripts into a folder")
+    ex.add_argument("folder", nargs="?", default="openpe-examples")
     r = sub.add_parser("run", help="simulate a netlist")
     r.add_argument("netlist")
     r.add_argument("--plot", help="save waveform plot (PNG)")
@@ -551,6 +577,8 @@ def main(argv=None):
         return _optics(args)
     if args.cmd == "converter":
         return _converter(args)
+    if args.cmd == "examples":
+        return _examples(args)
 
     from .designparams import apply_overrides, extract_params, params_table
     from .netlist import parse

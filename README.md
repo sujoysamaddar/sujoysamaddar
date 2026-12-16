@@ -832,9 +832,26 @@ the DC link), the core catalogue is generic, and EMI and component tolerances ar
 
 ## Installation
 
+**As a program** (Python 3.10 or newer; numpy and matplotlib are installed with it):
+
+```bash
+pip install git+https://github.com/sujoysamaddar/sujoysamaddar          # or: pip install openpe-0.3.0-py3-none-any.whl
+openpe --version
+openpe editor                  # the drag-and-drop schematic editor in your browser
+openpe-studio                  # the desktop GUI (needs Tkinter, which ships with the python.org and most Linux Python packages)
+openpe examples my-examples    # copy the example circuits, power systems, charging stations and scripts to a folder
+openpe run my-examples/circuits/buck_current_mode.net --summary
+```
+
+**As a standalone application** (no Python needed): download the zip for your system from the *Releases* page (built by `.github/workflows/release.yml` on every `v*` tag) and unzip it;
+`openpe` starts the editor when double-clicked and accepts the same commands as above. To build it yourself on any system: `pip install ".[exe]"` then `python packaging/build_exe.py`
+(output in `dist/openpe/`). To build the wheel and source package: `pip install build && python -m build`.
+
+**For development:**
+
 ```bash
 pip install -e ".[dev]"     # numpy + matplotlib + pytest
-pytest -q                   # 413 tests, ~300 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
+pytest -q                   # 415 tests, ~300 s (the GUI and browser tests need Tkinter / Node.js + Playwright, otherwise they are skipped)
 ```
 
 ## Examples

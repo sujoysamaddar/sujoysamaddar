@@ -31,8 +31,27 @@ jobs:
         run: cd dist && python -c "import shutil,sys; shutil.make_archive('openpe-${{ matrix.os }}', 'zip', '.', 'openpe')"
       - uses: actions/upload-artifact@v4
         with: { name: "openpe-${{ matrix.os }}", path: "dist/openpe-${{ matrix.os }}.zip" }
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install ".[exe]"
+      - run: python packaging/build_exe.py
+      - run: .\dist\openpe\openpe.exe --version
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $v = python -c "import openpe; print(openpe.__version__)"
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DMyAppVersion=$v" packaging\openpe.iss
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-installer, path: "dist/OpenPE-*-setup.exe" }
   publish:
-    needs: [wheel, executable]
+    needs: [wheel, executable, windows-installer]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions: { contents: write }

@@ -1,0 +1,13 @@
+* PWM dimming of an LED: the light follows the duty ratio; the frequency decides the flicker (see: python -m openpe optics flicker)
+.title LED PWM dimming
+Vs    a 0   DC 12
+R1    a b   150
+O1    b c   color=white if=20m vf=3.0
+S1    c 0   gate
+B1 SQUARE   gate freq=200 duty=0.3 vmin=0 vmax=1
+.tran 20u 50m
+.window 25m
+.plot gate lumen(O1)
+.measure mean lumen(O1)
+.measure max lumen(O1)
+.end

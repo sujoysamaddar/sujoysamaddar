@@ -334,6 +334,11 @@ const SYM = {
          '<path d="M-23-10H-15M-23 10H-15M-19 6V14" class="st thin"/>',
   gnd: '<path d="M0-10V0M-10 0H10M-6 4H6M-2 8H2" class="st"/>',
   label: '<path d="M0 0L6-7H34V7H6Z" class="st thin"/>',
+  led: '<path d="M-30 0H-8M8 0H30M8-9V9" class="st"/><path d="M-8-9V9L8 0Z" class="fl"/><path d="M-1-13L7-22M3-10L11-19" class="st thin"/><path d="M7-22H3M7-22V-18M11-19H7M11-19V-15" class="st thin"/>',
+  laser: '<path d="M-30 0H-8M8 0H30M8-9V9" class="st"/><path d="M-8-9V9L8 0Z" class="fl"/><path d="M12 0H26" class="st thin dash"/><path d="M22-3L26 0L22 3" class="st thin"/><path d="M8-12H14" class="st thin"/>',
+  photodiode: '<path d="M-30 0H-8M8 0H30M8-9V9" class="st"/><path d="M-8-9V9L8 0Z" class="st"/><path d="M-12-24L-4-15M-6-27L2-18" class="st thin"/><path d="M-4-15H-8M-4-15V-19M2-18H-2M2-18V-22" class="st thin"/>',
+  opto: '<rect x="-40" y="-24" width="80" height="48" rx="5" class="st"/><path d="M-40-14H-30M-40 14H-30M30-14H40M30 14H40" class="st"/><path d="M-22-8V8M-22-8L-30-14M-22 8L-30 14" class="st thin"/>' +
+    '<path d="M-14-6L-6-6M-14 2L-6 2" class="st thin"/><path d="M14-8V8M14-3L26-12M14 3L26 12" class="st"/><path d="M-8-3L6-3M-8 5L6 5" class="st thin dash"/><path d="M4-5L8-3L4-1" class="st thin"/>',
   pv: '<path d="M0-30V-18M0 18V30" class="st"/><rect x="-16" y="-18" width="32" height="36" rx="2" class="st"/><path d="M-16-6H16M-16 6H16M-5-18V18M5-18V18" class="st thin"/><path d="M24-24L18-16M30-18L22-12M24-12L18-6" class="st thin"/>',
   pvmppt: '<rect x="-40" y="-24" width="80" height="48" rx="5" class="st"/><path d="M-40-12H-48M40-12H48M0 24V32" class="st"/>' +
     '<path d="M-26-6L-14-6M-14-6L-8 6M-8 6L8 6M8 6L14-6L26-6" class="st thin"/><text x="0" y="-12" text-anchor="middle" class="sym small">MPPT</text><text x="0" y="18" text-anchor="middle" class="sym small">boost</text>',
@@ -542,6 +547,30 @@ const TYPES = {
         `${B("d")} AVERAGE ${sg("i")} ${sg("ir")} freq=${p.fsw}`, `${B("e")} MPPT ${sg("duty")} ${sg("v")} ${sg("i")} algo=${p.algo} step=${p.step} ts=${p.ts} d0=${p.d0} lo=0.1 hi=0.9`,
         `${B("f")} PWM ${sg("gate")} ${sg("duty")} freq=${p.fsw}`];
     } },
+  // ---------------- optoelectronics
+  LED: two({ cat: "Optoelectronics", title: "LED", prefix: "O", svg: SYM.led, pins: [P(-30, 0, "A"), P(30, 0, "K")], bbox: [-30, -24, 30, 12], label: [0, 22],
+    props: [["color", "Colour", "red", "red|amber|green|blue|white|uv|ir850|ir940"], ["if", "Rated current", "20m"], ["vf", "Vf at rated current (0 = typical)", "0"], ["rth", "Rth junction-ambient (K/W)", "0"],
+      ["cth", "Thermal capacitance (J/K)", "0"], ["ta", "Ambient (degC)", "25"], ["plotI", "Plot current", "no", "yes|no"], ["plotLm", "Plot luminous flux", "no", "yes|no"],
+      ["plotPop", "Plot optical power", "no", "yes|no"], ["plotTj", "Plot junction temperature", "no", "yes|no"]],
+    show: (p) => `${p.color} ${p.if}A`,
+    emit: (c, N, p) => [`${nm(c, "O")} ${N[0]} ${N[1]} color=${p.color} if=${p.if}` + (parseVal(p.vf) ? ` vf=${p.vf}` : "") +
+      (parseVal(p.rth) ? ` rth=${p.rth} cth=${p.cth} ta=${p.ta}` : "")] }),
+  LASER: two({ cat: "Optoelectronics", title: "Laser diode", prefix: "O", svg: SYM.laser, pins: [P(-30, 0, "A"), P(30, 0, "K")], bbox: [-30, -14, 30, 12], label: [0, 22],
+    props: [["wl", "Wavelength (nm)", "650"], ["ith", "Threshold current", "20m"], ["eta_s", "Slope efficiency (W/A)", "0.6"], ["plotI", "Plot current", "no", "yes|no"],
+      ["plotPop", "Plot optical power", "no", "yes|no"]],
+    show: (p) => `${p.wl}nm Ith ${p.ith}A`,
+    emit: (c, N, p) => [`${nm(c, "O")} ${N[0]} ${N[1]} color=laser wl=${p.wl} ith=${p.ith} eta_s=${p.eta_s}`] }),
+  PHOTODIODE: two({ cat: "Optoelectronics", title: "Photodiode / solar cell", prefix: "Z", svg: SYM.photodiode, pins: [P(-30, 0, "A"), P(30, 0, "K")], bbox: [-30, -28, 30, 12], label: [0, 22],
+    props: [["light", "Optical power (W)", "100u"], ["wl", "Wavelength (nm)", "850"], ["qe", "Quantum efficiency", "0.8"], ["cj", "Capacitance", "0"], ["rsh", "Shunt resistance (0 = none)", "0"],
+      ["plotI", "Plot current", "no", "yes|no"], ["plotIph", "Plot photocurrent", "no", "yes|no"], ["chgT", "Change light at time", ""], ["chgV", "Change light to (W)", ""]],
+    show: (p) => `${p.light}W ${p.wl}nm`,
+    emit: (c, N, p) => [`${nm(c, "Z")} ${N[0]} ${N[1]} light=${p.light} wl=${p.wl} qe=${p.qe}` + (parseVal(p.cj) ? ` cj=${p.cj}` : "") + (parseVal(p.rsh) ? ` rsh=${p.rsh}` : "")] }),
+  OPTO: { cat: "Optoelectronics", title: "Optocoupler", prefix: "A", svg: SYM.opto, bbox: [-40, -24, 40, 24], label: [0, -32],
+    pins: [P(-40, -14, "A"), P(-40, 14, "K"), P(40, -14, "C"), P(40, 14, "E")],
+    props: [["ctr", "Current transfer ratio", "1"], ["if", "Rated LED current", "5m"], ["vf", "LED Vf at rated current", "1.2"], ["vsat", "Vce(sat)", "0.3"], ["bw", "Bandwidth (Hz, 0 = instant)", "0"],
+      ["plotI", "Plot LED current", "no", "yes|no"], ["plotIc", "Plot output current", "no", "yes|no"]],
+    show: (p) => `CTR ${p.ctr}`,
+    emit: (c, N, p) => [`${nm(c, "A")} ${N[0]} ${N[1]} ${N[2]} ${N[3]} ctr=${p.ctr} if=${p.if} vf=${p.vf} vsat=${p.vsat}` + (parseVal(p.bw) ? ` bw=${p.bw}` : "")] },
   // ---------------- EV charging station components
   EVBAT: vert({ cat: "EV station", title: "EV battery pack", prefix: "Y", svg: SYM.evbat, bbox: [-16, -30, 16, 30], label: [24, 0],
     props: [["pack", "Vehicle pack", "Sedan 75 kWh", Object.keys(EV_PACKS).join("|")], ["cells", "Series cells (custom)", "96"], ["ah", "Capacity Ah (custom)", "60"],
@@ -634,7 +663,7 @@ const TYPES = {
     props: [["fs", "Sample rate", "10k"]], show: (p) => `${p.fs}Hz`,
     emit: (c, N, p) => [`B${c.props.name} ZOH ${N[1]} ${N[0]} fs=${p.fs}`] }),
 };
-const CATS = ["Passive", "Sources", "Semiconductors", "Machines", "Solar", "EV station", "Sensors & probes", "Measurement", "Connectors", "Control"];
+const CATS = ["Passive", "Sources", "Semiconductors", "Machines", "Solar", "Optoelectronics", "EV station", "Sensors & probes", "Measurement", "Connectors", "Control"];
 const PROBE_LIKE = ["PROBE", "SCOPE", "SPEC", "IND", "GAUGE"];
 function nm(c, letter) {
   const n = String(c.props.name).replace(/\s+/g, "");
@@ -894,6 +923,7 @@ function buildNetlist() {
     }
     if (c.props.plotSoc === "yes") plots.push(`soc(${nm(c, "Y")})`);
     if (c.props.plotPow === "yes") plots.push(`power(${nm(c, "P")})`);
+    for (const [flag, sig] of [["plotLm", "lumen"], ["plotPop", "popt"], ["plotTj", "tj"], ["plotIph", "iph"], ["plotIc", "Ic"]]) if (c.props[flag] === "yes") plots.push(`${sig}(${nm(c, T.prefix)})`);
     if (c.props.plotSpeed === "yes") plots.push(`speed(${nm(c, T.prefix)})`);
     if (c.props.plotI === "yes") {
       let ename = c.props.name;
@@ -2232,6 +2262,45 @@ const EXAMPLES = {
     S.wirePts([[100, 260], [400, 260]]); S.wirePts([[250, 232], [250, 260]]);        // common return rail
     S.add("PROBE", 330, 170); S.wirePts([[330, 170], [330, 188]]);
     return S.done({ tran: true, dt: "2u", tend: "260m", title: "Solar PV with MPPT" });
+  },
+  "LED with a series resistor (light, heat)": () => {
+    const S = new Builder();
+    const v = S.add("V", 100, 230, 0, { dc: "12" });
+    const r = S.add("R", 190, 200, 0, { value: "24" });
+    const d = S.add("LED", 280, 200, 0, { color: "white", if: "350m", vf: "3.05", rth: "15", cth: "1m", plotLm: "yes", plotTj: "yes", plotI: "yes" });
+    S.add("GND", 100, 270);
+    S.wire(v, 0, r, 0); S.wire(r, 1, d, 0);
+    S.wirePts([[310, 200], [340, 200], [340, 260], [100, 260]]);
+    return S.done({ tran: true, dt: "20u", tend: "30m", title: "LED with series resistor" });
+  },
+  "Photodiode transimpedance amplifier": () => {
+    const S = new Builder();
+    const pd = S.add("PHOTODIODE", 150, 200, 3, { light: "10u", wl: "850", plotIph: "yes", chgT: "0.2m", chgV: "40u" });   // cathode up to the amplifier, anode to ground
+    const rf = S.add("R", 290, 150, 0, { value: "100k" });
+    const cf = S.add("C", 290, 90, 0, { value: "1p" });
+    const u = S.add("OPAMP", 300, 210, 0, { gbw: "20meg", vmax: "12", vmin: "-12" });
+    S.add("GND", 150, 240); S.add("GND", 260, 240);
+    S.wirePts([[150, 230], [150, 240]]); S.wirePts([[260, 220], [260, 230]]);
+    S.wirePts([[150, 170], [150, 150], [260, 150], [260, 200]]);           // photodiode cathode, feedback node, inverting input
+    S.wirePts([[260, 90], [260, 150]]); S.wirePts([[320, 90], [320, 150]]);
+    S.wirePts([[320, 150], [360, 150], [360, 210], [340, 210]]);           // feedback to the output
+    S.add("PROBE", 380, 210); S.wirePts([[360, 210], [380, 210]]);
+    return S.done({ tran: true, dt: "0.2u", tend: "0.5m", title: "Photodiode TIA" });
+  },
+  "Optocoupler isolation": () => {
+    const S = new Builder();
+    const vin = S.add("VPULSE", 80, 230, 0, { v1: "0", v2: "5", freq: "5k", duty: "0.5" });
+    const rl = S.add("R", 170, 200, 0, { value: "760" });
+    const oc = S.add("OPTO", 280, 200, 0, { ctr: "1", if: "5m", bw: "50k", plotIc: "yes", plotI: "yes" });
+    const rp = S.add("R", 370, 186, 0, { value: "2.2k" });
+    const vcc = S.add("V", 420, 230, 0, { dc: "12" });
+    S.add("GND", 80, 270); S.add("GND", 240, 240); S.add("GND", 320, 240); S.add("GND", 420, 270);
+    S.wire(vin, 0, rl, 0); S.wire(rl, 1, oc, 0);
+    S.wirePts([[240, 214], [240, 230]]); S.wirePts([[320, 214], [320, 230]]);
+    S.wirePts([[320, 186], [340, 186]]); S.wirePts([[400, 186], [420, 186], [420, 200]]);
+    S.wirePts([[80, 260], [80, 270]]); S.wirePts([[420, 260], [420, 270]]);
+    S.add("PROBE", 330, 160); S.wirePts([[330, 160], [330, 186]]);
+    return S.done({ tran: true, dt: "0.5u", tend: "0.6m", title: "Optocoupler" });
   },
   "EV DC fast charger": () => {
     const S = new Builder();

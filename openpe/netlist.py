@@ -55,6 +55,9 @@ Directives:
     W<name> a b c n [f1 f2] vll= f= p= xs= ra= j= if= rf= lf= tm=    (synchronous generator; PM: psi= and no f1 f2)
     N<name> a b f1 f2 vr= rpm= if= ra= la= rf= lf= j= res= tm=       (DC generator: separate / shunt / series by wiring)
     Y<name> + - [cells=96] [ah=60] [soc=0.2] [r=ohm] [accel=1]      (lithium-ion battery pack; SOC probe soc(Y1))
+    O<name> a k [color=red|green|blue|white|amber|uv|ir850|ir940|laser] [wl= vf= if=20m rs= eqe= rth= cth= ta= ith=]   (LED / laser diode; probes popt, lumen, tj, eff)
+    Z<name> a k light=<W | signal> [resp= wl= qe= rsh= cj= idark=]   (photodiode / solar cell; probes iph, light)
+    A<name> a k c e ctr=1.0 [if=5m vf= vsat= bw=]   (optocoupler: LED a-k, phototransistor c-e)
     P<name> + - voc= isc= vmp= imp= [ns=60] [series=1] [parallel=1] [ki=] [kv=] [g=1000] [t=25] [noct=]
                                                                    (PV panel; g W/m2 and t degC may be a control signal;
                                                                     probes power(P1), irr(P1), tcell(P1))
@@ -73,6 +76,7 @@ from .changes import ValueChange
 from . import devices as dv
 from . import elements as el
 from . import machines as mc
+from . import optoelectronics as oe
 from . import waveforms as wf
 from .circuit import Circuit
 from .units import parse_value
@@ -453,6 +457,18 @@ def parse(text, title=None, _subckts=None):
                 if "ns" in opts:
                     opts["cells"] = opts.pop("ns")
                 c.add(dv.SolarPanel(head, pos[0], pos[1], **opts))
+            elif kind == "O":                       # LED / laser: O name a k color=red [wl= vf= if= n= rs= eqe= droop= cj= rth= cth= ta= ith= eta_s= lm=]
+                names = {"if": "if_ref", "droop": "i_droop", "lm": "lm_per_w", "tcvf": "tc_vf", "tceqe": "tc_eqe"}
+                opts = {names.get(k, k): (v if k == "color" else _num(v)) for k, v in kw.items()}
+                c.add(oe.LED(head, pos[0], pos[1], **opts))
+            elif kind == "Z":                       # photodiode / solar cell: Z name a k light=<W | signal> [resp= wl= qe= m= is= n= rs= rsh= cj= idark=]
+                names = {"is": "is_"}
+                opts = {names.get(k, k): (v if k == "light" and not re.match(r"^[-+.\d]", v) else _num(v)) for k, v in kw.items()}
+                c.add(oe.Photodiode(head, pos[0], pos[1], **opts))
+            elif kind == "A":                       # optocoupler: A name a k c e ctr= [if= vf= n= vsat= va= iceo= bw= ipeak=]
+                names = {"if": "if_ref", "ipeak": "i_peak"}
+                opts = {names.get(k, k): _num(v) for k, v in kw.items()}
+                c.add(oe.Optocoupler(head, *pos[:4], **opts))
             elif kind == "G":
                 c.add(el.ThreePhaseSource(head, *pos[:4], parse_value(pos[4]), parse_value(pos[5]),
                                           *(parse_value(p) for p in pos[6:7])))

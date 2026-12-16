@@ -1,0 +1,27 @@
+* Constant-current buck driver for a string of three white power LEDs (24 V in, 350 mA), average-current-mode control, with thermal LED models
+.title LED buck driver (350 mA)
+.param fsw=200k iled=0.35
+Vin   in 0   DC 24
+S1    in sw  gate
+D1    0  sw
+L1    sw n1  330u
+Cout  n1 0   2.2u ic=9
+* three LEDs in series (power LED: droop at 1.5 A, 10 K/W junction-to-ambient with a heat-sink time constant)
+O1    n1 n2  color=white if=350m vf=3.05 rs=0.3 eqe=0.55 droop=1.5 rth=15 cth=0.7m
+O2    n2 n3  color=white if=350m vf=3.05 rs=0.3 eqe=0.55 droop=1.5 rth=15 cth=0.7m
+O3    n3 n4  color=white if=350m vf=3.05 rs=0.3 eqe=0.55 droop=1.5 rth=15 cth=0.7m
+Rs    n4 0   0.5
+* ---- control: the LED current (average over a switching period) is held at the reference by a PI loop
+B1 ISENSOR  il_raw L1
+B2 AVERAGE  il il_raw freq={fsw}
+B3 CONST    iref value={iled}
+B4 SUM      ierr iref il signs=+-
+B5 PI       duty ierr kp=2 ki=2000 lo=0.05 hi=0.95
+B6 PWM      gate duty freq={fsw}
+.tran 0.5u 25m
+.window 5m
+.plot il,iref duty lumen(O1) tj(O1)
+.measure mean I(L1)
+.measure final tj(O1)
+.measure final lumen(O1)
+.end

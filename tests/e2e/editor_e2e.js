@@ -86,6 +86,21 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
       assert(dim > 250 && dim < 305 && dim < full * 0.65, `after the irradiance drop (600 W/m2, 300 W available): ${dim}`);
       assert(/^P1 .* voc=37.8 .* series=2 /m.test(r.text) && /MPPT duty_MP1 .* algo=po/.test(r.text) && /\.change 130m P1 600/.test(r.text), `PV netlist\n${r.text}`);
     }
+    if (name.startsWith("LED with")) {
+      const lm = r.res.tran.signals["lumen(O1)"], tj = r.res.tran.signals["tj(O1)"], i = r.res.tran.signals["I(O1)"];
+      assert(near(i[i.length - 1], 0.36, 0.04), `LED current ${i[i.length - 1]}`);
+      assert(lm[lm.length - 1] > 80 && lm[lm.length - 1] < 200 && tj[tj.length - 1] > tj[0] + 5, `LED light ${lm[lm.length - 1]} lm, junction ${tj[0]} -> ${tj[tj.length - 1]}`);
+      assert(/^O1 .* color=white if=350m vf=3.05 rth=15 cth=1m/m.test(r.text), "LED netlist\n" + r.text);
+    }
+    if (name.startsWith("Photodiode")) {
+      const v = r.res.tran.signals["V(N002)"];
+      assert(near(v[v.length - 1], 2.19, 0.03), `TIA output after the light step ${v[v.length - 1]}`);
+      assert(/^Z1 0 N001 light=10u wl=850/m.test(r.text) && /\.change 0.2m Z1 40u/.test(r.text), "photodiode netlist\n" + r.text);
+    }
+    if (name.startsWith("Optocoupler")) {
+      const ic = r.res.tran.signals["Ic(A1)"], peak = Math.max(...ic);
+      assert(near(peak, 5.0e-3, 0.4e-3) && Math.min(...ic) < 1e-5, `optocoupler output current ${Math.min(...ic)} .. ${peak}`);
+    }
     if (name.startsWith("Common")) {
       const vc = r.res.op.voltages["c"];
       assert(near(vc, 9.0, 0.3), `CE collector ${vc}`);
@@ -98,7 +113,7 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     types: [...document.querySelectorAll('.item[data-type]')].map((x) => x.dataset.type),
   }));
   assert(palette.cats.includes("Measurement") && palette.cats.includes("EV station") && palette.cats.includes("Solar"), "palette has the Measurement, Solar and EV station categories");
-  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE", "SGEN", "PMGEN", "DCGEN", "BAT", "EVBAT", "EVCHG", "EVLOAD", "CABLE", "PV", "PVMPPT"])
+  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE", "SGEN", "PMGEN", "DCGEN", "BAT", "EVBAT", "EVCHG", "EVLOAD", "CABLE", "PV", "PVMPPT", "LED", "LASER", "PHOTODIODE", "OPTO"])
     assert(palette.types.includes(t), `palette has ${t}`);
   console.log("palette: Measurement instruments present");
 

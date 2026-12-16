@@ -42,4 +42,4 @@ from .tuning import Solution, solve_for
 from .units import parse_value
 from .waveforms import DC, PWL, Sine, Square, Step
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

@@ -1,0 +1,43 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+jobs:
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install build && python -m build
+      - uses: actions/upload-artifact@v4
+        with: { name: python-package, path: dist/* }
+  executable:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install ".[exe]"
+      - run: python packaging/build_exe.py
+      - run: ./dist/openpe/openpe --version
+        shell: bash
+      - name: Zip
+        shell: bash
+        run: cd dist && python -c "import shutil,sys; shutil.make_archive('openpe-${{ matrix.os }}', 'zip', '.', 'openpe')"
+      - uses: actions/upload-artifact@v4
+        with: { name: "openpe-${{ matrix.os }}", path: "dist/openpe-${{ matrix.os }}.zip" }
+  publish:
+    needs: [wheel, executable]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with: { files: "artifacts/*", generate_release_notes: true }

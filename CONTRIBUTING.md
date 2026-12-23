@@ -14,7 +14,7 @@ The browser-editor tests need Node and Playwright (`npm install --no-save playwr
 
 ## What a good change looks like
 
-* **Tests.** New behaviour comes with tests in `tests/`. A model change should come with a check against an independent reference: a closed-form result, a published example, or a second simulator. Prefer adding a case to `openpe/validation.py` or `openpe/crossval.py`.
+* **Tests.** New behaviour comes with tests in `tests/`. A model change should come with a check against an independent reference: a closed-form result, a published example, or a second simulator. Prefer adding a case to `openpe/verification/validation.py` or `openpe/verification/crossval.py`.
 * **Honest limits.** Say what a model does not cover, in the module docstring and in the documentation page. Do not describe a simplified analysis as the full method.
 * **No regressions in results.** Solver changes must leave existing example circuits unchanged unless the change is the point; compare before and after.
 * **Licensing.** Write code from specifications and papers. Do not copy vendor model files, manuals' examples that are not freely licensed, or code from other simulators; do not add vendor models to the repository.

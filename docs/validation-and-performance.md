@@ -38,7 +38,7 @@ against mathematics, not against another simulator: cross-check against LTspice 
 | RC / RL ladder, 600 nodes | 400 | 2 200 | 5.4x |
 | RC / RL ladder, 1 500 nodes | 76 | 330 | 4.4x |
 
-What changed: identical resistors, capacitors and inductors are handled by vectorised **banks** (`openpe/banks.py`), so right-hand-side
+What changed: identical resistors, capacitors and inductors are handled by vectorised **banks** (`openpe/core/banks.py`), so right-hand-side
 stamping, state updates and probe collection are a few numpy calls instead of one Python call per element (automatic from 8 elements of a type;
 results equal the per-element path to 1e-12, tested), and circuits with 100 or more unknowns use a **sparse LU** (SciPy, optional) instead of an
 explicit dense inverse (agreement 1e-9, tested). `Simulator(..., banks=False, sparse_min=10**9)` switches both off for comparison.

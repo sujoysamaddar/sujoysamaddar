@@ -53,7 +53,7 @@ for converter design, the [editor](editor-and-studio.md) for the graphical front
    | **Run all examples** | `run_examples.py` | Runs every script in `examples/` and saves plots to `examples/output/` |
    | **Run tests** | `run_tests.py` | Runs the pytest suite |
 
-   You can also right-click any single file in `examples/`, or run `openpe/__main__.py` or `openpe/server.py` directly.
+   You can also right-click any single file in `examples/`, or run `openpe/__main__.py` or `openpe/apps/server.py` directly.
 
 ## Installation
 

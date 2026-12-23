@@ -432,8 +432,9 @@ parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality con
   device, cable or protective-device libraries with manufacturer data or ampacity tables.
 * Arc flash is the 2002 empirical model only; the 2018 electrode-configuration model is not implemented.
   The ANSI/IEEE C37 breaker-duty multipliers (momentary / interrupting / 30-cycle) and ANSI/IEC rating checks are not.
-* Balanced (positive-sequence) load flow only: no unbalanced load flow, no optimal power flow and no state
-  estimation. N-1 contingency analysis and PV-curve voltage stability are available (`contingency.py`).
+* The main load flow is balanced (positive-sequence); a three-phase unbalanced load flow and a DC optimal power flow with
+  LMPs are separate studies (`unbalanced.py`, `opf.py`), and there is no state estimation. N-1 contingency analysis and
+  PV-curve voltage stability are available (`contingency.py`).
 * Transient stability uses the classical model: no exciter, governor, PSS or detailed dynamic models.
   Motor acceleration uses one equivalent-circuit model with no deep-bar or saturation effects.
 * No DC systems or battery sizing, no ground-grid design (IEEE 80), no cathodic protection, no
@@ -1008,6 +1009,24 @@ instead of an error.
 or netlist and copies nothing from any simulator's source. Vendor models (MOSFET, IGBT, op-amp ...) are the vendors' copyright: download
 them from the manufacturer under their terms and load them with `.lib` / `.include`; OpenPE only reads the file you point it at. Models that use
 unsupported devices or encrypted content cannot be read and are skipped with a warning.
+
+### Unbalanced load flow and optimal power flow
+
+```python
+from openpe.power import unbalanced_load_flow, opf
+ps.add_load("LD", "B", 4.0, pf=0.9, phases=(0.6, 0.3, 0.1))       # share of the load on phases a, b, c
+r = unbalanced_load_flow(ps); r.vuf("B"), r.zero_sequence_pct("B"), r.voltages["B"], r.current_ka("L1")
+r = opf(ps, costs={"G1": (0, 20, 0.02), "G2": (0, 35, 0.01), "U": (0, 60, 0)}, method="dc")   # or "ac"
+r.dispatch, r.cost, r.lmp, r.flows, r.binding
+```
+
+`unbalanced_load_flow` solves in phase coordinates (3x3 branch matrices from the sequence impedances, per-phase constant-power
+loads) and equals the positive-sequence load flow for balanced data to 1e-6 pu. It does not model transformer winding
+connections, phase shifts, single-phase laterals or neutral return (see the module docstring).
+`opf` is a least-cost dispatch with branch limits, solved by an ADMM quadratic-programme solver written for the project; it returns
+locational marginal prices from the multipliers, and the unit marginal costs equal the LMP at their buses in the tests.
+`method="ac"` is a DC optimum plus AC loss compensation and a voltage / loading check, **not** a full AC-OPF (no voltage or reactive-power
+optimisation). Both are available in `.psys` files (`analysis unbalanced`, `analysis opf method=ac`).
 
 ## Feature overview
 

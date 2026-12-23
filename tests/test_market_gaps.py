@@ -656,3 +656,111 @@ def test_unsupported_model_type_is_a_warning_not_a_failure():
 def test_param_expressions_in_braces():
     nl = parse(".param f0=1k\n.param w={2*3.14159265*f0}\nV1 a 0 1\nR1 a b {w/1000}\nR2 b 0 {w/1000}\n.tran 1u 2u\n")
     assert next(e for e in nl.circuit.elements if e.name == "R1").r == pytest.approx(2 * math.pi, rel=1e-6)
+
+
+# ---------------------------------------------------------------- unbalanced load flow and optimal power flow
+from openpe.power import load_flow, opf, solve_qp, unbalanced_load_flow  # noqa: E402
+
+
+def _feeder(phases=None):
+    ps = PowerSystem("t", 10.0, 60.0)
+    ps.add_bus("S", 13.8, "slack")
+    ps.add_bus("A", 13.8)
+    ps.add_bus("B", 13.8)
+    ps.add_utility("U", "S", 1e6)
+    ps.add_line("L1", "S", "A", 0.01, 0.04, b=0.01)
+    ps.add_line("L2", "A", "B", 0.02, 0.05, b=0.01)
+    ps.add_load("LD", "B", 4.0, pf=0.9, phases=phases)
+    return ps
+
+
+def test_unbalanced_equals_positive_sequence_when_balanced():
+    ps = _feeder()
+    u, b = unbalanced_load_flow(ps), load_flow(ps)
+    assert u.converged
+    for bus in ("A", "B"):
+        assert np.allclose(np.abs(u.voltages[bus]), b.bus(bus).vm, atol=1e-6)
+        assert u.vuf(bus) < 1e-9 and u.zero_sequence_pct(bus) < 1e-9
+    assert sum(u.branch_loss_mw.values()) == pytest.approx(b.total_loss[0], rel=1e-3)
+
+
+def test_unbalanced_loading_creates_negative_and_zero_sequence():
+    u = unbalanced_load_flow(_feeder((0.6, 0.3, 0.1)))
+    assert u.converged
+    va = np.abs(u.voltages["B"])
+    assert va[0] < va[1] < va[2] + 0.01 and va[0] < 0.92                       # heavy phase a sags most
+    assert 1.0 < u.vuf("B") < 10.0 and u.zero_sequence_pct("B") > 1.0
+    assert u.vuf("A") < u.vuf("B")                                              # unbalance grows along the feeder
+    assert u.current_ka("L1")[0] > 3 * u.current_ka("L1")[2]
+    assert "VUF" in u.to_text()
+    # the same total power costs more loss when unbalanced
+    assert sum(u.branch_loss_mw.values()) > sum(unbalanced_load_flow(_feeder()).branch_loss_mw.values())
+
+
+def test_unbalanced_validation_and_psys_keyword():
+    with pytest.raises(Exception):
+        _feeder((0.5, 0.5, 0.5))
+    from openpe.power.io import parse_psys, run_case
+    text = ("system name=T base_mva=10 freq=60\nbus GRID kv=13.8\nbus A kv=13.8\nutility U bus=GRID mva_sc=1e6\n"
+            "line L from=GRID to=A r=0.01 x=0.04\nload LD bus=A mw=2 pf=0.9 phases=0.5,0.3,0.2\n"
+            "analysis unbalanced\nanalysis opf\nanalysis contingency\nanalysis pvcurve\n")
+    case = parse_psys(text)
+    out, res = run_case(case)
+    assert res["unbalanced"].vuf("A") > 0.1 and "opf" in res and "pvcurve" in res
+
+
+def test_qp_solver_matches_known_solution():
+    # min (x1-1)^2 + (x2-2)^2  s.t. x1 + x2 = 1, x >= 0  ->  (0, 1)
+    P, q = 2 * np.eye(2), np.array([-2.0, -4.0])
+    A = np.array([[1.0, 1.0], [1.0, 0.0], [0.0, 1.0]])
+    x, y, it, res = solve_qp(P, q, A, np.array([1.0, 0.0, 0.0]), np.array([1.0, np.inf, np.inf]))
+    assert x == pytest.approx([0.0, 1.0], abs=1e-4)
+
+
+def _opf_system(rate=None):
+    ps = PowerSystem("o", 100.0, 60.0)
+    for n in ("A", "B", "C"):
+        ps.add_bus(n, 110, "slack" if n == "A" else "pq")
+    ps.add_utility("U", "A", 1e5)
+    ps.add_generator("G1", "B", 50, 0, mva=200)
+    ps.add_generator("G2", "C", 50, 0, mva=200)
+    ps.add_line("AB", "A", "B", 0.0, 0.1, rating_mva=rate)
+    ps.add_line("BC", "B", "C", 0.0, 0.1)
+    ps.add_line("AC", "A", "C", 0.0, 0.1)
+    ps.add_load("L1", "C", 150, pf=0.95)
+    return ps
+
+
+COSTS = {"G1": (0, 20, 0.02), "G2": (0, 35, 0.01), "U": (0, 60, 0)}
+
+
+def test_opf_economic_order_and_uniform_lmp():
+    r = opf(_opf_system(), COSTS)
+    assert r.converged and sum(r.dispatch.values()) == pytest.approx(150.0, abs=1e-3)
+    assert r.dispatch["G1"] == pytest.approx(150.0, abs=0.01) and r.dispatch["U"] == pytest.approx(0.0, abs=0.01)
+    assert set(round(v, 3) for v in r.lmp.values()) == {26.0}                    # b + 2 c P = 20 + 2*0.02*150
+    assert r.cost == pytest.approx(20 * 150 + 0.02 * 150 ** 2, rel=1e-6)
+
+
+def test_opf_congestion_separates_prices_and_matches_marginal_cost():
+    r = opf(_opf_system(30.0), COSTS)
+    assert r.dispatch["G1"] == pytest.approx(90.0, abs=0.05) and r.dispatch["G2"] == pytest.approx(60.0, abs=0.05)
+    assert "AB" in r.binding and abs(r.flows["AB"]) == pytest.approx(30.0, abs=0.01)
+    assert r.lmp["B"] == pytest.approx(20 + 2 * 0.02 * 90, abs=0.01)             # LMP = marginal cost of the unit at that bus
+    assert r.lmp["C"] == pytest.approx(35 + 2 * 0.01 * 60, abs=0.01)
+    assert r.lmp["A"] > r.lmp["C"] > r.lmp["B"]
+    free = opf(_opf_system(), COSTS)
+    assert r.cost > free.cost                                                    # a limit can only cost money
+
+
+def test_opf_ac_adds_losses_and_reports_violations():
+    ps = _opf_system()
+    for br in ps.branches.values():
+        br.r = 0.01
+    r = opf(ps, COSTS, method="ac")
+    assert r.ac is not None and r.losses_mw > 0
+    assert sum(r.dispatch.values()) == pytest.approx(150.0 + r.losses_mw, abs=0.05)
+    dc = opf(ps, COSTS)
+    assert r.cost > dc.cost
+    with pytest.raises(ValueError):
+        opf(ps, COSTS, method="nonsense")

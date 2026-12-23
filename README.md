@@ -798,7 +798,7 @@ vendor's current documentation before relying on a row.
 | Solar, EV, optoelectronics, power-system studies | separate | no | separate | no | no | no | built in |
 | Cost | licence | licence | licence | free / licence | licence | hardware | free, open source |
 
-Still behind the commercial tools: no real-time / hardware-in-the-loop target, no 3-D FEM magnetics, no FMU export,
+Still behind the commercial tools: no adaptive time stepping or peak-current-mode models yet, no real-time / hardware-in-the-loop target, no 3-D FEM magnetics, no FMU export,
 no vendor-signed device models (the built-in library holds *generic* parts per technology class), and fixed-step
 solving only. The sections below describe the new pieces.
 
@@ -882,6 +882,49 @@ codegen.write("out", control_circuit, dt=50e-6, name="foc")      # foc.c / foc.h
 Sensors become the input struct, duty cycles the output struct, and filters / PIs are the same Tustin and
 anti-windup arithmetic as the simulation (the test compares them to 1e-12). Unsupported blocks raise an error instead
 of producing wrong code.
+
+### Discontinuous conduction models
+
+```python
+from openpe.smallsignal import dcm_model
+m = dcm_model("boost", vin=12, vout=24, L=4e-6, C=100e-6, R=10.0, fsw=100e3)
+print(m.to_text()); m.gvd, m.gvg            # single-pole control-to-output and line-to-output transfer functions
+```
+
+Buck, boost and buck-boost in DCM (reduced-order model). The duty ratio matches a simulation to better than 2 %. It
+raises an error when the converter would be in CCM at that load, so you cannot design against the wrong model.
+
+### Tolerance, sensitivity and worst-case analysis
+
+```python
+from openpe import tolerance as tol
+spec = {"R1": 0.01, "C1": 0.2, "Vin": ("uniform", 0.05), "B3:kp": 0.05}      # name[:attribute] -> tolerance
+metric = lambda res: res.last(0.5e-3).mean("V(out)")
+mc = tol.monte_carlo(circuit, spec, metric, dict(dt=0.1e-6, t_end=4e-3), n=200, seed=1, workers=4, limits=(11.8, 12.2))
+print(mc)                                            # mean, sigma, percentiles and yield
+print(tol.sensitivity(circuit, spec, metric, sim))   # % of metric per % of parameter, ranked
+print(tol.worst_case(circuit, spec, metric, sim))    # extreme corners (assumes a monotonic metric)
+```
+
+Runs are reproducible with `seed`, parallel with `workers`, and parts can share a draw with `groups=[("R1", "R2")]`.
+
+### Grid-connected inverter
+
+`openpe.gridtie.single_phase_inverter(p_ref=2000, q_ref=500, lcl=False, zg=0)` builds a full-bridge inverter with a
+PR current regulator, SOGI synchronisation and grid-voltage feed-forward. It tracks the real and reactive power
+commands to a few percent with under 1 % current THD in the test (including an LCL filter and a weak grid with
+`zg=2e-3`); `gridtie.injected_power(res)` returns P and Q. Change the commands at run time with `c.at(t, "p_cmd", 1000)`.
+
+### Reliability
+
+`openpe.reliability`: electrolytic-capacitor life (10-degree rule with ripple self-heating), Bayerer power-cycling life
+and Miner's-rule mission damage, and parts-count MTBF with an Arrhenius temperature factor. They are first-order
+design-review models, not supplier lifetime data.
+
+### HTML reports
+
+`openpe.report.circuit_report(circuit, res, signals=[...], measures={...}, loss=..., emi_result=...)` writes a single
+self-contained HTML file (embedded plots, tables, component list); use `Report` for custom layouts.
 
 ## Feature overview
 

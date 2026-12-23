@@ -319,6 +319,71 @@ def is_ccm(topology, vin, vout, iout, L, fsw):
     return L >= critical_inductance(topology, vin, vout, iout, fsw)
 
 
+# ------------------------------------------------------------------------------------ discontinuous conduction
+@dataclass
+class DCMModel:
+    topology: str
+    vin: float
+    vout: float
+    duty: float
+    k: float                    # conduction parameter 2 L / (R T)
+    k_crit: float
+    gvd: TF
+    gvg: TF
+    pole_hz: float
+
+    def to_text(self):
+        return (f"{self.topology} in DCM: D = {self.duty:.3f}, K = {self.k:.3f} (< Kcrit {self.k_crit:.3f}), "
+                f"single output pole at {self.pole_hz:.0f} Hz, DC gain of Gvd {20 * math.log10(abs(self.gvd.dc_gain)):.1f} dB")
+
+
+def _dcm_m(topology, d, k):
+    if topology == "buck":
+        return 2.0 / (1.0 + math.sqrt(1.0 + 4.0 * k / d ** 2))
+    if topology == "boost":
+        return 0.5 * (1.0 + math.sqrt(1.0 + 4.0 * d ** 2 / k))
+    return d / math.sqrt(k)                                           # buck-boost, magnitude
+
+
+def dcm_model(topology, vin, vout, L, C, R, fsw, rc=0.0):
+    """Reduced-order (single-pole) small-signal model of a buck, boost or buck-boost converter in discontinuous conduction
+    (Sun / Erickson).  The inductor current is no longer a state, so Gvd is a single pole with no resonance and no RHP zero:
+    the compensator can be much simpler than in CCM, and a CCM-designed loop is typically over-damped here.
+
+    Raises ValueError when the converter would be in CCM at this load (K >= Kcrit)."""
+    if topology not in TOPOLOGIES:
+        raise ValueError(f"DCM models exist for {', '.join(TOPOLOGIES)}")
+    k = 2.0 * L * fsw / R
+    m = vout / vin
+    if topology == "buck":
+        if not 0 < m < 1:
+            raise ValueError("buck needs 0 < vout < vin")
+        k_crit = 1.0 - m
+        d = math.sqrt(k * m * m / (1.0 - m))
+    elif topology == "boost":
+        if m <= 1:
+            raise ValueError("boost needs vout > vin")
+        k_crit = (m - 1.0) / m ** 3
+        d = math.sqrt(k * m * (m - 1.0))
+    else:
+        k_crit = (1.0 / (1.0 + m)) ** 2
+        d = m * math.sqrt(k)
+    if k >= k_crit:
+        raise ValueError(f"this {topology} is in CCM (K = {k:.3f} >= Kcrit = {k_crit:.3f}); use averaged_model()")
+    eps = 1e-6 * d
+    gd0 = vin * (_dcm_m(topology, d + eps, k) - _dcm_m(topology, d - eps, k)) / (2 * eps)
+    if topology == "buck":
+        wp = (2.0 - m) / ((1.0 - m) * R * C)
+    elif topology == "boost":
+        wp = (2.0 * m - 1.0) / ((m - 1.0) * R * C)
+    else:
+        wp = 2.0 / (R * C)
+    num_d = [gd0 * rc * C, gd0] if rc > 0 else [gd0]
+    gvd = TF(num_d, [1.0 / wp, 1.0])
+    gvg = TF([m], [1.0 / wp, 1.0])
+    return DCMModel(topology, vin, vout, d, k, k_crit, gvd, gvg, wp / (2 * math.pi))
+
+
 # ------------------------------------------------------------------------------------ loop analysis
 def margins(loop, fmin=1.0, fmax=1e6, n=4000):
     """Crossover frequency (first 0 dB crossing going down), phase margin and the gain margin of a loop gain: returns a dict (fc, pm, f180, gm_db);

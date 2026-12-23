@@ -276,3 +276,120 @@ def test_codegen_compiles_foc_controller(tmp_path):
     codegen.write(str(tmp_path), ctl, 100e-6, name="foc", outputs=["da", "db", "dc"])
     r = subprocess.run(["gcc", "-c", "-Wall", "foc.c", "-o", "foc.o"], cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+# ---------------------------------------------------------------- second round: DCM, tolerance, grid-tie, reliability, report
+from openpe import gridtie, reliability, report  # noqa: E402
+from openpe import tolerance as tol  # noqa: E402
+from openpe.smallsignal import dcm_model  # noqa: E402
+
+
+def _dcm_circuit(top, vin, duty, L, C, R, f):
+    c = pe.Circuit(top)
+    c.V("Vin", "in", "0", vin)
+    c.add(pe.Constant("d", duty), pe.PWM("g", "d", f))
+    if top == "buck":
+        c.S("Q", "in", "sw", "g")
+        c.D("D", "0", "sw")
+        c.L("L", "sw", "out", L)
+    else:
+        c.L("L", "in", "sw", L)
+        c.S("Q", "sw", "0", "g")
+        c.D("D", "sw", "out")
+    c.C("C", "out", "0", C)
+    c.R("R", "out", "0", R)
+    return c
+
+
+@pytest.mark.parametrize("top,vin,vout,L", [("buck", 48, 12, 10e-6), ("boost", 12, 24, 4e-6)])
+def test_dcm_model_matches_simulation(top, vin, vout, L):
+    m = dcm_model(top, vin, vout, L, 100e-6, 10.0, 100e3)
+    assert m.k < m.k_crit and m.gvd.dc_gain > 0 and m.pole_hz > 100
+    r = _dcm_circuit(top, vin, m.duty, L, 100e-6, 10.0, 100e3).simulate(20e-9, 8e-3, record_every=10)
+    assert r.last(0.3e-3)["V(out)"].mean() == pytest.approx(vout, rel=0.02)
+    assert r.last(0.3e-3)["I(L)"].min() < 0.05 * r.last(0.3e-3)["I(L)"].max()        # really discontinuous
+
+
+def test_dcm_model_rejects_ccm_and_bad_input():
+    with pytest.raises(ValueError):
+        dcm_model("buck", 48, 12, 1e-3, 100e-6, 10.0, 100e3)
+    with pytest.raises(ValueError):
+        dcm_model("boost", 24, 12, 4e-6, 100e-6, 10.0, 100e3)
+    with pytest.raises(ValueError):
+        dcm_model("sepic", 12, 12, 4e-6, 100e-6, 10.0, 100e3)
+
+
+def _divider():
+    c = pe.Circuit("div")
+    c.V("V1", "in", "0", 10)
+    c.R("R1", "in", "out", 1e3)
+    c.R("R2", "out", "0", 1e3)
+    c.C("C1", "out", "0", 1e-6)
+    return c
+
+
+SIM = dict(dt=10e-6, t_end=10e-3)
+
+
+def test_monte_carlo_sensitivity_worst_case():
+    metric = lambda r: r["V(out)"][-1]            # noqa: E731
+    spec = {"R1": 0.05, "R2": 0.05}
+    mc = tol.monte_carlo(_divider(), spec, metric, SIM, n=80, seed=3, limits=(4.7, 5.3))
+    assert mc.nominal == pytest.approx(5.0, abs=1e-3) and 0.005 < mc.values.std() < 0.08
+    assert mc.values.min() >= 4.75 - 1e-6 and mc.values.max() <= 5.25 + 1e-6 and mc.yield_fraction == 1.0
+    again = tol.monte_carlo(_divider(), spec, metric, SIM, n=80, seed=3)
+    assert np.allclose(again.values, mc.values)                                   # reproducible
+    par = tol.monte_carlo(_divider(), spec, metric, SIM, n=80, seed=3, workers=2)
+    assert np.allclose(par.values, mc.values)
+    se = tol.sensitivity(_divider(), {"R1": 0.05, "R2": 0.05, "V1": 0.01}, metric, SIM)
+    s = {r[0]: r[3] for r in se.rows}
+    assert s["V1"] == pytest.approx(1.0, abs=0.02) and s["R1"] == pytest.approx(-0.5, abs=0.03) and s["R2"] == pytest.approx(0.5, abs=0.03)
+    wc = tol.worst_case(_divider(), spec, metric, SIM)
+    assert wc.high == pytest.approx(5.25, abs=0.01) and wc.low == pytest.approx(4.75, abs=0.01)
+    matched = tol.monte_carlo(_divider(), spec, metric, SIM, n=30, seed=1, groups=[("R1", "R2")])
+    assert matched.values.std() < 1e-3                                            # matched resistors: ratio unchanged
+    with pytest.raises(ValueError):
+        tol.monte_carlo(_divider(), {"R1": ("triangle", 0.1)}, metric, SIM, n=2)
+
+
+def test_monte_carlo_attribute_and_uniform():
+    c = _divider()
+    mc = tol.monte_carlo(c, {"V1": ("uniform", 0.1)}, lambda r: r["V(out)"][-1], SIM, n=40, seed=2)
+    assert 4.5 - 1e-6 <= mc.values.min() and mc.values.max() <= 5.5 + 1e-6 and mc.values.std() > 0.1
+
+
+def test_grid_tied_inverter_power_and_quality():
+    c = gridtie.single_phase_inverter(p_ref=2000.0, q_ref=500.0)
+    r = c.simulate(0.4e-6, 0.1, record_every=5)
+    w = r.last(0.04)
+    p, q = gridtie.injected_power(w)
+    assert p == pytest.approx(2000.0, rel=0.03) and q == pytest.approx(500.0, abs=60)
+    assert w.thd("I(Lf)", 50.0, cycles=2) < 0.03
+
+
+def test_reliability_models():
+    # 10 degree rule
+    assert reliability.capacitor_life(5000, 105, 85) == pytest.approx(20000)
+    assert reliability.capacitor_life(5000, 105, 55) == pytest.approx(5000 * 2 ** 5)
+    hot = reliability.capacitor_life(5000, 105, 85, i_ripple=3.0, esr=0.1, rth=10.0)
+    assert hot < reliability.capacitor_life(5000, 105, 85)
+    assert reliability.capacitor_life(5000, 105, 85, v_ratio=0.8) > reliability.capacitor_life(5000, 105, 85)
+    # power cycling: larger swing, shorter life
+    a = reliability.power_cycling_life(40, 90, 1.0, 10)
+    b = reliability.power_cycling_life(80, 90, 1.0, 10)
+    assert a > 10 * b > 0 and 1e4 < b < 1e9
+    assert reliability.power_cycling_life(0, 90, 1, 10) == float("inf")
+    dmg, years = reliability.mission_damage(dict(i_bond=10), [(1e5, 40, 90, 1.0), (1e4, 80, 110, 1.0)])
+    assert dmg > 0 and years == pytest.approx(1 / dmg)
+    mt, fit, rows = reliability.mtbf([("C1", 10), ("Q1", 20, 100)])
+    assert fit > 30 and rows[0][0] == "Q1" and mt == pytest.approx(1e9 / fit)
+
+
+def test_html_report(tmp_path):
+    c = _divider()
+    res = c.simulate(**SIM)
+    r = report.circuit_report(c, res, signals=["V(out)"], measures={"Vout (mean)": ("V(out)", "mean")}, window=2e-3)
+    r.text("Hello <world>").table([["a", 1]], header=["k", "v"])
+    path = r.save(str(tmp_path / "r.html"))
+    txt = open(path, encoding="utf-8").read()
+    assert "data:image/png;base64," in txt and "Vout (mean)" in txt and "&lt;world&gt;" in txt and "R1" in txt

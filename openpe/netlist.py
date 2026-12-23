@@ -120,6 +120,7 @@ BLOCK_TYPES = {
     "PR": (ctl.PR, 1, 1),
     "SOGI": (ctl.SOGI, 2, 1),
     "QUANT": (ctl.Quantizer, 1, 1),
+    "PCM": (ctl.PeakCurrentMode, 1, 2),
     "ABC2DQ": (ctl.ABCtoDQ, 2, 4),
     "DQ2ABC": (ctl.DQtoABC, 3, 3),
     "AVERAGE": (ctl.MovingAverage, 1, 1),
@@ -666,7 +667,7 @@ def _parse_block(pos, kw):
         return cls(outs[0], outs[1], outs[2], *ins, **params)
     if btype in ("DEADTIME", "SOGI"):
         return cls(outs[0], outs[1], ins[0], **params)
-    if btype in ("COMPARATOR", "MPPT"):
+    if btype in ("COMPARATOR", "MPPT", "PCM"):
         return cls(outs[0], ins[0], ins[1], **params)
     if btype == "DIVIDE":
         return cls(outs[0], ins[0], ins[1], **params)

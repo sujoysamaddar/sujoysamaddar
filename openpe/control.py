@@ -393,6 +393,37 @@ class PWM(Block):
         return sorted(out)
 
 
+class PeakCurrentMode(Block):
+    """Peak-current-mode modulator: a clock sets the gate, and it resets when the sensed current plus the compensating ramp reaches
+    the control voltage,  ri * i + se * (t - t_clock) >= vc.
+
+    inputs ``il`` (inductor / switch current, A) and ``vc`` (control voltage, V); ``fclk`` clock (Hz), ``ri`` sense gain (V/A), ``se`` ramp slope
+    (V/s).  The gate is evaluated once per time step, so the trip instant is quantised to one step: use 500+ steps per clock period
+    when comparing with the model of :func:`openpe.smallsignal.peak_current_model`.
+    """
+
+    def __init__(self, out, il, vc, fclk, ri=1.0, se=0.0, out_comp=None):
+        outs = [out] if out_comp is None else [out, out_comp]
+        super().__init__(outs, [il, vc])
+        self.fclk, self.ri, self.se = float(fclk), float(ri), float(se)
+        if self.fclk <= 0 or self.ri <= 0:
+            raise ValueError("PeakCurrentMode needs fclk > 0 and ri > 0")
+
+    def init(self, ctx):
+        self.state, self.t_clk = 0.0, -1.0
+
+    def step(self, u, ctx):
+        il, vc = u
+        t = ctx.t + 0.5 * ctx.dt                       # the gate drives the interval (t, t + dt]
+        period = 1.0 / self.fclk
+        if self.t_clk < 0 or t - self.t_clk >= period - 1e-12:
+            self.t_clk = math.floor(t * self.fclk + 1e-9) / self.fclk
+            self.state = 1.0
+        if self.ri * il + self.se * (t - self.t_clk) >= vc:
+            self.state = 0.0
+        return self.state if len(self.outputs) == 1 else (self.state, 1.0 - self.state)
+
+
 # ---------------------------------------------------------------------------
 # Dynamic blocks
 # ---------------------------------------------------------------------------

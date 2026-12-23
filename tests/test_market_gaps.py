@@ -526,3 +526,61 @@ def test_pwm_carrier_edges_match_gate():
     assert b.carrier_edges(0, 1e-3, 0.0) == [] and b.carrier_edges(0, 1e-3, 1.0) == []
     saw = pe.PWM("g", "d", 1e3, carrier="sawtooth")
     assert len(saw.carrier_edges(0, 2e-3, 0.4)) == 2
+
+
+# ---------------------------------------------------------------- peak current mode
+from openpe.smallsignal import peak_current_model  # noqa: E402
+
+
+def _pcm_circuit(top, vin, vc, se, R, vc_step=None):
+    c = pe.Circuit("pcm")
+    c.V("Vin", "in", "0", vin)
+    if top == "buck":
+        c.S("Q", "in", "sw", "g")
+        c.D("D", "0", "sw")
+        c.L("L", "sw", "out", 47e-6)
+    else:
+        c.L("L", "in", "sw", 47e-6)
+        c.S("Q", "sw", "0", "g")
+        c.D("D", "sw", "out")
+    c.add(pe.CurrentSensor("il", "L"))
+    c.C("C", "out", "0", 100e-6)
+    c.R("R", "out", "0", R)
+    c.add(pe.Constant("vc", vc), pe.PeakCurrentMode("g", "il", "vc", fclk=100e3, ri=0.5, se=se))
+    if vc_step:
+        c.at(*vc_step)
+    return c
+
+
+@pytest.mark.parametrize("top,vin,vcs,se,R,tol", [("buck", 24, (1.2, 1.4), 2e4, 5.0, 0.01), ("boost", 12, (2.0, 2.2), 4e4, 20.0, 0.03)])
+def test_peak_current_dc_gain_matches_simulation(top, vin, vcs, se, R, tol):
+    vo = [_pcm_circuit(top, vin, vc, se, R).simulate(20e-9, 3.5e-3, record_every=50).last(0.2e-3)["V(out)"].mean() for vc in vcs]
+    m = peak_current_model(top, vin, 0.5 * (vo[0] + vo[1]), 47e-6, 100e-6, R, 100e3, 0.5, se=se)
+    assert m.dc_gain == pytest.approx((vo[1] - vo[0]) / (vcs[1] - vcs[0]), rel=tol)
+    assert (m.rhp_zero_hz is not None) == (top == "boost") and m.subharmonic_stable
+
+
+def test_peak_current_pole_matches_step_response():
+    c = _pcm_circuit("buck", 24, 1.2, 2e4, 5.0, vc_step=(2.5e-3, "vc", 1.4))
+    r = c.simulate(20e-9, 5.5e-3, record_every=25)
+    t, v = r.t, r["V(out)"]
+    v0, v1 = v[(t > 2.3e-3) & (t < 2.5e-3)].mean(), v[t > 5.2e-3].mean()
+    k = int(np.argmax((t > 2.5e-3) & (v >= v0 + 0.632 * (v1 - v0))))
+    m = peak_current_model("buck", 24, 0.5 * (v0 + v1), 47e-6, 100e-6, 5.0, 100e3, 0.5, se=2e4)
+    assert t[k] - 2.5e-3 == pytest.approx(1 / (2 * math.pi * m.pole_hz), rel=0.05)
+
+
+def test_peak_current_subharmonic_and_errors():
+    no_ramp = peak_current_model("buck", 24, 15.0, 47e-6, 100e-6, 5.0, 100e3, 0.5)          # D = 0.62 > 0.5
+    assert not no_ramp.subharmonic_stable and math.isinf(no_ramp.qp) and "SUBHARMONIC" in no_ramp.to_text()
+    ramped = peak_current_model("buck", 24, 15.0, 47e-6, 100e-6, 5.0, 100e3, 0.5, se=4e4)
+    more = peak_current_model("buck", 24, 15.0, 47e-6, 100e-6, 5.0, 100e3, 0.5, se=2e5)
+    assert ramped.subharmonic_stable and more.qp < ramped.qp < 20       # more ramp, lower Q
+    esr = peak_current_model("buck", 24, 8.0, 47e-6, 100e-6, 5.0, 100e3, 0.5, se=2e4, rc=0.05)
+    assert len(esr.gvc.num) == 2
+    with pytest.raises(ValueError):
+        peak_current_model("sepic", 24, 8.0, 47e-6, 100e-6, 5.0, 100e3, 0.5)
+    with pytest.raises(ValueError):
+        pe.PeakCurrentMode("g", "il", "vc", fclk=0.0)
+    nl = parse("V1 in 0 24\nR1 in 0 1\nB1 PCM g il vc fclk=100k ri=0.5 se=2e4\n.tran 1u 2u\n")
+    assert any(type(b).__name__ == "PeakCurrentMode" for b in nl.circuit.blocks)

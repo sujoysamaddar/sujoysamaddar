@@ -384,6 +384,96 @@ def dcm_model(topology, vin, vout, L, C, R, fsw, rc=0.0):
     return DCMModel(topology, vin, vout, d, k, k_crit, gvd, gvg, wp / (2 * math.pi))
 
 
+# ------------------------------------------------------------------------------------ peak current mode
+@dataclass
+class PeakCurrentModel:
+    topology: str
+    vin: float
+    vout: float
+    duty: float
+    gvc: TF                     # control voltage -> output voltage
+    gvg: TF                     # input voltage -> output voltage
+    dc_gain: float
+    pole_hz: float
+    rhp_zero_hz: float
+    sample_hz: float            # sampled-data double pole (fsw / 2)
+    qp: float                   # its quality factor
+    subharmonic_stable: bool
+
+    def to_text(self):
+        z = f", RHP zero {self.rhp_zero_hz:.0f} Hz" if self.rhp_zero_hz else ""
+        return (f"{self.topology} peak current mode: D = {self.duty:.3f}, Gvc(0) = {self.dc_gain:.3f}, pole {self.pole_hz:.0f} Hz{z}, "
+                f"sampling double pole at {self.sample_hz:.0f} Hz with Q = {self.qp:.2f}"
+                + ("" if self.subharmonic_stable else "  -> SUBHARMONIC INSTABILITY: add slope compensation"))
+
+
+def peak_current_model(topology, vin, vout, L, C, R, fsw, ri, se=0.0, rc=0.0, sampled=True):
+    """Small-signal model of peak-current-mode control (CCM) for a buck, boost or buck-boost converter.
+
+    ``ri`` is the current-sense gain (V/A) and ``se`` the compensating ramp slope in V/s at the comparator (se / ri is the
+    equivalent current slope in A/s).  The inductor becomes a controlled current source,
+
+        <iL> = vc / ri  -  (se / ri) D T  -  Sn D T / 2 ... (peak-to-average correction),   D = D(vo, vg),
+
+    linearised numerically about the operating point, which gives the DC gain, the single output pole and the line gain.
+    The boost and buck-boost add the right-half-plane zero  R D'^2 / L  (divided by D for the buck-boost); the buck adds the
+    ESR zero.  With ``sampled=True`` the Ridley sampled-data correction 1 / (1 + s/(wn Qp) + s^2/wn^2), wn = pi fsw,
+    Qp = 1 / (pi (mc D' - 1/2)), mc = 1 + Se / Sn, multiplies the response; Qp > 0 needs mc D' > 1/2 to be finite, and
+    ``subharmonic_stable`` is False when D' mc < 1/2 (duty above 50 % without enough ramp).
+    """
+    if topology not in TOPOLOGIES:
+        raise ValueError(f"peak-current models exist for {', '.join(TOPOLOGIES)}")
+    T = 1.0 / fsw
+    sep = se / ri                                           # compensating ramp as a current slope, A/s
+
+    def duty(vo, vg):
+        return duty_ideal(topology, vg, vo)
+
+    def sn_of(vo, vg):
+        return (vg - vo) / L if topology == "buck" else vg / L
+
+    def iout(vc, vg, vo):
+        d = duty(vo, vg)
+        sn = sn_of(vo, vg)
+        il = vc / ri - sep * d * T - sn * d * T / 2.0
+        return il if topology == "buck" else il * (1.0 - d)
+
+    d0 = duty(vout, vin)
+    vc0 = ri * (vout / R / (1.0 if topology == "buck" else (1.0 - d0)) + sep * d0 * T + sn_of(vout, vin) * d0 * T / 2.0)
+    e = 1e-6
+    di_dvc = (iout(vc0 + e, vin, vout) - iout(vc0 - e, vin, vout)) / (2 * e)
+    di_dvg = (iout(vc0, vin + e * vin, vout) - iout(vc0, vin - e * vin, vout)) / (2 * e * vin)
+    di_dvo = (iout(vc0, vin, vout + e * vout) - iout(vc0, vin, vout - e * vout)) / (2 * e * vout)
+    g_load = 1.0 / R - di_dvo                               # net conductance seen by the output capacitor
+    if g_load <= 0:
+        raise ValueError("the output is unstable in this operating point (negative effective damping)")
+    k = 1.0 / g_load
+    wp = g_load / C
+    num_c, num_g = [di_dvc * k], [di_dvg * k]
+    den = [1.0 / wp, 1.0]
+    zeros = [rc * C] if rc > 0 and topology == "buck" else []
+    for zc in zeros:
+        num_c = [num_c[0] * zc, num_c[0]]
+        num_g = [num_g[0] * zc, num_g[0]]
+    wz = None
+    if topology != "buck":
+        dp = 1.0 - d0
+        wz = R * dp * dp / L / (d0 if topology == "buckboost" else 1.0)
+        num_c = list(np.polymul(num_c, [-1.0 / wz, 1.0]))
+    sn, mc = sn_of(vout, vin), 1.0
+    mc = 1.0 + sep / sn
+    dprime = 1.0 - d0
+    margin = mc * dprime - 0.5
+    qp = 1.0 / (math.pi * margin) if margin > 0 else math.inf
+    wn = math.pi * fsw
+    if sampled and math.isfinite(qp):
+        h_den = [1.0 / wn ** 2, 1.0 / (wn * qp), 1.0]
+        den = list(np.polymul(den, h_den))
+    gvc, gvg = TF(num_c, den), TF(num_g, den)
+    return PeakCurrentModel(topology, vin, vout, d0, gvc, gvg, float(di_dvc * k), wp / (2 * math.pi),
+                            None if wz is None else wz / (2 * math.pi), wn / (2 * math.pi), qp, margin > 0)
+
+
 # ------------------------------------------------------------------------------------ loop analysis
 def margins(loop, fmin=1.0, fmax=1e6, n=4000):
     """Crossover frequency (first 0 dB crossing going down), phase margin and the gain margin of a loop gain: returns a dict (fc, pm, f180, gm_db);

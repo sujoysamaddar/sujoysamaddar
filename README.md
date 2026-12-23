@@ -798,7 +798,7 @@ vendor's current documentation before relying on a row.
 | Solar, EV, optoelectronics, power-system studies | separate | no | separate | no | no | no | built in |
 | Cost | licence | licence | licence | free / licence | licence | hardware | free, open source |
 
-Still behind the commercial tools: no peak-current-mode models yet, no real-time / hardware-in-the-loop target, no 3-D FEM magnetics, no FMU export,
+Still behind the commercial tools: no real-time / hardware-in-the-loop target, no 3-D FEM magnetics, no FMU export,
 no vendor-signed device models (the built-in library holds *generic* parts per technology class), and fixed-step
 solving only. The sections below describe the new pieces.
 
@@ -972,6 +972,22 @@ working. A buck converter at 2 us steps (5 steps per switching period) reproduce
 of the 10 ns reference where the fixed grid returns 9.7 V against 12.1 V. Costs extra matrix factorisations per
 switching event; off by default, and with it off the results are bit-identical to before. PWM edges hidden behind a
 `DEADTIME` or logic block stay on the step grid.
+
+### Peak-current-mode control
+
+```python
+from openpe.smallsignal import peak_current_model
+m = peak_current_model("buck", vin=24, vout=10, L=47e-6, C=100e-6, R=5.0, fsw=100e3, ri=0.5, se=2e4)
+print(m.to_text()); m.gvc, m.gvg          # control-to-output and line-to-output transfer functions
+```
+
+Buck, boost and buck-boost in CCM. The `PeakCurrentMode` block (netlist `B1 PCM gate il vc fclk=100k ri=0.5 se=2e4`) is the
+matching clock / comparator / ramp modulator for switch-level simulation. The model linearises the current-source
+behaviour of the inductor (DC gain, output pole, line gain), adds the right-half-plane zero of the boost and buck-boost and the ESR
+zero, and applies the Ridley sampled-data double pole at fsw/2; it reports when the duty is above 50 % without enough
+ramp (subharmonic instability). Checked against simulation: buck DC gain within 1 %, boost within 3 %, and the buck's
+step-response time constant within 5 % (0.2 % in the test run). The sampled-data double pole and the RHP-zero frequency are
+from the literature and are not verified by simulation here.
 
 ## Feature overview
 

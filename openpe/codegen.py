@@ -39,8 +39,9 @@ def _id(s):
     return "".join(ch if ch.isalnum() else "_" for ch in s)
 
 
-def generate_c(circuit, dt, name="ctrl", real="float", outputs=None):
-    """Return ``(c_source, header_source)`` for the circuit's control blocks."""
+def generate_c(circuit, dt, name="ctrl", real="float", outputs=None, return_io=False):
+    """Return ``(c_source, header_source)`` for the circuit's control blocks (``return_io=True`` appends the input and output
+    signal-name lists, in struct order)."""
     blocks = list(circuit.blocks)
     if not blocks:
         raise ValueError("circuit has no control blocks")
@@ -203,6 +204,8 @@ def generate_c(circuit, dt, name="ctrl", real="float", outputs=None):
            "#include <string.h>", f'#include "{nm}.h"', "", f"void {nm}_init({nm}_t *s) {{ memset(s, 0, sizeof *s); }}", "",
            f"void {nm}_step({nm}_t *s, const {nm}_in_t *in, {nm}_out_t *out)", "{"] + body + \
           [f"    out->{_id(x)} = {sig[x]};" for x in outs] + ["}", ""]
+    if return_io:
+        return "\n".join(src), "\n".join(hdr), list(inputs), list(outs)
     return "\n".join(src), "\n".join(hdr)
 
 

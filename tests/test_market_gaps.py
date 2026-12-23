@@ -1,6 +1,7 @@
 """Gap-closing features: SPICE compatibility, steady-state, EMI, induction motor + FOC, device library, C codegen."""
 import math
 import shutil
+import shutil
 import subprocess
 
 import numpy as np
@@ -764,3 +765,239 @@ def test_opf_ac_adds_losses_and_reports_violations():
     assert r.cost > dc.cost
     with pytest.raises(ValueError):
         opf(ps, COSTS, method="nonsense")
+
+
+# ---------------------------------------------------------------- hardware / software in the loop
+from openpe import hil  # noqa: E402
+
+DT_HIL = 1e-6
+
+
+def _hil_plant():
+    c = pe.Circuit("buck hil")
+    c.V("Vin", "in", "0", 48)
+    c.S("Q", "in", "sw", "g")
+    c.D("D", "0", "sw")
+    c.L("L", "sw", "out", 100e-6)
+    c.C("C", "out", "0", 100e-6)
+    c.R("R", "out", "0", 6.0)
+    c.add(pe.External("duty"), pe.PWM("g", "duty", 100e3))
+    return c
+
+
+def _hil_control():
+    ctl = pe.Circuit("ctl")
+    ctl.add(pe.VoltageSensor("vo", "out"), pe.Constant("vref", 12.0), pe.Sum("e", ["vref", "vo"], "+-"),
+            pe.PI("duty", "e", kp=0.02, ki=60, lo=0, hi=0.9), pe.PWM("gate", "duty", 100e3))
+    return ctl
+
+
+def test_hil_frame_protocol():
+    f = hil.pack(7, [1.5, -2.0, 3.25])
+    assert hil.unpack(f) == (7, [1.5, -2.0, 3.25])
+    for bad in (f[:-1], b"\x00" + f[1:], f[:5] + b"\x7f" + f[6:], b"", f + b"x"):
+        with pytest.raises(ValueError):
+            hil.unpack(bad)
+    assert hil.crc16(b"123456789") == 0x29B1                                   # CRC-16/CCITT-FALSE check value
+
+
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="needs a C compiler")
+def test_hil_c_controller_closes_the_loop_and_matches_offline_blocks():
+    cc = hil.CController.from_circuit(_hil_control(), DT_HIL, outputs=["duty"])
+    assert cc.in_names == ["vo"] and cc.out_names == ["duty"]
+    r = hil.HILRunner(_hil_plant(), DT_HIL, ["V(out)"], ["duty"], cc, adaptive=True).run(8e-3)
+    assert r.last(0.4e-3)["V(out)"].mean() == pytest.approx(12.0, abs=0.05)
+    assert r.meta["hil"].steps == 8000 and r.meta["hil"].overruns == 0
+    # the same controller built from blocks inside the plant circuit gives the same waveform
+    off = _hil_plant()
+    off.blocks = [b for b in off.blocks if not isinstance(b, pe.External)]
+    off.add(pe.VoltageSensor("vo", "out"), pe.Constant("vref", 12.0), pe.Sum("e", ["vref", "vo"], "+-"),
+            pe.PI("duty", "e", kp=0.02, ki=60, lo=0, hi=0.9))
+    ref = off.simulate(DT_HIL, 8e-3, adaptive=True)
+    assert np.max(np.abs(ref["V(out)"] - r["V(out)"])) < 1e-6
+
+
+def test_hil_python_controller_and_realtime_pacing():
+    ctrl = hil.PythonController(lambda t, s: [min(0.9, max(0.0, 0.25 + 0.05 * (12.0 - s[0])))])
+    runner = hil.HILRunner(_hil_plant(), 20e-6, ["V(out)"], ["duty"], ctrl)
+    t0 = __import__("time").perf_counter()
+    r = runner.run(10e-3, realtime=True)
+    wall = __import__("time").perf_counter() - t0
+    assert wall >= 0.0095 and r.meta["hil"].steps == 500                       # paced to the wall clock
+    assert 5.0 < r.last(1e-3)["V(out)"].mean() < 20.0
+    with pytest.raises(ValueError):
+        hil.HILRunner(_hil_plant(), 20e-6, ["V(out)"], ["duty"], hil.PythonController(lambda t, s: [0.1, 0.2])).run(1e-4)
+
+
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="needs a C compiler")
+def test_hil_over_udp_with_emulated_device():
+    cc = hil.CController.from_circuit(_hil_control(), 2e-6, outputs=["duty"])
+    dev = hil.UDPDevice(cc).start()
+    try:
+        link = hil.LinkController(hil.UDPLink("127.0.0.1", dev.port, timeout=1.0))
+        r = hil.HILRunner(_hil_plant(), 2e-6, ["V(out)"], ["duty"], link, adaptive=True).run(10e-3)
+        assert dev.frames >= 5000 and dev.bad_frames == 0 and link.lost == 0
+        assert r.last(0.3e-3)["V(out)"].mean() == pytest.approx(12.0, abs=0.3)
+    finally:
+        dev.stop()
+
+
+def test_hil_link_errors_and_serial_without_pyserial():
+    dev = hil.UDPDevice(hil.PythonController(lambda t, s: [0.0])).start()
+    dev.stop()                                                                 # nothing answers any more
+    lc = hil.LinkController(hil.UDPLink("127.0.0.1", dev.port, timeout=0.05), retries=1)
+    with pytest.raises(TimeoutError):
+        lc.exchange(0.0, [1.0])
+    assert lc.lost == 2
+    try:
+        import serial  # noqa: F401
+    except ImportError:
+        with pytest.raises(ImportError):
+            hil.SerialLink("/dev/null")
+
+
+def test_external_block_netlist_letter():
+    nl = parse("V1 a 0 1\nR1 a 0 1\nB1 EXT duty\n.tran 1u 3u\n")
+    assert any(type(b).__name__ == "External" for b in nl.circuit.blocks)
+
+
+# ---------------------------------------------------------------- FMI 2.0 co-simulation export / import
+import xml.etree.ElementTree as ET  # noqa: E402
+import zipfile  # noqa: E402
+
+from openpe import fmu  # noqa: E402
+
+
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="needs a C compiler")
+def test_fmu_export_structure_roundtrip_and_errors(tmp_path):
+    path = str(tmp_path / "c.fmu")
+    fmu.export_fmu(_hil_control(), 1e-6, path, name="BuckCtl", outputs=["duty"])
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        assert "modelDescription.xml" in names and "sources/fmi2_wrapper.c" in names and any(n.startswith("binaries/") for n in names)
+        root = ET.fromstring(z.read("modelDescription.xml"))
+    assert root.get("fmiVersion") == "2.0" and root.find("CoSimulation").get("modelIdentifier") == "BuckCtl"
+    sv = {v.get("name"): v for v in root.find("ModelVariables")}
+    assert sv["vo"].get("causality") == "input" and sv["duty"].get("causality") == "output"
+    assert root.find("ModelStructure/Outputs/Unknown").get("index") == "2"
+    # lock-step against the Python blocks
+    f = fmu.FMU.load(path).instantiate()
+    assert f.lib.fmi2GetVersion() == b"2.0"
+
+    class Ctx:
+        dt, t = 1e-6, 0.0
+    blk = {b.outputs[0]: b for b in _hil_control().blocks}
+    for b in blk.values():
+        b.init(Ctx)
+    for k in range(200):
+        vo = 6.0 + 0.03 * k
+        f.set_real(["vo"], [vo])
+        f.do_step(1e-6)
+        e = blk["e"].step([12.0, vo], Ctx)
+        assert f.get_real(["duty"])[0] == pytest.approx(blk["duty"].step([e], Ctx), abs=1e-12)
+    with pytest.raises(RuntimeError):
+        f.do_step(1.5e-6)                                   # not a whole number of controller periods
+    f.close()
+
+
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="needs a C compiler")
+def test_fmu_block_closes_the_loop_and_rejects_bad_files(tmp_path):
+    path = str(tmp_path / "c.fmu")
+    fmu.export_fmu(_hil_control(), 1e-6, path, name="BuckCtl", outputs=["duty"])
+    plant = _hil_plant()
+    plant.blocks = [b for b in plant.blocks if not isinstance(b, pe.External)]
+    plant.add(pe.VoltageSensor("vo", "out"), fmu.FMUBlock(["duty"], ["vo"], path))
+    r = plant.simulate(1e-6, 8e-3, adaptive=True)
+    assert r.last(0.4e-3)["V(out)"].mean() == pytest.approx(12.0, abs=0.1)
+    bad = fmu.FMUBlock(["duty", "extra"], ["vo"], path)
+    c = pe.Circuit("x")
+    c.V("V", "a", "0", 1)
+    c.R("R", "a", "0", 1)
+    c.add(pe.VoltageSensor("vo", "a"), bad)
+    with pytest.raises(ValueError):
+        c.simulate(1e-6, 2e-6)
+    evil = str(tmp_path / "evil.fmu")
+    with zipfile.ZipFile(evil, "w") as z:
+        z.writestr("../escape.txt", "x")
+        z.writestr("modelDescription.xml", "<fmiModelDescription/>")
+    with pytest.raises(ValueError):
+        fmu.FMU.load(evil)
+    src_only = str(tmp_path / "s.fmu")
+    fmu.export_fmu(_hil_control(), 1e-6, src_only, name="S", outputs=["duty"], compile_binary=False)
+    with pytest.raises(FileNotFoundError):
+        fmu.FMU.load(src_only)
+
+
+# ---------------------------------------------------------------- 2-D magnetostatic field solver
+from openpe import fem  # noqa: E402
+
+
+def _closed_ring(mu_r=2000.0, n=(140, 140)):
+    """Square ring core (20 mm limbs) with a 50-turn winding on the left limb: conductors outside (+) and inside (-) the limb."""
+    g = fem.Geometry(0.10, 0.10, n[0], n[1], depth=0.02)
+    g.add_rect("core", 0.02, 0.02, 0.08, 0.08, mu_r=mu_r)
+    g.add_rect("window", 0.04, 0.04, 0.06, 0.06)                           # air window
+    g.add_rect("coil_out", 0.004, 0.03, 0.0195, 0.07, turns=50, sign=+1.0, coil="N")
+    g.add_rect("coil_in", 0.0405, 0.03, 0.0595, 0.07, turns=50, sign=-1.0, coil="N")
+    return g
+
+
+def test_fem_gapped_core_includes_fringing_and_converges():
+    kw = dict(center_leg=0.02, window_w=0.02, window_h=0.03, yoke=0.01, gap=4e-3, depth=0.02, turns=40, mu_r=2000)
+    est = fem.gap_inductance_estimate(0.02, 0.02, 4e-3, 40, 0.2, 2000)
+    vals = []
+    for n in ((160, 120), (240, 180)):
+        sol = fem.ee_core_inductor(n=n, **kw).solve(current=2.0, solver="cg")
+        vals.append(sol.inductance)
+        assert sol.inductance == pytest.approx(sol.inductance_energy, rel=1e-6)      # energy and flux-linkage routes agree
+    assert 1.3 * est < vals[1] < 1.9 * est                                          # fringing raises L (about 1.5x for g/w = 0.2)
+    assert vals[0] == pytest.approx(vals[1], rel=0.08)                              # grid convergence
+    with pytest.warns(UserWarning):
+        fem.ee_core_inductor(n=(40, 30), **dict(kw, gap=1e-3))
+
+
+def test_fem_closed_core_matches_mean_path_formula_and_scales():
+    sol = _closed_ring().solve(current=1.0, solver="cg")
+    l_mean, area = 4 * 0.04, 0.02 * 0.02          # centreline of the 20 mm limbs is a 40 mm square
+    est = fem.MU0 * 2000 * 50 ** 2 * area / l_mean
+    assert sol.inductance == pytest.approx(est, rel=0.35)                            # corner and leakage effects at 2-D accuracy
+    two = _closed_ring().solve(current=2.0, solver="cg")
+    assert two.inductance == pytest.approx(sol.inductance, rel=1e-6)               # linear: L independent of current
+    assert two.b_max("core") == pytest.approx(2 * sol.b_max("core"), rel=1e-5)
+    hi = _closed_ring(mu_r=20000).solve(current=1.0, solver="cg")
+    assert hi.inductance > 1.5 * sol.inductance                                      # more permeable core, more inductance
+
+
+def test_fem_saturation_lowers_inductance(tmp_path):
+    bh = [(0.5, 100.0), (1.0, 300.0), (1.4, 1500.0), (1.7, 8000.0), (2.0, 40000.0)]     # a silicon-steel-like curve
+    kw = dict(center_leg=0.02, window_w=0.02, window_h=0.03, yoke=0.01, gap=2e-3, depth=0.02, turns=60, bh=bh, n=(160, 120))
+    g = fem.ee_core_inductor(**kw)
+    rows = g.solve(current=0.5, solver="cg").saturation_curve([0.5, 5.0, 40.0], solver="cg")
+    assert rows[0][1] > rows[1][1] > rows[2][1] and rows[2][2] > rows[0][2]
+    vtk = fem.ee_core_inductor(**kw).solve(current=1.0, solver="cg").to_vtk(str(tmp_path / "f.vtk"))
+    head = open(vtk).read(400)
+    assert "DATASET STRUCTURED_POINTS" in head and "DIMENSIONS 160 120 1" in head
+    fig = fem.ee_core_inductor(**kw).solve(current=1.0, solver="cg").plot(str(tmp_path / "f.png"))
+    assert (tmp_path / "f.png").stat().st_size > 5000 and fig is not None
+
+
+def test_fem_scipy_backend_matches_cg_when_available():
+    try:
+        import scipy.sparse  # noqa: F401
+    except ImportError:
+        pytest.skip("SciPy not installed")
+    kw = dict(center_leg=0.02, window_w=0.02, window_h=0.03, yoke=0.01, gap=4e-3, depth=0.02, turns=40, mu_r=2000, n=(120, 90))
+    a = fem.ee_core_inductor(**kw).solve(current=2.0, solver="cg").inductance
+    b = fem.ee_core_inductor(**kw).solve(current=2.0, solver="scipy").inductance
+    assert a == pytest.approx(b, rel=1e-4)
+
+
+def test_fem_input_validation():
+    with pytest.raises(ValueError):
+        fem.Geometry(0.1, 0.1, 4, 4)
+    g = fem.Geometry(0.1, 0.1, 40, 40)
+    with pytest.raises(ValueError):
+        g.add_rect("x", 0.0, 0.0, 0.2, 0.05)
+    g.add_rect("tiny", 0.0501, 0.0501, 0.0502, 0.0502, mu_r=100)
+    with pytest.raises(ValueError):
+        g.solve()

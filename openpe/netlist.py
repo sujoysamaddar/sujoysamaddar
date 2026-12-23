@@ -122,6 +122,7 @@ BLOCK_TYPES = {
     "SOGI": (ctl.SOGI, 2, 1),
     "QUANT": (ctl.Quantizer, 1, 1),
     "PCM": (ctl.PeakCurrentMode, 1, 2),
+    "EXT": (ctl.External, 1, 0),
     "ABC2DQ": (ctl.ABCtoDQ, 2, 4),
     "DQ2ABC": (ctl.DQtoABC, 3, 3),
     "AVERAGE": (ctl.MovingAverage, 1, 1),

@@ -35,6 +35,7 @@ class _Ctx:
         self.dt = sim.dt
         self.method = sim.method
         self.signals = {}
+        self.ext = {}                       # values written by an external controller (see External blocks, hil.py)
         self.x = None
         self._probes = {}
         self.source_scale = 1.0
@@ -69,6 +70,7 @@ class Simulator:
             raise ValueError("initial must be 'ic' (initial conditions) or 'op' (DC operating point)")
         self.initial = initial
         self.adaptive, self.event_tol, self.min_seg = bool(adaptive), float(event_tol), float(min_seg)
+        self.hook = None                       # callable(ctx, step) run every step before the control blocks (hardware / software in the loop)
         self.nr_max, self.reltol = nr_max, reltol
         self.vntol, self.abstol = vntol, abstol
         self._compile()
@@ -660,6 +662,8 @@ class Simulator:
         ctx.x = x
         self._x_guess = x
         ctx._probes = self._collect_probes(x)
+        if self.hook is not None:
+            self.hook(ctx, 0)
         self._eval_control(ctx)
 
         n_steps = int(round(self.t_end / self.dt))
@@ -702,6 +706,8 @@ class Simulator:
                 prev_key = self._advance(ctx, self.dt, t1, method, prev_key)
             ctx.dt, ctx.t = self.dt, t1
             ctx._probes = self._collect_probes(ctx.x)
+            if self.hook is not None:
+                self.hook(ctx, n)
             self._eval_control(ctx)
 
             if ctx.t >= self.t_record_start - 1e-15 and n % self.record_every == 0:

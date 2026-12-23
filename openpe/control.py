@@ -393,6 +393,17 @@ class PWM(Block):
         return sorted(out)
 
 
+class External(Block):
+    """Signal written by an external controller (hardware or software in the loop, see :mod:`openpe.hil`); ``ic`` until the first value arrives."""
+
+    def __init__(self, out, name=None, ic=0.0):
+        super().__init__(out)
+        self.key, self.ic = name or out, float(ic)
+
+    def step(self, u, ctx):
+        return ctx.ext.get(self.key, self.ic)
+
+
 class PeakCurrentMode(Block):
     """Peak-current-mode modulator: a clock sets the gate, and it resets when the sensed current plus the compensating ramp reaches
     the control voltage,  ri * i + se * (t - t_clock) >= vc.

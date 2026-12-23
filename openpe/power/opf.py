@@ -116,17 +116,14 @@ def _dispatch_once(ps, units, demand_mw, bus_demand, H, brs, idx, tol):
     P = np.diag([2.0 * u["c"] for u in units]) + 1e-9 * np.eye(ng)
     q = np.array([u["b"] for u in units], float)
     rows, lo, hi, tags = [np.ones(ng)], [demand_mw], [demand_mw], ["balance"]
-    pd = bus_demand / ps.base_mva                                         # pu
     for k, br in enumerate(brs):
         if br.rating_mva:
-            gcol = np.array([H[k, idx[u["bus"]]] for u in units]) / ps.base_mva * 1.0
-            # flow_pu = sum_g H[k, bus_g] * Pg_pu - H[k] @ pd ; flow_MVA = flow_pu * base
+            # flow (MVA) = sum_g H[k, bus_g] * Pg - H[k] @ Pd, with H the per-unit PTDF
             rows.append(np.array([H[k, idx[u["bus"]]] for u in units]))
             off = float(H[k] @ bus_demand)
             lo.append(-br.rating_mva + off)
             hi.append(br.rating_mva + off)
             tags.append(br.name)
-            del gcol
     for g, u in enumerate(units):
         e = np.zeros(ng)
         e[g] = 1.0
@@ -171,7 +168,6 @@ def opf(ps, costs=None, method="dc", limits=None, utility_cost=(0.0, 60.0, 0.0),
         if g.in_service and g.inverter_based:
             fixed[idx[g.bus]] += g.p_mw
     net_d = bus_d - fixed
-    demand = float(net_d.sum())
     losses, ac, it_ac = 0.0, None, 0
     scale = 1.0
     for it_ac in range(1, (max_ac_iter if method == "ac" else 1) + 1):

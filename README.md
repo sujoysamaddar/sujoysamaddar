@@ -799,9 +799,9 @@ vendor's current documentation before relying on a row.
 | Solar, EV, optoelectronics, power-system studies | separate | no | separate | no | no | no | built in |
 | Cost | licence | licence | licence | free / licence | licence | hardware | free, open source |
 
-Still behind the commercial tools: no real-time / hardware-in-the-loop target, no 3-D FEM magnetics, no FMU export,
-no vendor-signed device models (the built-in library holds *generic* parts per technology class), and fixed-step
-solving only. The sections below describe the new pieces.
+Still behind the commercial tools: no hard real-time target (HIL works through a software-paced link or lock-step), no 3-D FEM magnetics
+(a 2-D solver is included), no plant FMU export (controller FMUs only), and no vendor-signed device models (the built-in library holds *generic*
+parts per technology class; vendor files are read from the user's own copy). Step sizes are fixed, with optional event location. The sections below describe the new pieces.
 
 ### SPICE compatibility
 
@@ -1027,6 +1027,52 @@ connections, phase shifts, single-phase laterals or neutral return (see the modu
 locational marginal prices from the multipliers, and the unit marginal costs equal the LMP at their buses in the tests.
 `method="ac"` is a DC optimum plus AC loss compensation and a voltage / loading check, **not** a full AC-OPF (no voltage or reactive-power
 optimisation). Both are available in `.psys` files (`analysis unbalanced`, `analysis opf method=ac`).
+
+### Hardware-in-the-loop and software-in-the-loop (`openpe.hil`)
+
+```python
+plant = pe.Circuit(...)                   # power stage; the controller's outputs enter through  pe.External("duty")  blocks
+ctl = pe.Circuit(...)                     # the control schematic (sensor blocks = inputs)
+cc = hil.CController.from_circuit(ctl, dt, outputs=["duty"])        # generated C, compiled with gcc, called through ctypes (SIL)
+res = hil.HILRunner(plant, dt, sensors=["V(out)"], actuators=["duty"], controller=cc, adaptive=True).run(8e-3)
+
+# the same loop against a board: swap the controller for a link
+dev = hil.LinkController(hil.UDPLink("192.168.1.50", 9000))          # or hil.SerialLink("/dev/ttyUSB0", 921600)  (needs pyserial)
+hil.HILRunner(plant, dt, ["V(out)"], ["duty"], dev).run(1.0, realtime=True)     # paced on the wall clock; res.meta["hil"] counts overruns
+```
+
+Software mode (a Python function or the compiled generated C) and hardware mode (frames over UDP or serial) share one code path, and
+the plant sees the controller's output with the same one-step delay as any control block. In the tests the compiled-C
+controller reproduces the in-circuit blocks' waveform to 1e-6, and the UDP path is exercised end to end against `hil.UDPDevice`,
+an emulated target (also the template for firmware: frame = `0xA55A | seq | n | n x float32 | CRC-16`).
+**Not verified:** a physical board or serial adapter, and hard real-time behaviour: a general-purpose OS loop shows about a millisecond of
+jitter, so use `realtime=False` (lock-step) for small steps and `realtime=True` only for slow plants or as a pacing aid.
+
+### FMI 2.0 Co-Simulation export and import (`openpe.fmu`)
+
+```python
+fmu.export_fmu(ctl, dt=50e-6, path="buck_ctl.fmu", name="BuckCtl", outputs=["duty"])    # PLECS / Simulink / FMPy / Dymola ...
+plant.add(pe.VoltageSensor("vo", "out"), fmu.FMUBlock(["duty"], ["vo"], "buck_ctl.fmu"))     # run any CS FMU as a control block
+```
+
+The export compiles the generated controller plus a hand-written FMI 2.0 interface for the platform you are on and ships the C sources, so
+other platforms can be rebuilt (`gcc -shared -fPIC -I. *.c -lm`). Round trip tested: the FMU matches the Python blocks to 1e-12 in lock step.
+**Not provided:** exporting a *plant* as an FMU (it would have to embed the Python runtime), Model Exchange and FMI 3.0.
+Run an exported file through your tool chain's FMI compliance checker before relying on it.
+
+### 2-D magnetic field solver (`openpe.fem`)
+
+```python
+g = fem.ee_core_inductor(center_leg=0.02, window_w=0.02, window_h=0.03, yoke=0.01, gap=4e-3, depth=0.02, turns=40, mu_r=2000, n=(240, 180))
+sol = g.solve(current=2.0)                       # solver="cg" (numpy only) | "scipy" (sparse direct, faster) | "auto"
+sol.inductance, sol.b_max("core"), sol.flux_linkage(); sol.to_vtk("field.vtk"); sol.plot("field.png")
+```
+
+A planar finite-volume magnetostatic solver with materials by rectangle, constant permeability or a B-H curve (Picard iteration),
+windings by turns and current, and fringing included. The gapped EE core lands 1.6x above the textbook no-fringing formula, as
+the fringing factor predicts, converges within 8 % between grids, and a closed ring is within 25 % of the mean-path formula. It is a 2-D
+estimate: no eddy currents, no 3-D leakage, no losses (see `magnetics.py` for those), and uniform grid cells, so keep the gap at least 3 cells wide
+(a warning tells you). It is **not** a replacement for a 3-D FEM package; the VTK export lets you inspect the field in ParaView.
 
 ## Feature overview
 

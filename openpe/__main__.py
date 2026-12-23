@@ -421,7 +421,7 @@ def main(argv=None):
     pw = sub.add_parser("power", help="run power-system studies (load flow, short circuit, arc flash, ...) from a .psys file")
     pw.add_argument("file")
     pw.add_argument("--only", action="append", default=[], metavar="KIND",
-                    help="run only this study (loadflow, shortcircuit, arcflash, motorstart, harmonics, stability); repeatable")
+                    help="run only this study (loadflow, shortcircuit, arcflash, motorstart, harmonics, stability, contingency, pvcurve); repeatable")
     pw.add_argument("--plot", metavar="PNG", help="save the one-line diagram")
     pw.add_argument("--show", action="store_true", help="open the one-line diagram in a window")
     ev = sub.add_parser("ev", help="simulate an EV charging station from a .evs file (chargers, storage, solar, distribution)")
@@ -530,6 +530,7 @@ def main(argv=None):
     cv.add_argument("--bode", metavar="PNG", help="plot the plant, compensator and loop gain (topologies with an averaged model)")
     cv.add_argument("--efficiency", action="store_true", help="estimated efficiency at 10 / 25 / 50 / 75 / 100 % load")
     sub.add_parser("blocks", help="list control block types")
+    sub.add_parser("validate", help="check the solver against closed-form references (exit status 1 if any case is out of tolerance)")
     gui = sub.add_parser("gui", help="start OpenPE Studio, the desktop GUI (default)")
     gui.add_argument("netlist", nargs="?", help="netlist to open")
     ed = sub.add_parser("editor", help="start the drag-and-drop schematic editor in a browser")
@@ -559,6 +560,12 @@ def main(argv=None):
         from .server import serve
         serve(args.host, args.port, open_browser=not args.no_browser)
         return 0
+
+    if args.cmd == "validate":
+        from . import validation
+        rows = validation.run()
+        print(validation.report(rows))
+        return 0 if all(c.passed for c in rows) else 1
 
     if args.cmd == "blocks":
         from .netlist import BLOCK_TYPES
@@ -625,6 +632,11 @@ def main(argv=None):
             if args.plot or args.show:
                 names = [n for n in plot_names if n in r] or [f"V({n})" for n in r.names[:1]]
                 r.plot(*[[n] for n in names], save=f"{stem}_dc.png" if stem else None, show=args.show)
+        elif a[0] == "noise":
+            r = nl.noise()
+            print(f"Noise at V({a[1]}): {r.onoise[0]:.4g} V/rtHz at {r.freq[0]:.4g} Hz, integrated {r.rms():.4g} V rms")
+            top = max(r.contrib, key=lambda n: float((r.contrib[n] ** 2).sum()))
+            print(f"  dominant source: {top}")
         elif a[0] == "ac":
             r = nl.ac()
             outs = [n for n in plot_names if n.startswith("V(")] or [f"V({list(r._node)[-1]})"]

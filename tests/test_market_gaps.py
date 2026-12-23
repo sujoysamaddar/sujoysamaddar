@@ -393,3 +393,86 @@ def test_html_report(tmp_path):
     path = r.save(str(tmp_path / "r.html"))
     txt = open(path, encoding="utf-8").read()
     assert "data:image/png;base64," in txt and "Vout (mean)" in txt and "&lt;world&gt;" in txt and "R1" in txt
+
+
+# ---------------------------------------------------------------- third round: validation, noise, contingency, PV curve
+from openpe import validation  # noqa: E402
+from openpe.power import PowerSystem, contingency, pv_curve  # noqa: E402
+
+
+def test_validation_suite_all_within_tolerance():
+    rows = validation.run()
+    bad = [validation.format_row(c) for c in rows if not c.passed]
+    assert not bad, "\n".join(bad)
+    assert len(rows) >= 15
+
+
+def test_validation_reports_failures_not_exceptions(monkeypatch):
+    def boom():
+        raise RuntimeError("x")
+    monkeypatch.setattr(validation, "CASES", (boom,))
+    rows = validation.run()
+    assert not rows[0].passed and "ERROR" in rows[0].note and "0/1" in validation.report(rows)
+
+
+def test_noise_analysis_kt_over_c_and_dominant_source():
+    c = pe.Circuit("n")
+    c.V("V1", "in", "0", 0.0, ac=1.0)
+    c.R("R1", "in", "out", 10e3)
+    c.C("C1", "out", "0", 1e-9)
+    n = c.noise("out", np.logspace(1, 8, 400), source="V1", temp=27.0)
+    kt = 1.380649e-23 * 300.15
+    assert n.onoise[0] == pytest.approx(math.sqrt(4 * kt * 10e3), rel=1e-4)
+    assert n.rms() == pytest.approx(math.sqrt(kt / 1e-9), rel=0.01)            # the kT/C result, independent of R
+    assert n.dominant(100.0) == "R1" and n.inoise[0] == pytest.approx(math.sqrt(4 * kt * 10e3), rel=1e-3)
+    with pytest.raises(ValueError):
+        n2 = c.noise("out", [100.0])
+        n2.inoise
+
+
+def test_noise_netlist_directive_and_shot_noise():
+    nl = parse("V1 in 0 5 ac 1\nR1 in a 1k\nD1 a 0 is=1e-14 n=1\n.noise V(a) dec 5 10 100k source=V1\n")
+    r = nl.noise()
+    assert r.freq[0] == 10 and r.onoise[0] > 0 and "D1" in r.contrib and "R1" in r.contrib
+
+
+def _grid():
+    ps = PowerSystem("t", 100.0, 60.0)
+    ps.add_bus("S", 110, "slack")
+    ps.add_bus("A", 110)
+    ps.add_bus("B", 110)
+    ps.add_utility("U", "S", 5000)
+    ps.add_line("L1", "S", "A", 0.01, 0.06, rating_mva=200)
+    ps.add_line("L2", "S", "A", 0.01, 0.06, rating_mva=200)
+    ps.add_line("L3", "A", "B", 0.02, 0.08, rating_mva=200)
+    ps.add_load("LD", "B", 30, pf=0.95)
+    return ps
+
+
+def test_contingency_flags_radial_and_overload():
+    rep = contingency(_grid())
+    assert rep.base_ok
+    names = {(o.kind, o.name): o for o in rep.outages}
+    assert not names[("branch", "L3")].converged                                   # B islanded
+    assert names[("branch", "L1")].secure and names[("branch", "L2")].secure         # parallel lines carry it
+    weak = _grid()
+    weak.branches["L1"].rating_mva = 40.0
+    weak.branches["L2"].rating_mva = 40.0
+    rep2 = contingency(weak, load_limit=60.0)
+    assert any(o.overloads for o in rep2.outages if o.name in ("L1", "L2"))
+    assert "NO SOLUTION" in rep.to_text() and rep.worst(1)[0].name == "L3"
+
+
+def test_pv_curve_collapse_and_margin():
+    ps = _grid()
+    pv = pv_curve(ps, step=0.5)
+    assert pv.max_loading > 3.0 and pv.margin_pct == pytest.approx(100 * (pv.max_loading - 1))
+    assert pv.critical_bus == "B" and pv.v["B"][-1] < pv.v["B"][0]
+    # a stiffer source gives more margin
+    stiff = _grid()
+    stiff.utilities["U"].mva_sc = 50000
+    assert pv_curve(stiff, step=0.5).max_loading > pv.max_loading
+    bad = _grid()
+    bad.loads["LD"].p_mw = 1e5
+    with pytest.raises(Exception):
+        pv_curve(bad)

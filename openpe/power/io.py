@@ -226,6 +226,16 @@ def run_case(case, only=None):
             text.append(f"Transient stability: fault at {f.bus}, cleared at {f.t_clear:g} s -> "
                         f"{'STABLE' if run.stable else 'UNSTABLE'} (max relative angle {run.max_angle_deg:.1f} deg); "
                         f"critical clearing time {cct:.3f} s")
+        elif kind == "contingency":
+            from .contingency import contingency
+            r = contingency(ps, vlo=num("vmin", 0.95), vhi=num("vmax", 1.05), load_limit=num("loading", 100.0))
+            results["contingency"] = r
+            text.append(r.to_text())
+        elif kind == "pvcurve":
+            from .contingency import pv_curve
+            r = pv_curve(ps, step=num("step", 0.1))
+            results["pvcurve"] = r
+            text.append(r.to_text())
         else:
             raise PowerSystemError(f"unknown analysis {kind!r}")
         text.append("")

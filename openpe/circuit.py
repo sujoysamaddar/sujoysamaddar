@@ -221,5 +221,10 @@ class Circuit:
         from .simulator import Simulator
         return Simulator(self, 1e-6, 0.0, **kw).ac_analysis(freqs, source)
 
+    def noise(self, out, freqs, ref="0", temp=27.0, source=None, **kw):
+        """Noise analysis (.noise): see :meth:`Simulator.noise_analysis`."""
+        from .simulator import Simulator
+        return Simulator(self, 1e-6, 0.0, **kw).noise_analysis(out, freqs, ref, temp, source)
+
     def __repr__(self):
         return f"Circuit({self.title!r}, {len(self.elements)} elements, {len(self.blocks)} blocks)"

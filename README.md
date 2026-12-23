@@ -432,8 +432,8 @@ parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality con
   device, cable or protective-device libraries with manufacturer data or ampacity tables.
 * Arc flash is the 2002 empirical model only; the 2018 electrode-configuration model is not implemented.
   The ANSI/IEEE C37 breaker-duty multipliers (momentary / interrupting / 30-cycle) and ANSI/IEC rating checks are not.
-* Balanced (positive-sequence) load flow only: no unbalanced load flow, no optimal power flow, no
-  contingency analysis, no voltage-stability or state-estimation tools.
+* Balanced (positive-sequence) load flow only: no unbalanced load flow, no optimal power flow and no state
+  estimation. N-1 contingency analysis and PV-curve voltage stability are available (`contingency.py`).
 * Transient stability uses the classical model: no exciter, governor, PSS or detailed dynamic models.
   Motor acceleration uses one equivalent-circuit model with no deep-bar or saturation effects.
 * No DC systems or battery sizing, no ground-grid design (IEEE 80), no cathodic protection, no
@@ -925,6 +925,38 @@ design-review models, not supplier lifetime data.
 
 `openpe.report.circuit_report(circuit, res, signals=[...], measures={...}, loss=..., emi_result=...)` writes a single
 self-contained HTML file (embedded plots, tables, component list); use `Report` for custom layouts.
+
+### Validation against closed-form references
+
+```
+python -m openpe validate        # 17 cases, exit status 1 if any is out of tolerance
+```
+
+Time constants, damping, rectifier averages (half-wave, bridge, three-phase), CCM buck / boost / buck-boost ratios,
+filter corners, resonance, a Shockley diode bias point, transformer ratio, loss balance, thermal impedance, DC-motor
+speed and a load-flow check, each against its textbook value (all within 3 %, most within 0.1 %). This checks the solver
+against mathematics, not against another simulator: cross-check against LTspice or PLECS for sign-off.
+`openpe.validation.run()` returns the rows for your own reports.
+
+### Noise analysis
+
+```python
+n = circuit.noise("out", np.logspace(1, 7, 200), source="V1")      # or  .noise V(out) dec 20 10 10meg source=V1
+n.onoise, n.inoise, n.rms(), n.contrib, n.dominant(1e3)
+```
+
+Thermal noise of resistors and shot noise of PN diodes through the AC small-signal matrix; an RC network returns the
+textbook kT/C. BJT, MOSFET, op-amp and flicker noise are not modelled.
+
+### Contingency analysis and voltage stability
+
+```python
+from openpe.power import contingency, pv_curve
+print(contingency(ps).to_text())      # N-1: every branch / generator / utility out, voltage and loading violations, islands
+print(pv_curve(ps, step=0.1).to_text())   # nose point, margin to collapse, weakest bus
+```
+
+Also in `.psys` files as `analysis contingency` and `analysis pvcurve`.
 
 ## Feature overview
 

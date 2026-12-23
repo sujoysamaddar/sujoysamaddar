@@ -477,6 +477,60 @@ class Simulator:
             X[n] = np.linalg.solve(Y, rhs)
         return ACResult(self, freqs, X)
 
+    def noise_analysis(self, out, freqs, ref="0", temp=27.0, source=None):
+        """Small-signal noise analysis (.noise) about the DC operating point.
+
+        Noise sources: thermal noise of resistors (4kT/R) and shot noise of PN diodes (2 q |Id|), also of LEDs and
+        photodiodes that expose ``current``.  BJT, MOSFET, op-amp and flicker noise are not modelled.  Each source is a
+        current between its two nodes; the transfer to V(out) - V(ref) comes from the inverse of the AC matrix.
+        Returns :class:`NoiseResult` (output noise density in V/sqrt(Hz), per-source contributions, and the input-referred
+        density when ``source`` names the AC input).
+        """
+        from . import devices as dv
+        K_B, Q = 1.380649e-23, 1.602176634e-19
+        t_k = temp + 273.15
+        ctx = self._prepare()
+        self._operating_point(ctx)
+        ctx.method = "dc"
+        x = ctx.x
+        idx = lambda n: -1 if n in el.GROUND_NAMES else self.node_index[n]      # noqa: E731
+        o, r_ = idx(out), idx(ref)
+        if o < 0 and r_ < 0:
+            raise ValueError("noise output is ground")
+        srcs = []
+        for e in self.elements:
+            if isinstance(e, el.Resistor):
+                srcs.append((e.name, e.idx[0], e.idx[1], 4 * K_B * t_k / e.r))
+            elif isinstance(e, dv.PNDiode):
+                srcs.append((e.name, e.idx[0], e.idx[1], 2 * Q * abs(float(e.current(x)))))
+        freqs = np.asarray(freqs, float)
+        contrib = {n: np.zeros(len(freqs)) for n, *_ in srcs}
+        total = np.zeros(len(freqs))
+        gain = np.zeros(len(freqs))
+        if source is not None:
+            for e in self.elements:
+                if hasattr(e, "ac"):
+                    e.ac = 1.0 if e.name == source else 0.0
+        for k, f in enumerate(freqs):
+            w = 2 * np.pi * f
+            Y = np.zeros((self.size, self.size), complex)
+            rhs = np.zeros(self.size, complex)
+            for e in self.elements:
+                e.stamp_ac(Y, rhs, w, ctx)
+            for i in range(len(self.nodes)):
+                Y[i, i] += self.gmin
+            Yi = np.linalg.inv(Y)
+            row = (Yi[o] if o >= 0 else 0) - (Yi[r_] if r_ >= 0 else 0)
+            for n, a, b, psd in srcs:
+                h = (row[a] if a >= 0 else 0) - (row[b] if b >= 0 else 0)
+                c = abs(h) ** 2 * psd
+                contrib[n][k] = c
+                total[k] += c
+            if source is not None:
+                gain[k] = abs(row @ rhs)
+        return NoiseResult(freqs, np.sqrt(total), {n: np.sqrt(v) for n, v in contrib.items()},
+                           gain if source is not None else None)
+
     def _eval_control(self, ctx):
         sig = ctx.signals
         for b in self.delayed:
@@ -637,6 +691,36 @@ class OPResult:
 
     def __repr__(self):
         return self.table()
+
+
+class NoiseResult:
+    """Output noise density (V/sqrt(Hz)) versus frequency, with the contribution of every noise source."""
+
+    def __init__(self, freq, onoise, contrib, gain=None):
+        self.freq, self.onoise, self.contrib, self.gain = freq, onoise, contrib, gain
+
+    @property
+    def inoise(self):
+        """Input-referred noise density (V/sqrt(Hz)): output noise divided by the gain from the AC source."""
+        if self.gain is None:
+            raise ValueError("pass source= to noise_analysis to get input-referred noise")
+        return self.onoise / np.maximum(self.gain, 1e-300)
+
+    def rms(self, f1=None, f2=None):
+        """Integrated output noise (V rms) between f1 and f2 (default: the whole range)."""
+        f = self.freq
+        m = np.ones(len(f), bool)
+        if f1 is not None:
+            m &= f >= f1
+        if f2 is not None:
+            m &= f <= f2
+        return float(np.sqrt(np.trapezoid(self.onoise[m] ** 2, f[m]) if hasattr(np, "trapezoid")
+                             else np.trapz(self.onoise[m] ** 2, f[m])))
+
+    def dominant(self, f):
+        """Name of the largest contributor at frequency ``f``."""
+        k = int(np.argmin(abs(self.freq - f)))
+        return max(self.contrib, key=lambda n: self.contrib[n][k])
 
 
 class ACResult:

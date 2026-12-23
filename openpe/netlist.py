@@ -155,6 +155,10 @@ class Netlist:
         a = next(a for a in self.analyses if a[0] == "ac")
         return self.circuit.ac(a[1])
 
+    def noise(self):
+        a = next(a for a in self.analyses if a[0] == "noise")
+        return self.circuit.noise(a[1], a[3], ref=a[2], source=a[4])
+
     @property
     def window(self):
         return self.tran.get("_window")
@@ -429,6 +433,13 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                     start, stop, step = (parse_value(v) for v in tok[2:5])
                     nstep = int(round((stop - start) / step))
                     analyses.append(("dc", tok[1], start + step * np.arange(nstep + 1)))
+                elif d == ".noise":
+                    # .noise V(out) [ref] dec 20 10 1meg [source=V1]
+                    tk = [t for t in tok[1:] if "=" not in t]
+                    kwn = dict(t.split("=", 1) for t in tok[1:] if "=" in t)
+                    nodes = tk[0][2:-1].split(",")
+                    analyses.append(("noise", nodes[0], nodes[1] if len(nodes) > 1 else "0", _freqs(*tk[1:5]),
+                                     kwn.get("source")))
                 elif d == ".ac":
                     analyses.append(("ac", _freqs(*tok[1:5])))
                 elif d == ".plot":

@@ -23,7 +23,18 @@ from .plotstyle import modern
 import numpy as np
 
 from . import elements as el
+from .banks import build_banks
 from .results import Results, _finish, _subplots
+
+
+class _SparseSolver:
+    """Sparse LU of the cached matrix (large circuits): replaces the explicit inverse."""
+
+    def __init__(self, A, lu):
+        self.A, self.lu = A, lu
+
+    def solve(self, b):
+        return self.lu.solve(b)
 
 
 class _Ctx:
@@ -53,7 +64,7 @@ class Simulator:
     def __init__(self, circuit, dt, t_end, method="trap", record_every=1,
                  t_record_start=0.0, max_iter=50, damp_switching=True,
                  cache_size=4096, record=None, gmin=1e-12, initial="ic",
-                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9, adaptive=False, event_tol=2.5e-3, min_seg=0.02):
+                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9, adaptive=False, event_tol=2.5e-3, min_seg=0.02, banks=True, bank_min=8, sparse_min=100):
         if method not in ("trap", "be"):
             raise ValueError("method must be 'trap' or 'be'")
         self.circuit = circuit.copy()
@@ -70,6 +81,11 @@ class Simulator:
             raise ValueError("initial must be 'ic' (initial conditions) or 'op' (DC operating point)")
         self.initial = initial
         self.adaptive, self.event_tol, self.min_seg = bool(adaptive), float(event_tol), float(min_seg)
+        self.use_banks, self.bank_min = bool(banks), int(bank_min)
+        self.sparse_min = int(sparse_min)
+        self._sparse_used = False
+        import importlib.util
+        self.sparse_ok = importlib.util.find_spec("scipy") is not None
         self.hook = None                       # callable(ctx, step) run every step before the control blocks (hardware / software in the loop)
         self.nr_max, self.reltol = nr_max, reltol
         self.vntol, self.abstol = vntol, abstol
@@ -121,6 +137,8 @@ class Simulator:
 
         for e in prims:
             e.resolve(lookup)
+        self.loose, self.banks = build_banks(prims, self.size, self.bank_min) if self.use_banks else (list(prims), [])
+        self._probe_order = None
         self.nonlinear = [e for e in prims if e.is_nonlinear]
         self.switching = [e for e in prims if e.is_switching]
         self.gated = [e for e in self.switching if hasattr(e, "gate")]
@@ -201,10 +219,20 @@ class Simulator:
             self._cache.move_to_end(key)
         if want_inv and entry[1] is None:
             try:
-                entry[1] = np.linalg.inv(entry[0])
-            except np.linalg.LinAlgError as exc:
+                entry[1] = self._factor(entry[0])
+            except (np.linalg.LinAlgError, RuntimeError) as exc:
                 raise RuntimeError(self._singular_msg(ctx)) from exc
         return entry
+
+    def _factor(self, A):
+        """Explicit inverse for small matrices (exactly the historical behaviour); a sparse LU for large ones when SciPy is available."""
+        if self.size >= self.sparse_min and self.sparse_ok:
+            import scipy.sparse as sp
+            import scipy.sparse.linalg as spl
+            As = sp.csc_matrix(A)
+            self._sparse_used = True
+            return _SparseSolver(As, spl.splu(As))
+        return np.linalg.inv(A)
 
     @staticmethod
     def _singular_msg(ctx):
@@ -253,10 +281,17 @@ class Simulator:
         """Solve the circuit for fixed switch states."""
         entry = self._matrix(key, ctx, want_inv=not self.nonlinear)
         rhs = np.zeros(self.size)
-        for e in self.elements:
+        for e in self.loose:
             e.stamp_b(rhs, ctx)
+        if self.banks:
+            for b in self.banks:
+                b.stamp_b(rhs, ctx)
         if not self.nonlinear:
             A, inv = entry
+            if self._sparse_used and isinstance(inv, _SparseSolver):
+                x = inv.solve(rhs)
+                x += inv.solve(rhs - inv.A @ x)
+                return x, True
             x = inv @ rhs
             # one step of iterative refinement: the cached explicit inverse
             # loses accuracy on ill-conditioned circuits (floating islands
@@ -308,7 +343,8 @@ class Simulator:
         Returns (x, key, converged, element_states_updated)."""
         t_end, dt = ctx.t, ctx.dt
         t0 = t_end - dt
-        snap = [dict(e.__dict__) for e in self.elements]
+        snap = [dict(e.__dict__) for e in self.loose]
+        bsnap = [b.snapshot() for b in self.banks]
         guess = self._x_guess.copy()
         x, key = guess, None
         for m in (2, 4, 8, 16, 32):
@@ -320,15 +356,16 @@ class Simulator:
                 if not ok:
                     break
                 self._x_guess = x
-                for e in self.elements:
-                    e.update(x, ctx)
+                self._update_all(x, ctx)
             if ok:
                 ctx.dt, ctx.t = dt, t_end
                 self.stats["substepped"] += 1
                 return x, key, True, True
-            for e, d in zip(self.elements, snap):
+            for e, d in zip(self.loose, snap):
                 e.__dict__.clear()
                 e.__dict__.update(d)
+            for b, sn in zip(self.banks, bsnap):
+                b.restore(sn)
             self._x_guess = guess.copy()
         ctx.dt, ctx.t = dt, t_end
         return x, key, False, False
@@ -371,8 +408,7 @@ class Simulator:
                     ctx.method = method
                     ctx.x = x1
                     self._x_guess = x1
-                    for e in self.elements:
-                        e.update(x1, ctx)
+                    self._update_all(x1, ctx)
                     self.stats["events_located"] += 1
                     k1 = self._key(ctx)
                     return self._advance(ctx, h - h1, t_end, method, k1, locate=False)
@@ -392,8 +428,11 @@ class Simulator:
         ctx.x = x
         self._x_guess = x
         if not updated:
-            for e in self.elements:
-                e.update(x, ctx)
+            if self.banks:
+                self._update_all(x, ctx)
+            else:
+                for e in self.elements:
+                    e.update(x, ctx)
         return key
 
     def _pwm_segments(self, t0, t1, ctx):
@@ -475,6 +514,8 @@ class Simulator:
             set_attr(obj, attr, value)
             n += 1
         if n:
+            for b in self.banks:
+                b.refresh()
             self._cache.clear()
             self.stats["value_changes"] += n
 
@@ -487,6 +528,8 @@ class Simulator:
         self._x_guess = np.zeros(self.size)
         for e in self.elements:
             e.init(ctx)
+        for b in self.banks:
+            b.init(ctx)
         for e in self.switching:
             e.on = False
         for b in self.blocks:
@@ -505,8 +548,7 @@ class Simulator:
         x, _ = self._dc_solve(ctx)
         ctx.x = x
         self._x_guess = x
-        for e in self.elements:
-            e.update(x, ctx)
+        self._update_all(x, ctx)
         ctx._probes = self._collect_probes(x)
         return x
 
@@ -642,10 +684,26 @@ class Simulator:
         for b in self.delayed:
             b.update([sig[i] for i in b.inputs], ctx)
 
+    def _update_all(self, x, ctx):
+        for e in self.loose:
+            e.update(x, ctx)
+        for b in self.banks:
+            b.update(x, ctx)
+
     def _collect_probes(self, x):
         pr = {}
-        for e in self.elements:
+        for e in self.loose:
             pr.update(e.probes(x))
+        if self.banks:
+            for b in self.banks:
+                pr.update(zip(b.pnames, b.probe(x).tolist()))
+        if self._probe_order is None and self.banks:           # keep the original element order for the recorded columns
+            order = []
+            bank_of = {id(e): b for b in self.banks for e in b.elems}
+            for e in self.elements:
+                b = bank_of.get(id(e))
+                order += [f"I({e.name})"] if b is not None else list(e.probes(x))
+            self._probe_order = order
         return pr
 
     # ------------------------------------------------------------------
@@ -715,6 +773,8 @@ class Simulator:
             if progress and n / n_steps >= next_report:
                 print(f"  {100 * n / n_steps:5.1f}%  t={ctx.t:.4g}s")
                 next_report += 0.1
+        for b in self.banks:
+            b.sync()
         self.stats["steps"] = n_steps
         self.stats["cpu_time"] = time.perf_counter() - t0
         if self.stats["nonconverged"]:
@@ -744,6 +804,9 @@ class Simulator:
         f = self.record_filter
         nodes = list(self.nodes)
         probes = list(ctx._probes.keys())
+        if self._probe_order is not None:
+            have = set(probes)
+            probes = [k for k in self._probe_order if k in have] + [k for k in probes if k not in set(self._probe_order)]
         sigs = list(ctx.signals.keys())
         if f is not None:
             keep = set(f)

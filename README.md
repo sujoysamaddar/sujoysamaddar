@@ -927,6 +927,21 @@ design-review models, not supplier lifetime data.
 `openpe.report.circuit_report(circuit, res, signals=[...], measures={...}, loss=..., emi_result=...)` writes a single
 self-contained HTML file (embedded plots, tables, component list); use `Report` for custom layouts.
 
+### Cross-simulator validation against ngspice
+
+```
+python -m openpe validate --ngspice        # needs ngspice on PATH (apt install ngspice); runs in CI
+```
+
+Fourteen circuits (RC and RLC transients, a diode peak rectifier, BJT bias with and without the Early effect, a level-1 MOSFET, AC
+responses, coupled inductors, a three-phase diode bridge, and a buck converter in CCM and DCM) are described twice, as an OpenPE circuit and as an
+ngspice netlist, simulated in both and compared: waveforms by normalised RMS difference, operating points by relative error, switching
+converters by cycle averages and ripple. All agree: the linear and device-level cases to 1e-5 or better, the switching converters to
+0.3 - 0.9 % on voltage and current. That shows the two solvers solve the same equations, not that either is right; the closed-form
+suite below covers the second question. ngspice runs as a separate process on files written for it, and nothing of it is bundled.
+Not covered: models where the two tools differ by definition (junction capacitance details, temperature, op-amp macro-models), 
+and PLECS or LTspice, which are licensed and cannot be run here.
+
 ### Validation against closed-form references
 
 ```
@@ -1074,14 +1089,24 @@ the fringing factor predicts, converges within 8 % between grids, and a closed r
 estimate: no eddy currents, no 3-D leakage, no losses (see `magnetics.py` for those), and uniform grid cells, so keep the gap at least 3 cells wide
 (a warning tells you). It is **not** a replacement for a 3-D FEM package; the VTK export lets you inspect the field in ParaView.
 
-### Performance: where the time goes
+### Performance
 
-Measured with the profiler on a closed-loop buck converter: about 20 000 steps per second (50 us per step), and on a 600-node RC
-ladder 400 steps per second. In both cases the dominant cost is Python-level work per element (stamping the right-hand side, updating
-states, collecting probes), not the linear algebra: the dense matrix-vector products are about a fifth of the time even at 600 nodes. A sparse
-or compiled linear solver would therefore give roughly 1.2x on large circuits and nothing on small ones, so none was added; a real
-speed-up needs vectorised element stamping or compiled element kernels, which is a larger redesign. The practical levers today are `adaptive=True`
-(accurate results at 5-20 steps per switching period instead of 250), `record_every`, and `workers=` in the Monte-Carlo tools.
+`python -m openpe bench` times five reference workloads. Measured on the development container (steps per second, higher is better):
+
+| workload | before | now | speed-up |
+|---|---|---|---|
+| closed-loop buck (small matrix, control-dominated) | 63 000 | 59 000 | none (about 6 % slower from the extra bookkeeping) |
+| RC / RL ladder, 200 nodes | 1 600 | 6 300 | 3.9x |
+| RC / RL ladder, 600 nodes | 400 | 2 200 | 5.4x |
+| RC / RL ladder, 1 500 nodes | 76 | 330 | 4.4x |
+
+What changed: identical resistors, capacitors and inductors are handled by vectorised **banks** (`openpe/banks.py`), so right-hand-side
+stamping, state updates and probe collection are a few numpy calls instead of one Python call per element (automatic from 8 elements of a type;
+results equal the per-element path to 1e-12, tested), and circuits with 100 or more unknowns use a **sparse LU** (SciPy, optional) instead of an
+explicit dense inverse (agreement 1e-9, tested). `Simulator(..., banks=False, sparse_min=10**9)` switches both off for comparison.
+Small circuits did not get faster: their time is control-block and switch-state work in Python, which only compiled kernels or a different
+architecture would improve. Other levers: `adaptive=True` (accurate at 5-20 steps per switching period instead of 250), `record_every`,
+and `workers=` in the Monte-Carlo tools.
 
 ## Feature overview
 

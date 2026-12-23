@@ -74,6 +74,7 @@ import re
 
 import numpy as np
 
+from . import behavioral as beh
 from . import control as ctl
 from .changes import ValueChange
 from . import devices as dv
@@ -120,6 +121,10 @@ BLOCK_TYPES = {
     "PR": (ctl.PR, 1, 1),
     "SOGI": (ctl.SOGI, 2, 1),
     "QUANT": (ctl.Quantizer, 1, 1),
+    "PCM": (ctl.PeakCurrentMode, 1, 2),
+    "EXT": (ctl.External, 1, 0),
+    "ABC2DQ": (ctl.ABCtoDQ, 2, 4),
+    "DQ2ABC": (ctl.DQtoABC, 3, 3),
     "AVERAGE": (ctl.MovingAverage, 1, 1),
     "RMS": (ctl.RMSMeter, 1, 1),
     "VSENSOR": None,
@@ -130,8 +135,10 @@ BLOCK_TYPES = {
 
 class Netlist:
     def __init__(self, circuit, tran=None, plots=None, measures=None, analyses=None, warnings=None, losses=None,
-                 meters=None):
+                 meters=None, steps=None, source=None):
         self.circuit = circuit
+        self.steps = steps or []         # [(param, [values])] from '.step param NAME ...'
+        self.source = source             # (text, title, base_dir) so '.step' can re-parse with new values
         self.meters = meters or []       # token lists from '.meter kind name signals... key=value' (see instruments.py)
         self.losses = losses             # None, or {"devices": [...], "input": [...], "output": [...]} from '.losses'
         self.warnings = warnings or []   # suspicious but legal input (e.g. '1M' = milli)
@@ -151,6 +158,10 @@ class Netlist:
         a = next(a for a in self.analyses if a[0] == "ac")
         return self.circuit.ac(a[1])
 
+    def noise(self):
+        a = next(a for a in self.analyses if a[0] == "noise")
+        return self.circuit.noise(a[1], a[3], ref=a[2], source=a[4])
+
     @property
     def window(self):
         return self.tran.get("_window")
@@ -159,6 +170,26 @@ class Netlist:
         kw = {k: v for k, v in self.tran.items() if not k.startswith("_")}
         kw.update(overrides)
         return self.circuit.simulate(**kw)
+
+
+def _run_steps(self, **overrides):
+    """Run the transient once per '.step' value -> {value: Results} (several '.step' lines make a
+    Cartesian product with tuple keys)."""
+    if not self.steps:
+        return {None: self.run(**overrides)}
+    if self.source is None:
+        raise ValueError("netlist was not built from text, cannot re-parse for .step")
+    import itertools
+    text, title, base = self.source
+    out = {}
+    names = [n for n, _ in self.steps]
+    for combo in itertools.product(*[v for _, v in self.steps]):
+        nl = parse(text, title=title, _overrides=dict(zip(names, combo)), base_dir=base, _nostep=True)
+        out[combo[0] if len(combo) == 1 else combo] = nl.run(**overrides)
+    return out
+
+
+Netlist.run_steps = _run_steps
 
 
 def _kv(tokens):
@@ -199,7 +230,8 @@ def _source_value(name, args):
     out = {"value": None, "signal": None, "gain": 1.0, "ac": 0.0, "ac_phase": 0.0, "dc": None}
     # SIN follows SPICE argument order: offset amplitude freq [phase_deg]
     waves = {"SIN": lambda off, amp, f, ph=0.0: wf.Sine(amp, f, ph, off),
-             "SQUARE": wf.Square, "STEP": wf.Step}
+             "SQUARE": wf.Square, "STEP": wf.Step, "PULSE": wf.Pulse, "EXP": wf.Exp,
+             "PWL": lambda *a: wf.PWL(list(zip(a[0::2], a[1::2])))}
     i = 0
     while i < len(args):
         k = args[i].upper()
@@ -245,12 +277,79 @@ def _freqs(kind, n, f1, f2):
     return np.logspace(np.log10(f1), np.log10(f2), count)
 
 
-def parse(text, title=None, _subckts=None):
+_IGNORED_DIRECTIVES = {".options", ".option", ".opt", ".save", ".probe", ".global", ".width", ".temp", ".nodeset", ".print",
+                       ".backanno", ".plotwin", ".wave", ".lib_section"}
+
+
+def _extract_section(text, section):
+    """Lines of ``.lib SECTION`` ... ``.endl`` (all of ``text`` without .lib / .endl markers when no section is named)."""
+    out, on = [], section is None
+    for ln in text.splitlines():
+        tk = ln.split()
+        low = tk[0].lower() if tk else ""
+        if low == ".lib" and len(tk) == 2:
+            on = section is not None and tk[1].lower() == section.lower()
+            continue
+        if low == ".endl":
+            on = section is None
+            continue
+        if on:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def _expand_includes(text, base, depth=0):
+    """Inline '.include file' / '.lib file' lines (SPICE model libraries)."""
+    import os
+    out = []
+    for ln in text.splitlines():
+        tk = ln.split()
+        if tk and tk[0].lower() in (".include", ".inc", ".lib") and len(tk) >= 2:
+            if depth > 8:
+                raise ValueError("include nesting too deep")
+            fn = tk[1].strip("\"'")
+            path = fn if os.path.isabs(fn) or base is None else os.path.join(base, fn)
+            if not os.path.exists(path):
+                raise ValueError(f"{tk[0]}: file not found: {fn}")
+            with open(path, encoding="utf-8", errors="replace") as f:
+                body = f.read()
+            if tk[0].lower() == ".lib":
+                body = _extract_section(body, tk[2] if len(tk) > 2 else None)
+            out.append(_expand_includes(body, os.path.dirname(path), depth + 1))
+        else:
+            out.append(ln)
+    return "\n".join(out)
+
+
+_MODEL_TYPES = {"d": "D", "npn": "NPN", "pnp": "PNP", "nmos": "NMOS", "pmos": "PMOS"}
+_MODEL_ALIASES = {"cjo": "cj"}
+
+
+def _parse_model(tok):
+    """'.model NAME TYPE(a=1 b=2)' tokens -> (name, TYPE, {param: value-string})."""
+    if len(tok) < 3:
+        raise ValueError(".model needs a name and a type")
+    rest = " ".join(tok[2:]).replace("(", " ").replace(")", " ").split()
+    typ = rest[0].lower()
+    if typ not in _MODEL_TYPES:
+        raise ValueError(f".model type {rest[0]!r} not supported (D, NPN, PNP, NMOS, PMOS)")
+    params = {}
+    for t in rest[1:]:
+        if "=" in t:
+            k, v = t.split("=", 1)
+            params[_MODEL_ALIASES.get(k.lower(), k.lower())] = v
+    return tok[1].lower(), _MODEL_TYPES[typ], params
+
+
+def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_dir=None):
     """Parse netlist text into a :class:`Netlist`."""
+    source_text = text
+    text = _expand_includes(text, base_dir)
+    overrides = dict(_overrides or {})
     raw = text.splitlines()
     lines = []
     for ln in raw:
-        s = ln.split(";", 1)[0].rstrip()
+        s = re.split(r";|\s\$\s", ln, maxsplit=1)[0].rstrip()
         if not s.strip() or s.lstrip()[0] in "*#":
             continue
         if s.lstrip().startswith("+") and lines:
@@ -267,7 +366,7 @@ def parse(text, title=None, _subckts=None):
         if tk[0].lower() == ".subckt":
             if len(tk) < 2:
                 raise ValueError(f"netlist line {i + 1}: .subckt needs a name")
-            ports = [t for t in tk[2:] if "=" not in t]
+            ports = [t for t in tk[2:] if "=" not in t and t.lower() not in ("params:", "params")]
             defaults = dict(t.split("=", 1) for t in tk[2:] if "=" in t)
             body = []
             i += 1
@@ -282,17 +381,73 @@ def parse(text, title=None, _subckts=None):
         i += 1
     lines = outer
 
+    # ---- .model cards (SPICE device models) and .step
+    warnings = []
+    models, steps, rest = {}, [], []
+    for ln in lines:
+        tk = ln.split()
+        if tk[0].lower() == ".model":
+            try:
+                nm, typ, mp = _parse_model(tk)
+                models[nm] = (typ, mp)
+            except ValueError as exc:
+                warnings.append(f"{exc}: model {tk[1] if len(tk) > 1 else '?'} skipped")
+        elif tk[0].lower() == ".step":
+            a = [x for x in tk[1:] if x.lower() not in ("lin", "dec", "oct")]
+            if len(a) < 4 or a[0].lower() != "param":
+                raise ValueError(".step supports: .step param NAME start stop step | .step param NAME list v1 v2 ...")
+            if a[2].lower() == "list":
+                vals = [parse_value(x) for x in a[3:]]
+            else:
+                lo, hi, st = (parse_value(x) for x in a[2:5])
+                vals = list(lo + st * np.arange(int(round((hi - lo) / st)) + 1))
+            steps.append((a[1], vals))
+        else:
+            rest.append(ln)
+    lines = rest
+
     params = {}
     losses = None
     c = Circuit(title or "netlist")
-    tran, plots, measures, analyses, warnings, meters = {}, [], [], [], [], []
+    tran, plots, measures, analyses, meters = {}, [], [], [], []
     milli = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?M(?!EG)[a-zA-Z]*$")
 
+    numparams, funcs = {}, {}
+
+    def _const(text):
+        """Evaluate a constant expression (numbers, .param names, .func functions); ValueError if it needs circuit values."""
+        try:
+            return parse_value(text)
+        except ValueError:
+            pass
+        ex = beh.Expression(text, numparams, funcs)
+        if ex.nodes or ex.currents:
+            raise ValueError("depends on circuit values")
+        return ex.evaluate(lambda n: 0.0, lambda n: 0.0, 0.0)
+
     def subst(s):
-        return re.sub(r"\{(\w+)\}", lambda m: params[m.group(1)], s)
+        def one(m):
+            inner = m.group(1).strip()
+            if re.fullmatch(r"\w+", inner) and inner in params:
+                return params[inner]
+            try:
+                return repr(_const(inner))
+            except ValueError:
+                return m.group(0)                       # needs node voltages: left for a behavioural source
+        return re.sub(r"\{([^{}]+)\}", one, s)
 
     for lineno, ln in enumerate(lines, 1):
         ln = subst(ln)
+        mb = re.match(r"^([Bb]\S*)\s+(\S+)\s+(\S+)\s+([VvIi])\s*=\s*(.+)$", ln) or \
+            re.match(r"^([EeGg]\S*)\s+(\S+)\s+(\S+)\s+()value\s*=\s*(.+)$", ln, re.I)
+        if mb:
+            nm, na, nb, kd, ex = mb.groups()
+            kd = kd.upper() or ("V" if nm[0] in "Ee" else "I")
+            try:
+                c.add(beh.BehavioralSource(nm, na, nb, ex.strip().strip("{}"), kd, numparams, funcs))
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
+            continue
         tok = ln.split()
         head = tok[0]
         for t in tok[1:]:
@@ -304,9 +459,25 @@ def parse(text, title=None, _subckts=None):
             if head.startswith("."):
                 d = head.lower()
                 if d == ".param":
-                    for t in tok[1:]:
-                        k, v = t.split("=", 1)
-                        params[k] = v
+                    for t in re.findall(r"(\w+)\s*=\s*(\{[^{}]*\}|\S+)", " ".join(tok[1:])):
+                        k, v = t
+                        if k in overrides:
+                            params[k] = repr(overrides[k])
+                        else:
+                            v = v.strip("{}")
+                            try:
+                                params[k] = repr(_const(v))
+                            except ValueError:
+                                params[k] = v
+                        try:
+                            numparams[k] = parse_value(params[k])
+                        except ValueError:
+                            pass
+                elif d == ".func":
+                    fname, fn = beh.make_function(" ".join(tok[1:]), numparams, funcs)
+                    funcs[fname] = fn
+                elif d in _IGNORED_DIRECTIVES:
+                    warnings.append(f"line {lineno}: {head} is not used by OpenPE and was ignored")
                 elif d == ".tran":
                     pos, kw = _kv(tok[1:])
                     tran["dt"] = parse_value(pos[0])
@@ -317,6 +488,8 @@ def parse(text, title=None, _subckts=None):
                         tran["t_record_start"] = parse_value(kw["start"])
                     if "every" in kw:
                         tran["record_every"] = int(parse_value(kw["every"]))
+                    if "adaptive" in kw:
+                        tran["adaptive"] = bool(_num(kw["adaptive"]))
                     if "init" in kw:
                         tran["initial"] = kw["init"].lower()   # 'ic' (default) or 'op'
 
@@ -340,13 +513,20 @@ def parse(text, title=None, _subckts=None):
                     start, stop, step = (parse_value(v) for v in tok[2:5])
                     nstep = int(round((stop - start) / step))
                     analyses.append(("dc", tok[1], start + step * np.arange(nstep + 1)))
+                elif d == ".noise":
+                    # .noise V(out) [ref] dec 20 10 1meg [source=V1]
+                    tk = [t for t in tok[1:] if "=" not in t]
+                    kwn = dict(t.split("=", 1) for t in tok[1:] if "=" in t)
+                    nodes = tk[0][2:-1].split(",")
+                    analyses.append(("noise", nodes[0], nodes[1] if len(nodes) > 1 else "0", _freqs(*tk[1:5]),
+                                     kwn.get("source")))
                 elif d == ".ac":
                     analyses.append(("ac", _freqs(*tok[1:5])))
                 elif d == ".plot":
                     plots.extend([_split_overlay(g) for g in tok[1:]])
                 elif d == ".window":
                     tran["_window"] = parse_value(tok[1])
-                elif d == ".measure":
+                elif d in (".measure", ".meas"):
                     measures.append(tok[1:])
                 elif d == ".meter":
                     meters.append(tok[1:])
@@ -360,6 +540,19 @@ def parse(text, title=None, _subckts=None):
 
             kind = head[0].upper()
             pos, kw = _kv(tok[1:])
+            # SPICE model reference: D name a k MODEL | Q name c b e MODEL | M name d g s [b] MODEL
+            mi = {"D": 2, "Q": 3, "M": len(pos) - 1}.get(kind)
+            if mi is not None and mi >= 2 and mi < len(pos) and pos[mi].lower() in models:
+                mtyp, mparams = models[pos[mi].lower()]
+                pos = pos[:mi] + ([mtyp] if kind != "D" else []) + pos[mi + 1:]
+                if kind == "M" and len(pos) == 5:      # drop bulk node
+                    pos = pos[:3] + pos[4:]
+                keep = {"D": ("is", "n", "rs", "bv", "ibv", "cj"),
+                        "Q": ("is", "bf", "br", "vaf"),
+                        "M": ("vto", "kp", "w", "l", "lam", "lambda")}[kind]
+                kw = {**{k: v for k, v in mparams.items() if k in keep}, **kw}
+            elif kind == "M" and len(pos) == 5 and pos[4].upper() in ("NMOS", "PMOS"):
+                pos = pos[:3] + pos[4:]
             if kind == "R":
                 c.add(el.Resistor(head, pos[0], pos[1], parse_value(pos[2])))
             elif kind == "L" and "isat" in kw:
@@ -447,6 +640,10 @@ def parse(text, title=None, _subckts=None):
                 if len(pos) not in (4, 6):
                     raise ValueError("a generator needs nodes a b c n and, for a wound field, f1 f2")
                 c.add(mc.SynchronousGenerator(head, *pos, **opts))
+            elif kind == "U":                       # induction motor: U name a b c n rs= rr= lls= llr= lm= p= j= tl=
+                names = {"p": "pole_pairs", "tl": "t_load"}
+                opts = {names.get(k, k): (v if k == "tl" and not re.match(r"^[-+.\d]", v) else _num(v)) for k, v in kw.items()}
+                c.add(mc.InductionMotor(head, *pos[:4], **opts))
             elif kind == "N":                       # DC generator: N a b f1 f2 vr= rpm= if= ra= la= rf= lf= j= tm=
                 names = {"vr": "v_rated", "rpm": "rpm_rated", "if": "if_rated", "b": "bf", "tm": "t_mech", "isat": "if_sat",
                          "res": "residual"}
@@ -486,7 +683,8 @@ def parse(text, title=None, _subckts=None):
                 raise ValueError(f"unknown element type {head!r}")
         except (IndexError, KeyError, ValueError, TypeError) as exc:
             raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
-    return Netlist(c, tran, plots, measures, analyses, warnings, losses, meters=meters)
+    return Netlist(c, tran, plots, measures, analyses, warnings, losses, meters=meters,
+                   steps=[] if _nostep else steps, source=(source_text, title, base_dir))
 
 
 def _split_overlay(group):
@@ -540,9 +738,13 @@ def _parse_block(pos, kw):
         return cls(outs[0], ins, **params)
     if btype == "SVPWM":
         return cls(outs[0], outs[1], outs[2], ins[0], ins[1], ins[2], **params)
+    if btype == "ABC2DQ":
+        return cls(outs[0], outs[1], *ins, **params)
+    if btype == "DQ2ABC":
+        return cls(outs[0], outs[1], outs[2], *ins, **params)
     if btype in ("DEADTIME", "SOGI"):
         return cls(outs[0], outs[1], ins[0], **params)
-    if btype in ("COMPARATOR", "MPPT"):
+    if btype in ("COMPARATOR", "MPPT", "PCM"):
         return cls(outs[0], ins[0], ins[1], **params)
     if btype == "DIVIDE":
         return cls(outs[0], ins[0], ins[1], **params)
@@ -555,4 +757,4 @@ def load(path):
     with open(path, encoding="utf-8") as f:
         text = f.read()
     import os
-    return parse(text, title=os.path.splitext(os.path.basename(path))[0])
+    return parse(text, title=os.path.splitext(os.path.basename(path))[0], base_dir=os.path.dirname(os.path.abspath(path)))

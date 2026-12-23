@@ -145,7 +145,8 @@ def _apply(case, kind, tok, lineno):
         ps.add_pv(name, kw["bus"], n("mw", req=True), n("mvar", 0.0), n("pf"), n("mva"), n("fault_pu", 1.2),
                   kw.get("harmonics", "0") in ("1", "true", "yes"))
     elif kind == "load":
-        ps.add_load(name, kw["bus"], n("mw", req=True), n("mvar"), n("pf"), n("zfrac", 0.0))
+        ph = tuple(float(x) for x in kw["phases"].split(",")) if "phases" in kw else None
+        ps.add_load(name, kw["bus"], n("mw", req=True), n("mvar"), n("pf"), n("zfrac", 0.0), phases=ph)
     elif kind == "motor":
         ps.add_motor(name, kw["bus"], n("kw"), n("hp"), n("pf", 0.88), n("eff", 0.94), n("lrc", 6.0), n("pf_start", 0.2),
                      n("h", 0.5), n("load_h", 0.5))
@@ -226,6 +227,26 @@ def run_case(case, only=None):
             text.append(f"Transient stability: fault at {f.bus}, cleared at {f.t_clear:g} s -> "
                         f"{'STABLE' if run.stable else 'UNSTABLE'} (max relative angle {run.max_angle_deg:.1f} deg); "
                         f"critical clearing time {cct:.3f} s")
+        elif kind == "unbalanced":
+            from .unbalanced import unbalanced_load_flow
+            r = unbalanced_load_flow(ps)
+            results["unbalanced"] = r
+            text.append(r.to_text())
+        elif kind == "opf":
+            from .opf import opf
+            r = opf(ps, method=kw.get("method", "dc"))
+            results["opf"] = r
+            text.append(r.to_text())
+        elif kind == "contingency":
+            from .contingency import contingency
+            r = contingency(ps, vlo=num("vmin", 0.95), vhi=num("vmax", 1.05), load_limit=num("loading", 100.0))
+            results["contingency"] = r
+            text.append(r.to_text())
+        elif kind == "pvcurve":
+            from .contingency import pv_curve
+            r = pv_curve(ps, step=num("step", 0.1))
+            results["pvcurve"] = r
+            text.append(r.to_text())
         else:
             raise PowerSystemError(f"unknown analysis {kind!r}")
         text.append("")

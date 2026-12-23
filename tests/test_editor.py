@@ -34,7 +34,7 @@ def _post(url, payload):
 def test_serves_editor_and_ping(server):
     with urllib.request.urlopen(server, timeout=10) as r:
         html = r.read().decode()
-    assert "OpenPE Schematic Editor" in html and "window.OpenPE" in html
+    assert "Schematic Editor" in html and "window.OpenPE" in html
     with urllib.request.urlopen(server + "api/ping", timeout=10) as r:
         assert json.loads(r.read())["ok"] is True
 

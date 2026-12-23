@@ -99,6 +99,7 @@ class Load:
     q_mvar: float = 0.0
     zfrac: float = 0.0               # fraction modelled as constant impedance (rest constant power)
     in_service: bool = True
+    phases: tuple = None             # share of the load on phases a, b, c (sums to 1); None = balanced.  Used by the unbalanced load flow
 
 
 @dataclass
@@ -279,12 +280,16 @@ class PowerSystem:
         b.kind, b.vm = "slack", vset
         return u
 
-    def add_load(self, name, bus, mw, mvar=None, pf=None, zfrac=0.0):
+    def add_load(self, name, bus, mw, mvar=None, pf=None, zfrac=0.0, phases=None):
         self._new(self.loads, name, "load")
         self._bus(bus)
         if mvar is None:
             mvar = mw * math.tan(math.acos(pf)) if pf else 0.0
-        self.loads[name] = Load(name, bus, float(mw), float(mvar), float(zfrac))
+        if phases is not None:
+            phases = tuple(float(x) for x in phases)
+            if len(phases) != 3 or min(phases) < 0 or abs(sum(phases) - 1.0) > 1e-6:
+                raise PowerSystemError(f"load {name}: phases must be three non-negative shares summing to 1")
+        self.loads[name] = Load(name, bus, float(mw), float(mvar), float(zfrac), phases=phases)
         return self.loads[name]
 
     def add_motor(self, name, bus, kw=None, hp=None, pf=0.88, eff=0.94, lrc=6.0, pf_start=0.2, H=0.5, load_H=0.5):

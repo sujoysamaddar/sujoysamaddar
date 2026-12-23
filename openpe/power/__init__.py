@@ -6,6 +6,7 @@ multi-machine), harmonics (frequency scan and distortion), economic dispatch, ra
 cable checks, and a one-line diagram.  See the README section "Power system analysis".
 """
 from .arcflash import ArcFlashResult, arc_flash, arc_flash_study, ppe_category, study_report
+from .contingency import ContingencyReport, PVCurve, contingency, pv_curve
 from .economics import (Component, CableType, CostCurve, LoadPoint, check_cable, conductor_resistance,
                         economic_dispatch, min_area_for_fault, parallel_pair, radial_reliability, select_cable,
                         voltage_drop_percent)
@@ -19,6 +20,8 @@ from .protection import (CurvePoints, OvercurrentRelay, ThermalMagneticBreaker, 
 from .shortcircuit import FaultResult, ShortCircuit
 from .sld import plot_sld
 from .stability import Fault, TransientStability
+from .unbalanced import UnbalancedResult, unbalanced_load_flow
+from .opf import OPFResult, opf, solve_qp
 from .system import PowerSystem, PowerSystemError
 
 __all__ = [n for n in dir() if not n.startswith("_")]

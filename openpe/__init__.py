@@ -25,7 +25,7 @@ from .analysis import (MonteCarloResult, ac_sweep, format_table, monte_carlo, pa
 from .circuit import Circuit
 from .control import (PI, PID, PLL, PWM, ABCtoDQ, Abs, Comparator, Constant, CurrentSensor, DeadTime,
                       Divide, DQtoABC, Function, Gain, Integrator, Limiter, LookupTable, Logic, LowPass, MovingAverage,
-                      Product, ProbeSensor, PythonBlock, Ramp, RateLimiter, RMSMeter, SampleHold, Sawtooth,
+                      External, PeakCurrentMode, Product, ProbeSensor, PythonBlock, Ramp, RateLimiter, RMSMeter, SampleHold, Sawtooth,
                       SineWave, SquareWave, StepSignal, Sum, SVPWM, TransferFunction, Triangle, UnitDelay,
                       VoltageSensor)
 from .devices import (BJT, CCCS, CCVS, MOSFET, VCCS, VCVS, OpAmp, PNDiode, SaturableInductor, Zener,

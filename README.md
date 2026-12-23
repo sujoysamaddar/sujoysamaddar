@@ -432,8 +432,9 @@ parallel resonance at sqrt(MVAsc/Mvar), and the economic-dispatch optimality con
   device, cable or protective-device libraries with manufacturer data or ampacity tables.
 * Arc flash is the 2002 empirical model only; the 2018 electrode-configuration model is not implemented.
   The ANSI/IEEE C37 breaker-duty multipliers (momentary / interrupting / 30-cycle) and ANSI/IEC rating checks are not.
-* Balanced (positive-sequence) load flow only: no unbalanced load flow, no optimal power flow, no
-  contingency analysis, no voltage-stability or state-estimation tools.
+* The main load flow is balanced (positive-sequence); a three-phase unbalanced load flow and a DC optimal power flow with
+  LMPs are separate studies (`unbalanced.py`, `opf.py`), and there is no state estimation. N-1 contingency analysis and
+  PV-curve voltage stability are available (`contingency.py`).
 * Transient stability uses the classical model: no exciter, governor, PSS or detailed dynamic models.
   Motor acceleration uses one equivalent-circuit model with no deep-bar or saturation effects.
 * No DC systems or battery sizing, no ground-grid design (IEEE 80), no cathodic protection, no
@@ -778,6 +779,309 @@ Bundled netlists made this way: `circuits/converter_boost_closed_loop.net`, `con
 **Limits:** continuous conduction only in the averaged models (no DCM or peak-current-mode models), ideal first-pass sizing of one operating point, the LLC design is
 the first-harmonic approximation (fixed-frequency netlist, no frequency control loop), the DAB netlist is open loop, the inverters are open loop (modulation index from
 the DC link), the core catalogue is generic, and EMI and component tolerances are not covered.
+
+## Market comparison and the gaps this release closes
+
+OpenPE was compared with the tools engineers actually use for power electronics and circuit work. The comparison is
+based on public product information (vendor pages, manuals and reviews) and is a summary, not a benchmark: check each
+vendor's current documentation before relying on a row.
+
+| Capability | PSIM | PLECS | Simulink / Simscape | LTspice / PSpice | Simba | Typhoon HIL | **OpenPE** |
+|---|---|---|---|---|---|---|---|
+| Switching-converter transient, fast | yes | yes | yes | slow for large circuits | yes | real time | yes (cached MNA) |
+| SPICE netlists, `.model`, `.step`, PULSE / PWL | partial | no | no | **yes** | no | no | **yes (new)** |
+| Periodic steady-state (shooting) | no | **yes** | partial | no | no | no | **yes (new)** |
+| Datasheet-table loss + thermal, device library | add-on | **yes** | yes | no | yes | no | **yes (new, generic parts)** |
+| EMI / LISN / CISPR limits | partial | no | no | manual | no | no | **yes (new)** |
+| Induction motor, PMSM, FOC / V/f drives | add-on | yes | yes | no | yes | yes | **yes (new)** |
+| C code generation from the control schematic | SimCoder | PLECS Coder | Embedded Coder | no | yes | n/a | **yes (new, ANSI C)** |
+| Small-signal / loop design, compensators | partial | yes | yes | AC only | yes | no | yes |
+| Solar, EV, optoelectronics, power-system studies | separate | no | separate | no | no | no | built in |
+| Cost | licence | licence | licence | free / licence | licence | hardware | free, open source |
+
+Still behind the commercial tools: no hard real-time target (HIL works through a software-paced link or lock-step), no 3-D FEM magnetics
+(a 2-D solver is included), no plant FMU export (controller FMUs only), and no vendor-signed device models (the built-in library holds *generic*
+parts per technology class; vendor files are read from the user's own copy). Step sizes are fixed, with optional event location. The sections below describe the new pieces.
+
+### SPICE compatibility
+
+`PULSE(v1 v2 td tr tf pw per)`, `EXP(...)`, `PWL(t1 v1 t2 v2 ...)` sources; `.model NAME D|NPN|PNP|NMOS|PMOS(param=value ...)`
+cards referenced from `D`, `Q` and `M` lines (a four-node SPICE `M` line with a bulk node works); `.include` / `.lib`
+files; `.meas` as an alias of `.measure`; and parameter sweeps:
+
+```
+.param R1=100
+.step param R1 list 100 1k 10k          ; or: .step param R1 100 1k 100
+.tran 2u 2m
+```
+
+```python
+nl = netlist.load("circuit.net")
+runs = nl.run_steps()          # {100.0: Results, 1000.0: Results, ...}; several .step lines give a Cartesian product
+```
+
+### Periodic steady state
+
+```python
+from openpe.steady import steady_state
+ss = steady_state(circuit, period=20e-6, dt=0.1e-6)
+ss.results, ss.state, ss.converged       # one converged period and the periodic capacitor / inductor states
+```
+
+A shooting method with Anderson acceleration on the capacitor voltages and inductor currents. The buck converter above
+needs 4 simulated periods instead of ~600, which is the same answer in 1/150 of the time. Circuits with stateful control
+blocks (PI, filters ...) fall back to `mode="settle"` because controller states cannot be set from outside.
+
+### Conducted EMI
+
+```python
+from openpe import emi
+node = emi.add_lisn(circuit, supply="vsrc", eut="in")          # CISPR-16 50 uH / 50 ohm network
+f, dbuv = emi.spectrum_dbuv(window.t, window[f"V({node})"])
+print(emi.check(f, dbuv, cls="B"))                              # CISPR 32 class A/B, QP or average limit
+L, C = emi.lc_filter(f_sw=100e3, attenuation_db=45, z0=2.0)    # first-guess differential-mode filter
+```
+
+The spectrum is an FFT estimate, which is a pre-compliance indication and not a quasi-peak receiver reading.
+
+### Motors and drives
+
+`InductionMotor` (netlist `U`) models a squirrel-cage machine with rotor-flux dynamics, so direct-on-line starting,
+stall, load steps and inverter drives work; `induction_motor_params(power, vll, freq, poles)` gives nameplate-based
+parameters. The PM machine now produces torque at standstill. `ABCtoDQ` / `DQtoABC` take an `offset`
+(use `-pi/2` with the PM machine). Ready-made drives:
+
+```python
+from openpe import drives
+c = drives.pmsm_foc(vdc=400, speed_ref=100.0, load=3.0)         # speed PI -> iq*, id* = 0, current PIs, SVPWM
+c = drives.induction_vf(params=induction_motor_params(7.5e3), freq_ref=50.0)
+res = c.simulate(dt=0.5e-6, t_end=0.2)                           # closed loops need ~200 steps per PWM period
+```
+
+The machine's `Te` probe follows the generator convention, so motoring torque is negative.
+
+### Device library and loss tables
+
+```python
+from openpe import devicelib
+dev = devicelib.get("SiC-1200V-40m")                            # or devicelib.Device(...) with your datasheet tables
+print(devicelib.analyse(window, "Q1", dev, vdc=400, ta=60, rth_sink=0.3))
+```
+
+Conduction loss from the on-state curve, switching energy looked up at each commutation current and scaled with
+voltage and temperature, and a Foster network with the electro-thermal loop closed (hot junction, higher Rds(on), more
+loss). Parts: SiC MOSFET 650 V / 1.2 kV, GaN, Si MOSFET, IGBT, SiC and Si diodes. These are *generic* parts typical of
+their technology, not a manufacturer's datasheet.
+
+### C code generation
+
+```python
+from openpe import codegen
+codegen.write("out", control_circuit, dt=50e-6, name="foc")      # foc.c / foc.h with foc_init() and foc_step()
+```
+
+Sensors become the input struct, duty cycles the output struct, and filters / PIs are the same Tustin and
+anti-windup arithmetic as the simulation (the test compares them to 1e-12). Unsupported blocks raise an error instead
+of producing wrong code.
+
+### Discontinuous conduction models
+
+```python
+from openpe.smallsignal import dcm_model
+m = dcm_model("boost", vin=12, vout=24, L=4e-6, C=100e-6, R=10.0, fsw=100e3)
+print(m.to_text()); m.gvd, m.gvg            # single-pole control-to-output and line-to-output transfer functions
+```
+
+Buck, boost and buck-boost in DCM (reduced-order model). The duty ratio matches a simulation to better than 2 %. It
+raises an error when the converter would be in CCM at that load, so you cannot design against the wrong model.
+
+### Tolerance, sensitivity and worst-case analysis
+
+```python
+from openpe import tolerance as tol
+spec = {"R1": 0.01, "C1": 0.2, "Vin": ("uniform", 0.05), "B3:kp": 0.05}      # name[:attribute] -> tolerance
+metric = lambda res: res.last(0.5e-3).mean("V(out)")
+mc = tol.monte_carlo(circuit, spec, metric, dict(dt=0.1e-6, t_end=4e-3), n=200, seed=1, workers=4, limits=(11.8, 12.2))
+print(mc)                                            # mean, sigma, percentiles and yield
+print(tol.sensitivity(circuit, spec, metric, sim))   # % of metric per % of parameter, ranked
+print(tol.worst_case(circuit, spec, metric, sim))    # extreme corners (assumes a monotonic metric)
+```
+
+Runs are reproducible with `seed`, parallel with `workers`, and parts can share a draw with `groups=[("R1", "R2")]`.
+
+### Grid-connected inverter
+
+`openpe.gridtie.single_phase_inverter(p_ref=2000, q_ref=500, lcl=False, zg=0)` builds a full-bridge inverter with a
+PR current regulator, SOGI synchronisation and grid-voltage feed-forward. It tracks the real and reactive power
+commands to a few percent with under 1 % current THD in the test (including an LCL filter and a weak grid with
+`zg=2e-3`); `gridtie.injected_power(res)` returns P and Q. Change the commands at run time with `c.at(t, "p_cmd", 1000)`.
+
+### Reliability
+
+`openpe.reliability`: electrolytic-capacitor life (10-degree rule with ripple self-heating), Bayerer power-cycling life
+and Miner's-rule mission damage, and parts-count MTBF with an Arrhenius temperature factor. They are first-order
+design-review models, not supplier lifetime data.
+
+### HTML reports
+
+`openpe.report.circuit_report(circuit, res, signals=[...], measures={...}, loss=..., emi_result=...)` writes a single
+self-contained HTML file (embedded plots, tables, component list); use `Report` for custom layouts.
+
+### Validation against closed-form references
+
+```
+python -m openpe validate        # 17 cases, exit status 1 if any is out of tolerance
+```
+
+Time constants, damping, rectifier averages (half-wave, bridge, three-phase), CCM buck / boost / buck-boost ratios,
+filter corners, resonance, a Shockley diode bias point, transformer ratio, loss balance, thermal impedance, DC-motor
+speed and a load-flow check, each against its textbook value (all within 3 %, most within 0.1 %). This checks the solver
+against mathematics, not against another simulator: cross-check against LTspice or PLECS for sign-off.
+`openpe.validation.run()` returns the rows for your own reports.
+
+### Noise analysis
+
+```python
+n = circuit.noise("out", np.logspace(1, 7, 200), source="V1")      # or  .noise V(out) dec 20 10 10meg source=V1
+n.onoise, n.inoise, n.rms(), n.contrib, n.dominant(1e3)
+```
+
+Thermal noise of resistors and shot noise of PN diodes through the AC small-signal matrix; an RC network returns the
+textbook kT/C. BJT, MOSFET, op-amp and flicker noise are not modelled.
+
+### Contingency analysis and voltage stability
+
+```python
+from openpe.power import contingency, pv_curve
+print(contingency(ps).to_text())      # N-1: every branch / generator / utility out, voltage and loading violations, islands
+print(pv_curve(ps, step=0.1).to_text())   # nose point, margin to collapse, weakest bus
+```
+
+Also in `.psys` files as `analysis contingency` and `analysis pvcurve`.
+
+### Adaptive time stepping and event location
+
+```python
+res = circuit.simulate(dt=1e-6, t_end=12e-3, adaptive=True)      # netlist:  .tran 1u 12m adaptive=1
+```
+
+With `adaptive=True` every nominal step is split at the exact instants where a PWM carrier crosses its modulation
+input (for PWM blocks that drive a switch directly) and where a diode or thyristor current crosses zero (found by
+bisection to 0.25 % of the step). Output is still recorded on the uniform grid, so FFT, THD and EMI tools keep
+working. A buck converter at 2 us steps (5 steps per switching period) reproduces the 25 ns reference output within
+0.1 V, where the fixed grid is off by more than 0.5 V; a discontinuous-conduction buck at 0.5 us lands within 1 %
+of the 10 ns reference where the fixed grid returns 9.7 V against 12.1 V. Costs extra matrix factorisations per
+switching event; off by default, and with it off the results are bit-identical to before. PWM edges hidden behind a
+`DEADTIME` or logic block stay on the step grid.
+
+### Peak-current-mode control
+
+```python
+from openpe.smallsignal import peak_current_model
+m = peak_current_model("buck", vin=24, vout=10, L=47e-6, C=100e-6, R=5.0, fsw=100e3, ri=0.5, se=2e4)
+print(m.to_text()); m.gvc, m.gvg          # control-to-output and line-to-output transfer functions
+```
+
+Buck, boost and buck-boost in CCM. The `PeakCurrentMode` block (netlist `B1 PCM gate il vc fclk=100k ri=0.5 se=2e4`) is the
+matching clock / comparator / ramp modulator for switch-level simulation. The model linearises the current-source
+behaviour of the inductor (DC gain, output pole, line gain), adds the right-half-plane zero of the boost and buck-boost and the ESR
+zero, and applies the Ridley sampled-data double pole at fsw/2; it reports when the duty is above 50 % without enough
+ramp (subharmonic instability). Checked against simulation: buck DC gain within 1 %, boost within 3 %, and the buck's
+step-response time constant within 5 % (0.2 % in the test run). The sampled-data double pole and the RHP-zero frequency are
+from the literature and are not verified by simulation here.
+
+### Behavioural sources and SPICE model libraries (clean-room, no vendor content)
+
+```
+.param gain=3 k={gain*2}
+.func sq(x) {x*x}
+B1 out 0 V=k*V(in)+0.1*sq(V(in))             ; also  I=...,  E1 y 0 value={...},  G1 z 0 value={...}
+.lib parts.lib DIODES                         ; sections  .lib NAME ... .endl  and plain .include files
+```
+
+Expressions support `V(n)`, `V(a,b)`, `I(element)`, `time`, `.param` names, `.func` functions, `limit`, `if`, `u`, `uramp`, `pwr`, `^`, SPICE
+suffixes and `{...}` arithmetic anywhere in a line. They are parsed into a restricted syntax tree (no Python beyond arithmetic can
+run) and linearised by Newton iteration. Subcircuits accept `PARAMS:`; vendor-style directives that OpenPE does not use
+(`.options`, `.temp`, `.save`, `.probe`, `.global` ...) and `.model` types it has no device for are skipped with a warning
+instead of an error.
+
+**Licensing.** All of this is original code written from the public SPICE syntax conventions. OpenPE ships no manufacturer model, library
+or netlist and copies nothing from any simulator's source. Vendor models (MOSFET, IGBT, op-amp ...) are the vendors' copyright: download
+them from the manufacturer under their terms and load them with `.lib` / `.include`; OpenPE only reads the file you point it at. Models that use
+unsupported devices or encrypted content cannot be read and are skipped with a warning.
+
+### Unbalanced load flow and optimal power flow
+
+```python
+from openpe.power import unbalanced_load_flow, opf
+ps.add_load("LD", "B", 4.0, pf=0.9, phases=(0.6, 0.3, 0.1))       # share of the load on phases a, b, c
+r = unbalanced_load_flow(ps); r.vuf("B"), r.zero_sequence_pct("B"), r.voltages["B"], r.current_ka("L1")
+r = opf(ps, costs={"G1": (0, 20, 0.02), "G2": (0, 35, 0.01), "U": (0, 60, 0)}, method="dc")   # or "ac"
+r.dispatch, r.cost, r.lmp, r.flows, r.binding
+```
+
+`unbalanced_load_flow` solves in phase coordinates (3x3 branch matrices from the sequence impedances, per-phase constant-power
+loads) and equals the positive-sequence load flow for balanced data to 1e-6 pu. It does not model transformer winding
+connections, phase shifts, single-phase laterals or neutral return (see the module docstring).
+`opf` is a least-cost dispatch with branch limits, solved by an ADMM quadratic-programme solver written for the project; it returns
+locational marginal prices from the multipliers, and the unit marginal costs equal the LMP at their buses in the tests.
+`method="ac"` is a DC optimum plus AC loss compensation and a voltage / loading check, **not** a full AC-OPF (no voltage or reactive-power
+optimisation). Both are available in `.psys` files (`analysis unbalanced`, `analysis opf method=ac`).
+
+### Hardware-in-the-loop and software-in-the-loop (`openpe.hil`)
+
+```python
+plant = pe.Circuit(...)                   # power stage; the controller's outputs enter through  pe.External("duty")  blocks
+ctl = pe.Circuit(...)                     # the control schematic (sensor blocks = inputs)
+cc = hil.CController.from_circuit(ctl, dt, outputs=["duty"])        # generated C, compiled with gcc, called through ctypes (SIL)
+res = hil.HILRunner(plant, dt, sensors=["V(out)"], actuators=["duty"], controller=cc, adaptive=True).run(8e-3)
+
+# the same loop against a board: swap the controller for a link
+dev = hil.LinkController(hil.UDPLink("192.168.1.50", 9000))          # or hil.SerialLink("/dev/ttyUSB0", 921600)  (needs pyserial)
+hil.HILRunner(plant, dt, ["V(out)"], ["duty"], dev).run(1.0, realtime=True)     # paced on the wall clock; res.meta["hil"] counts overruns
+```
+
+Software mode (a Python function or the compiled generated C) and hardware mode (frames over UDP or serial) share one code path, and
+the plant sees the controller's output with the same one-step delay as any control block. In the tests the compiled-C
+controller reproduces the in-circuit blocks' waveform to 1e-6, and the UDP path is exercised end to end against `hil.UDPDevice`,
+an emulated target (also the template for firmware: frame = `0xA55A | seq | n | n x float32 | CRC-16`).
+**Not verified:** a physical board or serial adapter, and hard real-time behaviour: a general-purpose OS loop shows about a millisecond of
+jitter, so use `realtime=False` (lock-step) for small steps and `realtime=True` only for slow plants or as a pacing aid.
+
+### FMI 2.0 Co-Simulation export and import (`openpe.fmu`)
+
+```python
+fmu.export_fmu(ctl, dt=50e-6, path="buck_ctl.fmu", name="BuckCtl", outputs=["duty"])    # PLECS / Simulink / FMPy / Dymola ...
+plant.add(pe.VoltageSensor("vo", "out"), fmu.FMUBlock(["duty"], ["vo"], "buck_ctl.fmu"))     # run any CS FMU as a control block
+```
+
+The export compiles the generated controller plus a hand-written FMI 2.0 interface for the platform you are on and ships the C sources, so
+other platforms can be rebuilt (`gcc -shared -fPIC -I. *.c -lm`). Round trip tested: the FMU matches the Python blocks to 1e-12 in lock step.
+**Not provided:** exporting a *plant* as an FMU (it would have to embed the Python runtime), Model Exchange and FMI 3.0.
+Run an exported file through your tool chain's FMI compliance checker before relying on it.
+
+### 2-D magnetic field solver (`openpe.fem`)
+
+```python
+g = fem.ee_core_inductor(center_leg=0.02, window_w=0.02, window_h=0.03, yoke=0.01, gap=4e-3, depth=0.02, turns=40, mu_r=2000, n=(240, 180))
+sol = g.solve(current=2.0)                       # solver="cg" (numpy only) | "scipy" (sparse direct, faster) | "auto"
+sol.inductance, sol.b_max("core"), sol.flux_linkage(); sol.to_vtk("field.vtk"); sol.plot("field.png")
+```
+
+A planar finite-volume magnetostatic solver with materials by rectangle, constant permeability or a B-H curve (Picard iteration),
+windings by turns and current, and fringing included. The gapped EE core lands 1.6x above the textbook no-fringing formula, as
+the fringing factor predicts, converges within 8 % between grids, and a closed ring is within 25 % of the mean-path formula. It is a 2-D
+estimate: no eddy currents, no 3-D leakage, no losses (see `magnetics.py` for those), and uniform grid cells, so keep the gap at least 3 cells wide
+(a warning tells you). It is **not** a replacement for a 3-D FEM package; the VTK export lets you inspect the field in ParaView.
+
+### Performance: where the time goes
+
+Measured with the profiler on a closed-loop buck converter: about 20 000 steps per second (50 us per step), and on a 600-node RC
+ladder 400 steps per second. In both cases the dominant cost is Python-level work per element (stamping the right-hand side, updating
+states, collecting probes), not the linear algebra: the dense matrix-vector products are about a fifth of the time even at 600 nodes. A sparse
+or compiled linear solver would therefore give roughly 1.2x on large circuits and nothing on small ones, so none was added; a real
+speed-up needs vectorised element stamping or compiled element kernels, which is a larger redesign. The practical levers today are `adaptive=True`
+(accurate results at 5-20 steps per switching period instead of 250), `record_every`, and `workers=` in the Monte-Carlo tools.
 
 ## Feature overview
 

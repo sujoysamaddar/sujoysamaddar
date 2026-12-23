@@ -365,6 +365,76 @@ class PWM(Block):
         return g if len(self.outputs) == 1 else (g, 1.0 - g)
 
 
+    # -- exact carrier crossings, used by the simulator's adaptive mode ---------------------------------
+    def _level(self, u):
+        return (u - self.vmin) / (self.vmax - self.vmin)
+
+    def gate_at(self, t, u):
+        """Continuous-time gate value (1.0 / 0.0) at absolute time ``t`` for a held modulation input ``u``."""
+        frac = (t * self.freq + self.phase / 360.0) % 1.0
+        c = (2 * frac if frac < 0.5 else 2 - 2 * frac) if self.carrier == "triangle" else frac
+        return 1.0 if self._level(u) > c else 0.0
+
+    def carrier_edges(self, t0, t1, u):
+        """Times in (t0, t1] at which the carrier crosses the level ``u`` (the gate flips)."""
+        a = self._level(u)
+        if a <= 0.0 or a >= 1.0:
+            return []
+        fr = [a / 2, 1 - a / 2] if self.carrier == "triangle" else [a]
+        ph = self.phase / 360.0
+        out = []
+        for f in fr:
+            m0 = math.floor(t0 * self.freq + ph - f) - 1
+            m1 = math.ceil(t1 * self.freq + ph - f) + 1
+            for m in range(m0, m1 + 1):
+                te = (m + f - ph) / self.freq
+                if t0 < te <= t1:
+                    out.append(te)
+        return sorted(out)
+
+
+class External(Block):
+    """Signal written by an external controller (hardware or software in the loop, see :mod:`openpe.hil`); ``ic`` until the first value arrives."""
+
+    def __init__(self, out, name=None, ic=0.0):
+        super().__init__(out)
+        self.key, self.ic = name or out, float(ic)
+
+    def step(self, u, ctx):
+        return ctx.ext.get(self.key, self.ic)
+
+
+class PeakCurrentMode(Block):
+    """Peak-current-mode modulator: a clock sets the gate, and it resets when the sensed current plus the compensating ramp reaches
+    the control voltage,  ri * i + se * (t - t_clock) >= vc.
+
+    inputs ``il`` (inductor / switch current, A) and ``vc`` (control voltage, V); ``fclk`` clock (Hz), ``ri`` sense gain (V/A), ``se`` ramp slope
+    (V/s).  The gate is evaluated once per time step, so the trip instant is quantised to one step: use 500+ steps per clock period
+    when comparing with the model of :func:`openpe.smallsignal.peak_current_model`.
+    """
+
+    def __init__(self, out, il, vc, fclk, ri=1.0, se=0.0, out_comp=None):
+        outs = [out] if out_comp is None else [out, out_comp]
+        super().__init__(outs, [il, vc])
+        self.fclk, self.ri, self.se = float(fclk), float(ri), float(se)
+        if self.fclk <= 0 or self.ri <= 0:
+            raise ValueError("PeakCurrentMode needs fclk > 0 and ri > 0")
+
+    def init(self, ctx):
+        self.state, self.t_clk = 0.0, -1.0
+
+    def step(self, u, ctx):
+        il, vc = u
+        t = ctx.t + 0.5 * ctx.dt                       # the gate drives the interval (t, t + dt]
+        period = 1.0 / self.fclk
+        if self.t_clk < 0 or t - self.t_clk >= period - 1e-12:
+            self.t_clk = math.floor(t * self.fclk + 1e-9) / self.fclk
+            self.state = 1.0
+        if self.ri * il + self.se * (t - self.t_clk) >= vc:
+            self.state = 0.0
+        return self.state if len(self.outputs) == 1 else (self.state, 1.0 - self.state)
+
+
 # ---------------------------------------------------------------------------
 # Dynamic blocks
 # ---------------------------------------------------------------------------
@@ -691,12 +761,14 @@ class RMSMeter(MovingAverage):
 class ABCtoDQ(Block):
     """Amplitude-invariant Park transform. outputs (d, q, 0)."""
 
-    def __init__(self, out_d, out_q, a, b, c, theta, out_0=None):
+    def __init__(self, out_d, out_q, a, b, c, theta, out_0=None, offset=0.0):
         outs = [out_d, out_q] + ([out_0] if out_0 else [])
         super().__init__(outs, [a, b, c, theta])
+        self.offset = float(offset)          # added to theta: -pi/2 for a PM machine whose phase-a EMF is cos(theta)
 
     def step(self, u, ctx):
         a, b, c, th = u
+        th = th + self.offset
         k = 2.0 / 3.0
         d = k * (a * math.cos(th) + b * math.cos(th - 2 * math.pi / 3) + c * math.cos(th + 2 * math.pi / 3))
         q = -k * (a * math.sin(th) + b * math.sin(th - 2 * math.pi / 3) + c * math.sin(th + 2 * math.pi / 3))
@@ -707,11 +779,13 @@ class ABCtoDQ(Block):
 class DQtoABC(Block):
     """Inverse Park transform. outputs (a, b, c)."""
 
-    def __init__(self, out_a, out_b, out_c, d, q, theta):
+    def __init__(self, out_a, out_b, out_c, d, q, theta, offset=0.0):
         super().__init__([out_a, out_b, out_c], [d, q, theta])
+        self.offset = float(offset)
 
     def step(self, u, ctx):
         d, q, th = u
+        th = th + self.offset
         return tuple(d * math.cos(th - s) - q * math.sin(th - s) for s in (0.0, 2 * math.pi / 3, -2 * math.pi / 3))
 
 
@@ -787,3 +861,4 @@ class SVPWM(Block):
     def step(self, u, ctx):
         vcm = 0.5 * (max(u) + min(u))
         return tuple(min(1.0, max(0.0, 0.5 + (v - vcm) / self.vdc)) for v in u)
+

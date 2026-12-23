@@ -1001,3 +1001,110 @@ def test_fem_input_validation():
     g.add_rect("tiny", 0.0501, 0.0501, 0.0502, 0.0502, mu_r=100)
     with pytest.raises(ValueError):
         g.solve()
+
+
+# ---------------------------------------------------------------- solver speed: element banks and sparse LU
+from openpe import benchmark  # noqa: E402
+from openpe.simulator import Simulator  # noqa: E402
+
+
+def _compare(a, b, tol):
+    assert a.names == b.names
+    assert max(float(np.max(np.abs(a[k] - b[k]))) for k in a.names) <= tol
+
+
+def test_element_banks_reproduce_the_per_element_path_exactly():
+    c = benchmark.ladder(60)
+    banked = Simulator(c, 2e-6, 1e-3, sparse_min=10 ** 9).run()
+    plain = Simulator(c, 2e-6, 1e-3, banks=False, sparse_min=10 ** 9).run()
+    _compare(banked, plain, 1e-12)
+    s = Simulator(c, 2e-6, 1e-4)
+    assert {b.kind for b in s.banks} == {"R", "C", "L"} and not any(e.name.startswith("R1") for e in s.loose if type(e).__name__ == "Resistor")
+    small = Simulator(benchmark.buck(), 1e-6, 1e-5)
+    assert small.banks == []                                                    # tiny circuits keep the plain path
+
+
+def test_banks_follow_value_changes_and_initial_conditions():
+    def build():
+        c = pe.Circuit("rc")
+        c.V("V1", "in", "0", 5.0)
+        for k in range(10):
+            c.R(f"R{k}", "in" if k == 0 else f"n{k}", f"n{k + 1}", 100.0)
+            c.C(f"C{k}", f"n{k + 1}", "0", 1e-6, ic=0.5 if k == 3 else 0.0)
+            c.L(f"L{k}", f"n{k + 1}", f"q{k}", 1e-4, ic=0.01 if k == 2 else 0.0)
+            c.R(f"Q{k}", f"q{k}", "0", 1e3)
+        c.at(2e-4, "R4", 470.0)
+        c.at(4e-4, "C5", 2e-6)
+        return c
+    a = Simulator(build(), 2e-6, 8e-4, sparse_min=10 ** 9).run()
+    b = Simulator(build(), 2e-6, 8e-4, banks=False, sparse_min=10 ** 9).run()
+    _compare(a, b, 1e-12)
+    assert a.meta["stats"]["value_changes"] == 2
+
+
+def test_banks_with_nonlinear_device_and_substep_restore():
+    c = benchmark.ladder(40)
+    c.add(pe.PNDiode("Dz", "n10", "0", is_=1e-12))
+    banked = Simulator(c, 2e-6, 5e-4).run()
+    plain = Simulator(c, 2e-6, 5e-4, banks=False).run()
+    _compare(banked, plain, 1e-9)
+
+
+def test_sparse_lu_matches_dense_and_is_faster_on_a_large_circuit():
+    c = benchmark.ladder(300)
+    d = Simulator(c, 2e-6, 4e-4, sparse_min=10 ** 9)
+    t0 = __import__("time").perf_counter()
+    dense = d.run()
+    t_dense = __import__("time").perf_counter() - t0
+    s = Simulator(c, 2e-6, 4e-4, sparse_min=100)
+    t0 = __import__("time").perf_counter()
+    sparse = s.run()
+    t_sparse = __import__("time").perf_counter() - t0
+    if not s.sparse_ok:
+        pytest.skip("SciPy not installed")
+    _compare(dense, sparse, 1e-9)
+    assert t_sparse < t_dense
+
+
+def test_benchmark_runs_and_cli(capsys):
+    out = benchmark.run(quick=True, verbose=False)
+    assert len(out) == 5 and all(v[0] > 0 for v in out.values())
+    from openpe.__main__ import main
+    assert main(["bench", "--quick"]) == 0
+    assert "steps/s" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- cross-simulator validation against ngspice
+from openpe import crossval  # noqa: E402
+
+needs_ngspice = pytest.mark.skipif(crossval.ngspice_path() is None, reason="ngspice not installed")
+
+
+@needs_ngspice
+def test_crossval_all_cases_agree_with_ngspice():
+    rows = crossval.run()
+    bad = [crossval.format_row(r) for r in rows if not r.passed]
+    assert not bad, "\n".join(bad)
+    assert len(rows) >= 14
+    assert "agree with ngspice" in crossval.report(rows)
+
+
+@needs_ngspice
+def test_crossval_detects_a_wrong_model(monkeypatch):
+    """A deliberately wrong model must show up as a failure, otherwise the comparison proves nothing."""
+    from openpe import elements as el
+    orig = el.Capacitor.__init__
+
+    def bad(self, name, a, b, c, ic=0.0):
+        orig(self, name, a, b, c * 1.2, ic)
+    monkeypatch.setattr(el.Capacitor, "__init__", bad)
+    assert not crossval.case_rc_step().passed
+
+
+def test_crossval_cli_message_without_ngspice(monkeypatch, capsys):
+    monkeypatch.setattr(crossval, "ngspice_path", lambda: None)
+    from openpe.__main__ import main
+    assert main(["validate", "--ngspice"]) == 2
+    assert "ngspice not found" in capsys.readouterr().out
+    with pytest.raises(RuntimeError):
+        crossval.run()

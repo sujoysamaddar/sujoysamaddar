@@ -530,7 +530,10 @@ def main(argv=None):
     cv.add_argument("--bode", metavar="PNG", help="plot the plant, compensator and loop gain (topologies with an averaged model)")
     cv.add_argument("--efficiency", action="store_true", help="estimated efficiency at 10 / 25 / 50 / 75 / 100 % load")
     sub.add_parser("blocks", help="list control block types")
-    sub.add_parser("validate", help="check the solver against closed-form references (exit status 1 if any case is out of tolerance)")
+    bn = sub.add_parser("bench", help="time the solver on a few reference workloads (steps per second)")
+    bn.add_argument("--quick", action="store_true", help="shorter runs")
+    vd = sub.add_parser("validate", help="check the solver against closed-form references (exit status 1 if any case is out of tolerance)")
+    vd.add_argument("--ngspice", action="store_true", help="also compare with ngspice on the same circuits (needs ngspice on PATH)")
     gui = sub.add_parser("gui", help="start OpenPE Studio, the desktop GUI (default)")
     gui.add_argument("netlist", nargs="?", help="netlist to open")
     ed = sub.add_parser("editor", help="start the drag-and-drop schematic editor in a browser")
@@ -561,11 +564,26 @@ def main(argv=None):
         serve(args.host, args.port, open_browser=not args.no_browser)
         return 0
 
+    if args.cmd == "bench":
+        from . import benchmark
+        benchmark.run(quick=args.quick)
+        return 0
+
     if args.cmd == "validate":
         from . import validation
         rows = validation.run()
         print(validation.report(rows))
-        return 0 if all(c.passed for c in rows) else 1
+        ok = all(c.passed for c in rows)
+        if args.ngspice:
+            from . import crossval
+            if crossval.ngspice_path() is None:
+                print("ngspice not found on PATH: install it (apt install ngspice) to run the cross-simulator comparison")
+                return 2
+            print()
+            xr = crossval.run()
+            print(crossval.report(xr))
+            ok = ok and all(c.passed for c in xr)
+        return 0 if ok else 1
 
     if args.cmd == "blocks":
         from .netlist import BLOCK_TYPES

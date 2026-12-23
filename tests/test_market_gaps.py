@@ -1,0 +1,278 @@
+"""Gap-closing features: SPICE compatibility, steady-state, EMI, induction motor + FOC, device library, C codegen."""
+import math
+import shutil
+import subprocess
+
+import numpy as np
+import pytest
+
+import openpe as pe
+from openpe import codegen, devicelib, drives, emi
+from openpe.machines import InductionMotor, induction_motor_params
+from openpe.netlist import parse
+from openpe.steady import steady_state
+from openpe.waveforms import Exp, Pulse
+
+
+# ---------------------------------------------------------------- SPICE compatibility
+def test_pulse_and_exp_waveforms():
+    p = Pulse(0, 5, td=1e-3, tr=1e-4, tf=1e-4, pw=4e-4, per=1e-3)
+    assert p(0) == 0 and p(1e-3 + 1e-4 + 1e-4) == 5 and p(1e-3 + 5e-5) == pytest.approx(2.5)
+    assert p(1e-3 + 1e-4 + 4e-4 + 5e-5) == pytest.approx(2.5) and p(2e-3 + 2e-4) == 5     # periodic
+    with pytest.raises(ValueError):
+        Pulse(0, 1, 0, 1e-3, 1e-3, 1e-3, 2e-3)
+    e = Exp(0, 1, td1=0, tau1=1e-3, td2=5e-3, tau2=1e-3)
+    assert e(4e-3) == pytest.approx(1 - math.exp(-4), rel=1e-6) and e(1.0) < 0.05
+
+
+def test_netlist_pulse_model_and_step():
+    nl = parse("""
+.param R1=100
+.model DMOD D(Is=1e-12 N=1.5 Cjo=1p)
+V1 in 0 PULSE(0 10 0 1u 1u 0.4m 1m)
+R1 in a {R1}
+D1 a 0 DMOD
+.step param R1 list 100 1k
+.tran 2u 2m
+""")
+    d = next(e for e in nl.circuit.elements if e.name == "D1")
+    assert d.is_ == 1e-12 and d.n == 1.5
+    runs = nl.run_steps()
+    assert list(runs) == [100.0, 1000.0]
+    assert runs[100.0]["V(a)"].max() > runs[1000.0]["V(a)"].max()           # more current -> higher diode drop
+    assert np.isclose(runs[100.0]["V(in)"].max(), 10, atol=1e-6)
+
+
+def test_netlist_pwl_meas_include_and_mos_model(tmp_path):
+    (tmp_path / "parts.lib").write_text(".model MYN NMOS(VTO=2 KP=0.1)\n.model QN NPN(BF=150 IS=1e-15)\n")
+    nl = parse("""
+.include parts.lib
+V1 in 0 PWL(0 0 1m 5 2m 5)
+R1 in out 1k
+M1 out in 0 0 MYN
+Q1 out in 0 QN
+.meas avg V(out)
+.tran 10u 2m
+""", base_dir=str(tmp_path))
+    m = next(e for e in nl.circuit.elements if e.name == "M1")
+    assert m.vth == 2.0 and nl.measures
+    assert nl.run()["V(in)"][-1] == pytest.approx(5.0)
+    with pytest.raises(ValueError):
+        parse(".include missing.lib\nR1 a 0 1k\n")
+
+
+def test_step_sweep_product_and_errors():
+    nl = parse(".param A=1 B=1\nV1 a 0 {A}\nR1 a b {B}\nR2 b 0 1k\n.step param A list 1 2\n.step param B list 1k 3k\n.tran 1u 10u\n")
+    assert len(nl.run_steps()) == 4
+    with pytest.raises(ValueError):
+        parse(".step oct dec 3\nR1 a 0 1\n")
+
+
+# ---------------------------------------------------------------- steady state
+def _buck(duty=0.25):
+    c = pe.Circuit("buck")
+    c.V("Vin", "in", "0", 48)
+    c.S("Q1", "in", "sw", "gate")
+    c.D("D1", "0", "sw")
+    c.L("L1", "sw", "out", 100e-6)
+    c.C("C1", "out", "0", 220e-6)
+    c.R("Rl", "out", "0", 6.0)
+    c.add(pe.Constant("duty", duty), pe.PWM("gate", "duty", freq=50e3))
+    return c
+
+
+def test_steady_state_matches_long_transient():
+    ss = steady_state(_buck(), 20e-6, 0.1e-6)
+    assert ss.converged and ss.mode == "shooting" and ss.iterations < 15
+    assert ss.state["C1"] == pytest.approx(12.0, abs=0.1) and ss.state["L1"] == pytest.approx(2.0, abs=0.05)
+    long = _buck().simulate(0.1e-6, 12e-3)
+    assert ss.results["V(out)"].mean() == pytest.approx(long.last(20e-6)["V(out)"].mean(), abs=0.02)
+    with pytest.raises(ValueError):
+        steady_state(_buck(), 20e-6, 15e-6)
+
+
+def test_steady_state_settle_mode_for_closed_loop():
+    c = pe.Circuit("buck pi")
+    c.V("Vin", "in", "0", 48)
+    c.S("Q1", "in", "sw", "gate")
+    c.D("D1", "0", "sw")
+    c.L("L1", "sw", "out", 100e-6)
+    c.C("C1", "out", "0", 220e-6)
+    c.R("Rl", "out", "0", 6.0)
+    c.add(pe.VoltageSensor("vo", "out"), pe.Constant("vr", 12.0), pe.Sum("e", ["vr", "vo"], "+-"),
+          pe.PI("duty", "e", kp=0.02, ki=100, lo=0, hi=0.9), pe.PWM("gate", "duty", freq=50e3))
+    ss = steady_state(c, 20e-6, 0.1e-6, settle_periods=3)
+    assert ss.mode == "settle" and len(ss.history) == 3
+
+
+# ---------------------------------------------------------------- EMI
+def test_emi_limits_spectrum_and_filter():
+    f = np.array([100e3, 150e3, 300e3, 500e3, 2e6, 6e6, 40e6])
+    lim = emi.limit_dbuv(f, cls="B", detector="qp")
+    assert np.isnan(lim[0]) and lim[1] == pytest.approx(66) and lim[3] == pytest.approx(56)
+    assert lim[4] == 56 and lim[5] == 60 and np.isnan(lim[6])
+    assert emi.limit_dbuv(300e3, cls="A")[()] == 79
+    t = np.arange(0, 1e-3, 1e-7)
+    v = 0.01 * np.sin(2 * math.pi * 1e6 * t)                       # 10 mV peak -> 7.07 mV rms = 77 dBuV
+    fs, db = emi.spectrum_dbuv(t, v)
+    assert fs[np.argmax(db)] == pytest.approx(1e6, rel=0.01) and db.max() == pytest.approx(77, abs=1.0)
+    rep = emi.check(fs, db, cls="B")
+    assert not rep.passed and rep.worst_margin_db < -15
+    assert emi.check(fs, db - 40, cls="B").passed
+    L, C = emi.lc_filter(100e3, 40, z0=2.0)
+    fc = 1 / (2 * math.pi * math.sqrt(L * C))
+    assert fc == pytest.approx(100e3 / 10, rel=1e-6)
+
+
+def test_emi_lisn_in_simulation():
+    c = pe.Circuit("emi")
+    c.V("Vs", "vsrc", "0", 48)
+    node = emi.add_lisn(c, "vsrc", "in")
+    c.C("Cin", "in", "0", 10e-6)
+    c.S("Q1", "in", "sw", "g", ron=20e-3)
+    c.D("D1", "0", "sw")
+    c.L("L1", "sw", "out", 100e-6)
+    c.C("C1", "out", "0", 220e-6)
+    c.R("Rl", "out", "0", 6.0)
+    c.add(pe.Constant("d", 0.25), pe.PWM("g", "d", 100e3))
+    r = c.simulate(10e-9, 0.6e-3)
+    w = r.last(0.2e-3)
+    f, db = emi.spectrum_dbuv(w.t, w[f"V({node})"])
+    rep = emi.check(f, db, cls="B")
+    assert rep.f is not None and np.isfinite(rep.worst_margin_db)
+
+
+# ---------------------------------------------------------------- induction motor, PMSM FOC
+def test_induction_motor_direct_on_line_start():
+    pr = induction_motor_params(7.5e3)
+    c = pe.Circuit("im")
+    c.add(pe.ThreePhaseSource("Vs", "a", "b", "c", "0", 400, 50))
+    c.add(InductionMotor("M1", "a", "b", "c", "n", t_load=lambda t, w: 20.0, **pr))
+    c.R("Rn", "n", "0", 1e6)
+    r = c.simulate(100e-6, 1.6)
+    rpm = r["rpm(M1)"][-1]
+    assert 1450 < rpm < 1500 and 0.0 < r["slip(M1)"][-1] < 0.04
+    assert r["Te(M1)"][-300:].mean() == pytest.approx(20.0, rel=0.02)
+    assert r["Te(M1)"].max() > 2 * 20.0                       # starting torque peak
+
+
+def test_induction_motor_netlist_letter():
+    nl = parse("Vs a 0 0\nU1 a b c n rs=0.5 rr=0.4 lls=2m llr=2m lm=60m p=2 j=0.05 tl=3\nR1 n 0 1meg\n.tran 100u 1m\n")
+    assert any(type(e).__name__ == "InductionMotor" for e in nl.circuit.elements)
+
+
+def test_pm_machine_torque_at_standstill():
+    c = pe.Circuit("pm")
+    c.add(pe.ThreePhaseSource("Vs", "a", "b", "c", "0", 20, 50))
+    c.add(pe.SynchronousGenerator("M", "a", "b", "c", "n", pole_pairs=2, psi=0.2, xs=1.0, ra=0.2, j=0.01, w0=0.0))
+    c.R("Rn", "n", "0", 1e6)
+    r = c.simulate(50e-6, 0.02)
+    assert np.abs(r["Te(M)"]).max() > 0.1                      # torque exists with the rotor stopped
+
+
+def test_pmsm_foc_tracks_speed_and_holds_id_zero():
+    c = drives.pmsm_foc(speed_ref=100.0, ramp_time=0.02, load=3.0, bw_speed=120.0)
+    r = c.simulate(0.5e-6, 0.12, record_every=20)
+    w = r.last(0.01)
+    assert w["speed(M1)"].mean() == pytest.approx(100.0, rel=0.08)
+    assert abs(w["Id"].mean()) < 1.0
+    assert -w["Te(M1)"].mean() == pytest.approx(3.0 + 1e-3 * 100.0, abs=0.8)       # generator convention: motoring Te < 0
+
+
+def test_park_blocks_roundtrip():
+    c = pe.Circuit("park")
+    c.add(pe.SineWave("a", 10, 50, 0), pe.SineWave("b", 10, 50, -120), pe.SineWave("c", 10, 50, 120),
+          pe.SineWave("th", 1.0, 0.0), pe.Ramp("ang", slope=2 * math.pi * 50))
+    c.add(pe.ABCtoDQ("d", "q", "a", "b", "c", "ang", offset=0.0), pe.DQtoABC("a2", "b2", "c2", "d", "q", "ang"))
+    c.R("R", "x", "0", 1.0)
+    c.V("V", "x", "0", 0.0)
+    r = c.simulate(10e-6, 0.02)
+    k = len(r.t) // 2
+    # sin(wt) phase-a with cos-referenced Park: d = 0, q = -amplitude, and the round trip reproduces the phases
+    assert abs(r["d"][k:]).max() < 0.2 and r["q"][k:].mean() == pytest.approx(-10.0, abs=0.3)
+    assert np.allclose(r["a2"][k:], r["a"][k:], atol=0.2)
+
+
+# ---------------------------------------------------------------- device library
+def test_device_library_losses_scale_with_current_and_voltage():
+    d = devicelib.get("SiC-1200V-40m")
+    assert d.v_on(10, 25) == pytest.approx(0.4) and d.v_on(10, 125) > d.v_on(10, 25)
+    assert d.e_on(20, 800, 150) > d.e_on(10, 800, 150)
+    assert d.e_on(20, 400, 150) < d.e_on(20, 800, 150)
+    assert float(d.e_on(100, 800, 150)) > float(d.e_on(60, 800, 150))      # extrapolates past the table
+    assert d.rth_jc == pytest.approx(0.36) and d.zth_at(10) == pytest.approx(0.36, rel=0.01)
+    assert devicelib.recommend(400, 30)[0].vmax >= 600
+    with pytest.raises(KeyError):
+        devicelib.get("nope")
+
+
+def test_device_analysis_on_a_buck_leg():
+    c = pe.Circuit("loss")
+    c.V("Vin", "in", "0", 400)
+    c.S("Q1", "in", "sw", "g", ron=40e-3)
+    c.D("D1", "0", "sw", vf=0.5)
+    c.L("L1", "sw", "out", 200e-6, ic=20.0)
+    c.C("C1", "out", "0", 100e-6, ic=160.0)
+    c.R("Rl", "out", "0", 8.0)
+    c.add(pe.Constant("d", 0.4), pe.PWM("g", "d", 100e3))
+    r = c.simulate(50e-9, 0.8e-3)
+    w = r.last(0.1e-3)
+    rep = devicelib.analyse(w, "Q1", devicelib.get("SiC-1200V-40m"), vdc=400, ta=60, rth_sink=0.3)
+    assert rep.events_on == pytest.approx(10, abs=1) and rep.f_sw_est == pytest.approx(100e3, rel=0.15)
+    assert rep.p_sw > 5 and rep.p_cond > 5 and rep.tj_mean > 60 and rep.margin_k > 0
+    hot = devicelib.analyse(w, "Q1", devicelib.get("SiC-1200V-40m"), vdc=400, ta=60, rth_sink=2.0)
+    assert hot.tj_mean > rep.tj_mean and hot.p_cond > rep.p_cond                  # electro-thermal feedback
+    rows = devicelib.sweep_current(devicelib.get("IGBT-1200V-50A"), 600, 10e3)
+    assert rows[-1][1] > rows[0][1]
+
+
+# ---------------------------------------------------------------- C code generation
+def _controller():
+    c = pe.Circuit("ctl")
+    c.add(pe.VoltageSensor("vo", "out"), pe.Constant("vref", 12.0), pe.Sum("e", ["vref", "vo"], "+-"),
+          pe.PI("duty", "e", kp=0.05, ki=200, lo=0, hi=0.9), pe.LowPass("vf", "vo", 1000),
+          pe.Gain("g2", "vf", 0.01), pe.PWM("gate", "duty", freq=50e3))
+    return c
+
+
+def test_codegen_text_and_errors():
+    cs, hs = codegen.generate_c(_controller(), dt=20e-6, name="buckctl")
+    assert "void buckctl_step(" in cs and "float vo;" in hs and "float duty;" in hs
+    bad = pe.Circuit("bad")
+    bad.add(pe.VoltageSensor("v", "a"), pe.SampleHold("x", "v", fs=1e3))
+    with pytest.raises(NotImplementedError):
+        codegen.generate_c(bad, dt=1e-5)
+
+
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="needs a C compiler")
+def test_codegen_matches_python_blocks(tmp_path):
+    c = _controller()
+    dt = 20e-6
+    codegen.write(str(tmp_path), c, dt, name="ctl", real="double")
+    (tmp_path / "main.c").write_text('#include <stdio.h>\n#include "ctl.h"\nint main(){ctl_t s;ctl_in_t in;ctl_out_t o;ctl_init(&s);'
+                                     'for(int k=0;k<300;k++){in.vo=8+0.015*k;ctl_step(&s,&in,&o);printf("%.15f\\n",o.duty);}return 0;}')
+    subprocess.run(["gcc", "-O1", "main.c", "ctl.c", "-lm", "-o", "a.out"], cwd=tmp_path, check=True)
+    got = np.array(subprocess.run(["./a.out"], cwd=tmp_path, capture_output=True, text=True, check=True).stdout.split(), float)
+
+    class Ctx:
+        pass
+    ctx = Ctx()
+    ctx.dt, ctx.t = dt, 0.0
+    blk = {b.outputs[0]: b for b in c.blocks}
+    for b in c.blocks:
+        b.init(ctx)
+    ref = []
+    for k in range(300):
+        e = blk["e"].step([12.0, 8 + 0.015 * k], ctx)
+        ref.append(blk["duty"].step([e], ctx))
+    assert np.max(np.abs(got - np.array(ref))) < 1e-12
+
+
+@pytest.mark.skipif(shutil.which("gcc") is None, reason="needs a C compiler")
+def test_codegen_compiles_foc_controller(tmp_path):
+    foc = drives.pmsm_foc()
+    ctl = pe.Circuit("foc ctl")
+    ctl.blocks = [b for b in foc.blocks if not isinstance(b, pe.PWM)]
+    codegen.write(str(tmp_path), ctl, 100e-6, name="foc", outputs=["da", "db", "dc"])
+    r = subprocess.run(["gcc", "-c", "-Wall", "foc.c", "-o", "foc.o"], cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr

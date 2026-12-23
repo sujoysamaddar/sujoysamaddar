@@ -99,6 +99,11 @@ class SynchronousGenerator(Element):
         pk = self.psi * we if self.pm else self.mf * we * _sat(i_f, self.if_sat)
         return tuple(pk * math.cos(theta + ph) for ph in _PHASE)
 
+    def _te(self, theta, i_f, i):
+        """Generator-convention air-gap torque -p*lambda*sum(cos(theta+ph_k) i_k): defined at standstill too."""
+        k = self.p * (self.psi if self.pm else self.mf * _sat(i_f, self.if_sat))
+        return -k * sum(math.cos(theta + ph) * i[n] for n, ph in enumerate(_PHASE))
+
     def init(self, ctx):
         self.w, self.th, self.i_f, self.v_f = self.w0, self.theta0, self.if0, 0.0
         self.i = (0.0, 0.0, 0.0)
@@ -167,8 +172,7 @@ class SynchronousGenerator(Element):
             else:
                 rhs[kf] += -self.lf / dt * self.i_f
         self._tm = _tm_value(self.t_mech, ctx, self.w)
-        w_floor = max(abs(self.w), 1e-3 * self.w_sync)
-        te_lag = -sum(self.e[k] * self.i[k] for k in range(3)) / w_floor
+        te_lag = self._te(self.th, self.i_f, self.i)
         rhs[kw] += self.j / dt * self.w + self._tm - te_lag
 
     def update(self, x, ctx):
@@ -182,7 +186,7 @@ class SynchronousGenerator(Element):
             self.i_f = float(x[self.br[3]])
             self.v_f = _node_v(x, self.idx[4]) - _node_v(x, self.idx[5])
         self.e = self.emf(self.th, self.w, self.i_f)
-        self.te = -sum(self.e[k] * self.i[k] for k in range(3)) / max(abs(self.w), 1e-3 * self.w_sync)
+        self.te = self._te(self.th, self.i_f, self.i)
 
     def current(self, x):
         return float(x[self.br[0]])
@@ -291,3 +295,133 @@ class DCGenerator(Element):
         return {f"I({nm})": self.i_a, f"If({nm})": self.i_f, f"speed({nm})": self.w, f"rpm({nm})": self.w * 60.0 / TWO_PI,
                 f"Te({nm})": self.kv * self.phi(self.i_f) * self.i_a, f"Ea({nm})": self.kv * self.phi(self.i_f) * self.w,
                 f"flux({nm})": self.phi(self.i_f)}
+
+
+class InductionMotor(SynchronousGenerator):
+    """Three-phase squirrel-cage induction motor (stator terminals a, b, c, n).
+
+    Model: stator voltage behind a transient inductance, with the rotor flux as a dynamic state in the stationary
+    alpha-beta frame,
+
+        v_s = rs i_s + sigma*Ls di_s/dt + (Lm/Lr) dpsi_r/dt
+        dpsi_r/dt = (Lm/Tr) i_s - psi_r/Tr + j w_e psi_r        (Tr = Lr/rr, w_e = p * rotor speed)
+        Te = 1.5 p (Lm/Lr) (psi_ra i_sb - psi_rb i_sa)
+        J dw/dt = Te - T_load - bf w
+
+    so direct-on-line starting, V/f drives, field-oriented control from an inverter, load steps and
+    stall / braking all work.  Motoring convention: positive phase current flows INTO the machine.
+
+    rs, rr, lls, llr, lm   stator / rotor resistance, leakage inductances and magnetising inductance (ohm, H)
+    pole_pairs, j, bf      pole pairs, inertia (kg m^2) and friction (N m s/rad)
+    t_load                 load torque (N m): number, f(t, w) or control-signal name (opposes rotation)
+    w0                     initial mechanical speed (rad/s, default 0 = standstill)
+
+    Probes: I(U), Ia/Ib/Ic, speed (rad/s), rpm, Te (N m), Pe (W mechanical), slip, psir (rotor flux magnitude, Wb).
+    :func:`induction_motor_params` gives typical parameters from a nameplate.
+    """
+
+    def __init__(self, name, a, b, c, n="0", rs=0.5, rr=0.4, lls=2e-3, llr=2e-3, lm=60e-3, pole_pairs=2, freq=50.0,
+                 j=0.05, bf=0.0, t_load=0.0, w0=0.0):
+        self.rs_, self.rr, self.lm = float(rs), float(rr), float(lm)
+        ls_, lr_ = lls + lm, llr + lm
+        self.ls_tot, self.lr_tot = ls_, lr_
+        sigma_l = ls_ - lm * lm / lr_
+        super().__init__(name, a, b, c, n, rated_vll=400.0, freq=freq, pole_pairs=pole_pairs, xs=sigma_l * TWO_PI * freq,
+                         ra=rs, j=j, bf=bf, psi=0.0, t_mech=0.0, w0=w0)
+        self.t_load = t_load
+        self.tr = lr_ / self.rr
+
+    # alpha-beta transform of a three-phase quantity (amplitude-invariant)
+    @staticmethod
+    def _ab(v):
+        return (2.0 / 3.0) * (v[0] - 0.5 * v[1] - 0.5 * v[2]), (v[1] - v[2]) / math.sqrt(3.0)
+
+    @staticmethod
+    def _abc(a, b):
+        return (a, -0.5 * a + math.sqrt(3.0) / 2.0 * b, -0.5 * a - math.sqrt(3.0) / 2.0 * b)
+
+    def _emf_from(self, psi, i, w):
+        """Back-EMF (three phases) from rotor flux, stator current and speed (explicit)."""
+        ia, ib = self._ab(i)
+        we = self.p * w
+        dpa = self.lm / self.tr * ia - psi[0] / self.tr - we * psi[1]
+        dpb = self.lm / self.tr * ib - psi[1] / self.tr + we * psi[0]
+        k = self.lm / self.lr_tot
+        return self._abc(k * dpa, k * dpb)
+
+    def emf(self, theta, w, i_f):
+        return self._emf_from(self.psi_r, self.i, w)
+
+    def _torque(self, psi, i):
+        ia, ib = self._ab(i)
+        return 1.5 * self.p * self.lm / self.lr_tot * (psi[0] * ib - psi[1] * ia)
+
+    def init(self, ctx):
+        self.w, self.th, self.i_f, self.v_f = self.w0, 0.0, 0.0, 0.0
+        self.i = (0.0, 0.0, 0.0)
+        self.v = (0.0, 0.0, 0.0)
+        self.psi_r = (0.0, 0.0)
+        self.e = (0.0, 0.0, 0.0)
+        self.te = 0.0
+        self._tm = 0.0
+
+    def stamp_b(self, rhs, ctx):
+        dt = ctx.dt
+        kw = self.br[-1]
+        if ctx.method == "dc":
+            rhs[kw] += self.w0
+            return
+        e1 = self._emf_from(self.psi_r, self.i, self.w)
+        trap = ctx.method == "trap"
+        for k in range(3):
+            if trap:
+                rhs[self.br[k]] += e1[k] + self.e[k] - self.v[k] + (self.ra - 2.0 * self.ls / dt) * self.i[k]
+            else:
+                rhs[self.br[k]] += e1[k] - self.ls / dt * self.i[k]
+        self._tm = _tm_value(self.t_load, ctx, self.w)
+        te_lag = self._torque(self.psi_r, self.i)
+        tl = self._tm * (1.0 if self.w >= 0 else -1.0) if self._tm else 0.0
+        rhs[kw] += self.j / dt * self.w + te_lag - tl
+
+    def update(self, x, ctx):
+        n = self.idx[3]
+        self.v = tuple(_node_v(x, self.idx[k]) - _node_v(x, n) for k in range(3))
+        self.i = tuple(float(x[self.br[k]]) for k in range(3))
+        self.w = float(x[self.br[-1]])
+        if ctx.method != "dc":
+            ia, ib = self._ab(self.i)
+            we = self.p * self.w
+            dt = ctx.dt
+            a = 1.0 + dt / self.tr
+            rhs_a = self.psi_r[0] + dt * self.lm / self.tr * ia
+            rhs_b = self.psi_r[1] + dt * self.lm / self.tr * ib
+            den = a * a + (we * dt) ** 2                       # (a - j we dt) psi = rhs
+            self.psi_r = ((a * rhs_a - we * dt * rhs_b) / den, (a * rhs_b + we * dt * rhs_a) / den)
+        self.e = self._emf_from(self.psi_r, self.i, self.w)
+        self.te = self._torque(self.psi_r, self.i)
+
+    def probes(self, x):
+        nm = self.name
+        ws = self.we0 / self.p
+        return {f"I({nm})": self.i[0], f"Ia({nm})": self.i[0], f"Ib({nm})": self.i[1], f"Ic({nm})": self.i[2],
+                f"speed({nm})": self.w, f"rpm({nm})": self.w * 60.0 / TWO_PI, f"Te({nm})": self.te,
+                f"Pe({nm})": self.te * self.w, f"slip({nm})": (ws - self.w) / ws,
+                f"psir({nm})": math.hypot(*self.psi_r)}
+
+
+def induction_motor_params(power_w, vll=400.0, freq=50.0, poles=4, efficiency=0.9, pf=0.85, slip_rated=0.03,
+                           inertia=None):
+    """Typical equivalent-circuit parameters (dict for :class:`InductionMotor`) from a nameplate.
+
+    Per-unit rules of thumb: leakage 0.1 pu each side, magnetising reactance 2.5 pu, rotor resistance from the
+    rated slip, stator resistance equal to ~1/12 of the rotor-side loss budget.  Refine with a locked-rotor / no-load test.
+    """
+    p = poles // 2
+    p_in = power_w / efficiency
+    i_rated = p_in / (math.sqrt(3) * vll * pf)
+    zb = (vll / math.sqrt(3)) / i_rated
+    w = TWO_PI * freq
+    rr = 0.025 * zb
+    rr = max(rr, slip_rated * 0.9 * zb * 0.5)
+    return dict(rs=0.025 * zb, rr=rr, lls=0.1 * zb / w, llr=0.1 * zb / w, lm=2.5 * zb / w, pole_pairs=p, freq=freq,
+                j=inertia if inertia is not None else 0.02 * power_w / 1000.0 + 0.01)

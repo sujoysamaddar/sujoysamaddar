@@ -779,6 +779,110 @@ Bundled netlists made this way: `circuits/converter_boost_closed_loop.net`, `con
 the first-harmonic approximation (fixed-frequency netlist, no frequency control loop), the DAB netlist is open loop, the inverters are open loop (modulation index from
 the DC link), the core catalogue is generic, and EMI and component tolerances are not covered.
 
+## Market comparison and the gaps this release closes
+
+OpenPE was compared with the tools engineers actually use for power electronics and circuit work. The comparison is
+based on public product information (vendor pages, manuals and reviews) and is a summary, not a benchmark: check each
+vendor's current documentation before relying on a row.
+
+| Capability | PSIM | PLECS | Simulink / Simscape | LTspice / PSpice | Simba | Typhoon HIL | **OpenPE** |
+|---|---|---|---|---|---|---|---|
+| Switching-converter transient, fast | yes | yes | yes | slow for large circuits | yes | real time | yes (cached MNA) |
+| SPICE netlists, `.model`, `.step`, PULSE / PWL | partial | no | no | **yes** | no | no | **yes (new)** |
+| Periodic steady-state (shooting) | no | **yes** | partial | no | no | no | **yes (new)** |
+| Datasheet-table loss + thermal, device library | add-on | **yes** | yes | no | yes | no | **yes (new, generic parts)** |
+| EMI / LISN / CISPR limits | partial | no | no | manual | no | no | **yes (new)** |
+| Induction motor, PMSM, FOC / V/f drives | add-on | yes | yes | no | yes | yes | **yes (new)** |
+| C code generation from the control schematic | SimCoder | PLECS Coder | Embedded Coder | no | yes | n/a | **yes (new, ANSI C)** |
+| Small-signal / loop design, compensators | partial | yes | yes | AC only | yes | no | yes |
+| Solar, EV, optoelectronics, power-system studies | separate | no | separate | no | no | no | built in |
+| Cost | licence | licence | licence | free / licence | licence | hardware | free, open source |
+
+Still behind the commercial tools: no real-time / hardware-in-the-loop target, no 3-D FEM magnetics, no FMU export,
+no vendor-signed device models (the built-in library holds *generic* parts per technology class), and fixed-step
+solving only. The sections below describe the new pieces.
+
+### SPICE compatibility
+
+`PULSE(v1 v2 td tr tf pw per)`, `EXP(...)`, `PWL(t1 v1 t2 v2 ...)` sources; `.model NAME D|NPN|PNP|NMOS|PMOS(param=value ...)`
+cards referenced from `D`, `Q` and `M` lines (a four-node SPICE `M` line with a bulk node works); `.include` / `.lib`
+files; `.meas` as an alias of `.measure`; and parameter sweeps:
+
+```
+.param R1=100
+.step param R1 list 100 1k 10k          ; or: .step param R1 100 1k 100
+.tran 2u 2m
+```
+
+```python
+nl = netlist.load("circuit.net")
+runs = nl.run_steps()          # {100.0: Results, 1000.0: Results, ...}; several .step lines give a Cartesian product
+```
+
+### Periodic steady state
+
+```python
+from openpe.steady import steady_state
+ss = steady_state(circuit, period=20e-6, dt=0.1e-6)
+ss.results, ss.state, ss.converged       # one converged period and the periodic capacitor / inductor states
+```
+
+A shooting method with Anderson acceleration on the capacitor voltages and inductor currents. The buck converter above
+needs 4 simulated periods instead of ~600, which is the same answer in 1/150 of the time. Circuits with stateful control
+blocks (PI, filters ...) fall back to `mode="settle"` because controller states cannot be set from outside.
+
+### Conducted EMI
+
+```python
+from openpe import emi
+node = emi.add_lisn(circuit, supply="vsrc", eut="in")          # CISPR-16 50 uH / 50 ohm network
+f, dbuv = emi.spectrum_dbuv(window.t, window[f"V({node})"])
+print(emi.check(f, dbuv, cls="B"))                              # CISPR 32 class A/B, QP or average limit
+L, C = emi.lc_filter(f_sw=100e3, attenuation_db=45, z0=2.0)    # first-guess differential-mode filter
+```
+
+The spectrum is an FFT estimate, which is a pre-compliance indication and not a quasi-peak receiver reading.
+
+### Motors and drives
+
+`InductionMotor` (netlist `U`) models a squirrel-cage machine with rotor-flux dynamics, so direct-on-line starting,
+stall, load steps and inverter drives work; `induction_motor_params(power, vll, freq, poles)` gives nameplate-based
+parameters. The PM machine now produces torque at standstill. `ABCtoDQ` / `DQtoABC` take an `offset`
+(use `-pi/2` with the PM machine). Ready-made drives:
+
+```python
+from openpe import drives
+c = drives.pmsm_foc(vdc=400, speed_ref=100.0, load=3.0)         # speed PI -> iq*, id* = 0, current PIs, SVPWM
+c = drives.induction_vf(params=induction_motor_params(7.5e3), freq_ref=50.0)
+res = c.simulate(dt=0.5e-6, t_end=0.2)                           # closed loops need ~200 steps per PWM period
+```
+
+The machine's `Te` probe follows the generator convention, so motoring torque is negative.
+
+### Device library and loss tables
+
+```python
+from openpe import devicelib
+dev = devicelib.get("SiC-1200V-40m")                            # or devicelib.Device(...) with your datasheet tables
+print(devicelib.analyse(window, "Q1", dev, vdc=400, ta=60, rth_sink=0.3))
+```
+
+Conduction loss from the on-state curve, switching energy looked up at each commutation current and scaled with
+voltage and temperature, and a Foster network with the electro-thermal loop closed (hot junction, higher Rds(on), more
+loss). Parts: SiC MOSFET 650 V / 1.2 kV, GaN, Si MOSFET, IGBT, SiC and Si diodes. These are *generic* parts typical of
+their technology, not a manufacturer's datasheet.
+
+### C code generation
+
+```python
+from openpe import codegen
+codegen.write("out", control_circuit, dt=50e-6, name="foc")      # foc.c / foc.h with foc_init() and foc_step()
+```
+
+Sensors become the input struct, duty cycles the output struct, and filters / PIs are the same Tustin and
+anti-windup arithmetic as the simulation (the test compares them to 1e-12). Unsupported blocks raise an error instead
+of producing wrong code.
+
 ## Feature overview
 
 | PSIM-style feature | OpenPE implementation |

@@ -691,12 +691,14 @@ class RMSMeter(MovingAverage):
 class ABCtoDQ(Block):
     """Amplitude-invariant Park transform. outputs (d, q, 0)."""
 
-    def __init__(self, out_d, out_q, a, b, c, theta, out_0=None):
+    def __init__(self, out_d, out_q, a, b, c, theta, out_0=None, offset=0.0):
         outs = [out_d, out_q] + ([out_0] if out_0 else [])
         super().__init__(outs, [a, b, c, theta])
+        self.offset = float(offset)          # added to theta: -pi/2 for a PM machine whose phase-a EMF is cos(theta)
 
     def step(self, u, ctx):
         a, b, c, th = u
+        th = th + self.offset
         k = 2.0 / 3.0
         d = k * (a * math.cos(th) + b * math.cos(th - 2 * math.pi / 3) + c * math.cos(th + 2 * math.pi / 3))
         q = -k * (a * math.sin(th) + b * math.sin(th - 2 * math.pi / 3) + c * math.sin(th + 2 * math.pi / 3))
@@ -707,11 +709,13 @@ class ABCtoDQ(Block):
 class DQtoABC(Block):
     """Inverse Park transform. outputs (a, b, c)."""
 
-    def __init__(self, out_a, out_b, out_c, d, q, theta):
+    def __init__(self, out_a, out_b, out_c, d, q, theta, offset=0.0):
         super().__init__([out_a, out_b, out_c], [d, q, theta])
+        self.offset = float(offset)
 
     def step(self, u, ctx):
         d, q, th = u
+        th = th + self.offset
         return tuple(d * math.cos(th - s) - q * math.sin(th - s) for s in (0.0, 2 * math.pi / 3, -2 * math.pi / 3))
 
 
@@ -787,3 +791,4 @@ class SVPWM(Block):
     def step(self, u, ctx):
         vcm = 0.5 * (max(u) + min(u))
         return tuple(min(1.0, max(0.0, 0.5 + (v - vcm) / self.vdc)) for v in u)
+

@@ -113,7 +113,7 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
     types: [...document.querySelectorAll('.item[data-type]')].map((x) => x.dataset.type),
   }));
   assert(palette.cats.includes("Measurement") && palette.cats.includes("EV station") && palette.cats.includes("Solar"), "palette has the Measurement, Solar and EV station categories");
-  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE", "SGEN", "PMGEN", "DCGEN", "BAT", "EVBAT", "EVCHG", "EVLOAD", "CABLE", "PV", "PVMPPT", "LED", "LASER", "PHOTODIODE", "OPTO"])
+  for (const t of ["VM", "AM", "WM", "PA", "SCOPE", "SPEC", "IND", "GAUGE", "SGEN", "PMGEN", "DCGEN", "BAT", "EVBAT", "EVCHG", "EVLOAD", "CABLE", "PV", "PVMPPT", "IMOT", "LED", "LASER", "PHOTODIODE", "OPTO"])
     assert(palette.types.includes(t), `palette has ${t}`);
   console.log("palette: Measurement instruments present");
 

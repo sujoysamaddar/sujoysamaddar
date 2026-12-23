@@ -100,11 +100,8 @@ def test_package_dependency_graph_is_acyclic():
 
 
 def _tk_modules():
-    try:
-        import tkinter  # noqa: F401
-        return set()
-    except ImportError:
-        return {"openpe.apps.gui", "openpe.apps.theme", "openpe.gui", "openpe.theme"}      # need Tk; covered by test_gui when available
+    """The Tk front end is imported by test_gui under a display; here it is skipped (importing it selects the TkAgg backend, which fails headless)."""
+    return {"openpe.apps.gui", "openpe.apps.theme", "openpe.gui", "openpe.theme"}
 
 
 def test_every_module_imports_cleanly():

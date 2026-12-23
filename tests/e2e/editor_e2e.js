@@ -554,8 +554,10 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
   assert(pv.n === 1 && pv.p.cells === "60" && pv.p.voc === "37.8", "dropping on a PV part updates it: " + JSON.stringify(pv));
   const sch = JSON.stringify({ format: "openpe-schematic", comps: [{ id: "c1", type: "R", x: 100, y: 100, rot: 0, flip: false, props: { name: "R1", value: "5k" } }], wires: [], sim: {} });
   await drop("part.json", sch, 500, 400, true);                                                         // Shift: merge into the schematic
+  await page.waitForFunction(() => OpenPE.doc.comps.length === 2, null, { timeout: 5000 }).catch(() => {});       // files are read asynchronously
   assert((await page.evaluate(() => OpenPE.doc.comps.length)) === 2 && (await page.evaluate(() => OpenPE.doc.comps.some((c) => c.type === "R" && c.props.value === "5k"))), "Shift-dropping a schematic merges it");
   await drop("part.json", sch, 500, 400);
+  await page.waitForFunction(() => OpenPE.doc.comps.length === 1, null, { timeout: 5000 }).catch(() => {});
   assert((await page.evaluate(() => OpenPE.doc.comps.length)) === 1, "dropping a schematic opens it");
   await drop("notes.txt", "hello", 100, 100);
   assert(await page.evaluate(() => /Cannot use notes.txt/.test(document.querySelector("#stMsg").textContent)), "other files are refused with a message");

@@ -20,7 +20,7 @@ import shlex
 from dataclasses import dataclass, field
 
 from ..power.system import PowerSystemError
-from ..units import parse_value
+from ..core.units import parse_value
 from .components import CHARGERS, TRANSFORMERS, TransformerSpec, cable_by_area, select_transformer
 from .station import Cluster, EssSpec, GridSpec, PvSpec, Station, Tariff
 

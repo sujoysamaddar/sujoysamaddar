@@ -82,8 +82,9 @@ flow) are deliberately simplified. Each documentation page states what is not mo
 
 ## Project layout
 
-`openpe/` the package (solver, elements, control blocks, studies) · `circuits/`, `powersystems/`, `evstations/`, `examples/` ready-to-run models ·
-`tests/` · `packaging/` installers · `docs/` documentation. Details in [Architecture](docs/architecture.md).
+`openpe/` is layered: `controls` and `core` (blocks, solver, devices), domain packages (`analysis`, `powerelec`, `photonics`, `energy`, `power`, `ev`),
+integration (`formats`, `cosim`, `verification`) and `apps` (editor, studio). Ready-to-run models live in `circuits/`, `powersystems/`, `evstations/`
+and `examples/`. Details and the dependency rules are in [Architecture](docs/architecture.md).
 
 ## Contributing
 

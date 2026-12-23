@@ -29,55 +29,52 @@
 `res.meta["stats"]` reports steps, matrix factorisations, damped steps,
 Newton iterations, subdivided steps and CPU time.
 
-## Project layout
+## Package layout
+
+OpenPE is organised in layers. A package may import only from the packages listed for it; the rule is enforced by `tests/test_structure.py`, which
+checks the module-level import graph for cycles and for forbidden dependencies. (Imports inside functions are allowed for optional, heavy or
+upward-looking features and are used sparingly, for example `Results.loss_report`.)
 
 ```
 openpe/
-  elements.py    power-circuit elements (R, L, C, sources, switches, magnetics, DC motor)
-  devices.py     analog devices (Shockley/Zener diode, BJT, MOSFET, E/G/F/H sources, op-amp)
-  control.py     control blocks (sources, math, PWM, PI/PID, TF, ZOH, transforms, PLL, ...)
-  circuit.py     Circuit container, palette shortcuts, subcircuits
-  simulator.py   MNA solver: transient (matrix caching, switch iteration, Newton), .op, .dc, .ac
-  results.py     waveform analysis, plots, CSV
-  analysis.py    parameter sweep, injection AC sweep, Monte Carlo, Bode helpers
-  losses.py      loss report (conduction + switching), efficiency, junction temperature
-  measures.py    named measurements (.measure): statistics, thd, step-response metrics, power, efficiency
-  tuning.py      solve_for(): find the parameter value that reaches a measured target
-  designparams.py  find / change / sweep the numeric values of a netlist (design-time parameters), overrides, E-series snapping
-  changes.py     value changes: Circuit.at / set_value and the .change directive
-  eseries.py     standard component values (E6 ... E96): nearest / step
-  netlist.py     text netlist parser
-  plotstyle.py   modern matplotlib look (light / dark) used by every saved figure
-  theme.py       OpenPE Studio themes (light / dark)
-  instruments.py virtual meters and output devices (voltmeter ... logger), read from Results
-  ev/            EV charging stations (with design and planning: queueing, cost model, expansion plan): battery pack, vehicles, chargers, smart-charging policies, solar and storage,
-                 distribution module (load flow, faults, protection, harmonics, bill of materials), .evs files
-  pv.py          photovoltaic module: single-diode model fitted to datasheet values, I-V curves, partial shading
-  solar.py       sun position, irradiance, cell temperature, inverter, daily and annual yield, tilt optimisation
-  weather.py     hourly weather: EPW / PVGIS / csv readers, synthetic typical years
-  converters.py  converter topology library: design equations, stress and loss estimates, generated netlists
-  smallsignal.py averaged small-signal converter models, loop margins, compensator design
-  magnetics.py   inductor and transformer design (gapped ferrite), core and copper loss
-  optoelectronics.py  LED / laser, photodiode / solar cell and optocoupler circuit elements (netlist O, Z, A)
-  optics.py      photometry, LED strings and drivers, flicker, illuminance, optical link budget, receiver noise
-  pvdb.py        module and inverter library, PVsyst .PAN / .OND readers
-  plant.py       hourly plant simulation: shading, IAM, bifacial, loss tree, P50 / P90, HTML report
-  solarlayout.py string sizing, array design, cable sizing, bill of materials
-  solarfin.py    self-consumption, battery dispatch, LCOE / NPV / IRR / payback
-  machines.py    generators as circuit elements: synchronous (wound field or PM) and DC, with prime-mover torque input
-  batterymodel.py  lithium-ion cell data shared by the Battery element and openpe.ev
-  power/         ETAP-style power-system studies: load flow, short circuit, protection, arc flash, motor starting,
-                 stability, harmonics, dispatch / reliability / cables, one-line diagram, .psys files
-  gui.py         OpenPE Studio desktop GUI (Tkinter + matplotlib)
-  server.py      local web server for the schematic editor (/api/simulate)
-  editor/        the drag-and-drop schematic editor (single HTML file, no dependencies)
-  __main__.py    command-line interface (gui, editor, run, power, ev, solar, pv, optics, converter, blocks); no arguments = desktop GUI
-examples/        runnable showcase scripts (+ output/ plots)
-circuits/        example netlists
-powersystems/    example power-system (.psys) cases
-evstations/      example EV charging stations (.evs)
-tests/           pytest suite (analytic checks of every feature, editor API, browser e2e)
-docs/            screenshots
-gui.py, main.py, run_examples.py, run_tests.py   one-click launchers (also as PyCharm run configs in .run/)
-requirements.txt                          numpy, matplotlib, pytest
+  controls/       control-circuit blocks (sources, math, PWM, PI / PID, transfer functions, transforms, PLL, peak-current mode, External)      depends on: -
+  core/           Circuit, Simulator (MNA, Newton, adaptive stepping), elements, analog devices, element banks, results, waveforms, units,
+                  value changes, plot style, E-series, battery cell data                                                                         controls
+  analysis/       parameter / AC sweeps and Monte Carlo (sweeps.py), losses, measures, instruments, steady state, EMI, tolerance, reliability,
+                  design-parameter handling, solve-for tuning                                                                                    core, controls
+  powerelec/      converter topologies, small-signal models, magnetics, machines, drives, grid-tied inverter, device-loss library, 2-D field solver  core, controls
+  photonics/      LED, laser, photodiode, optocoupler elements and optical design tools                                                         core
+  energy/         PV modules and plants, weather, layout, finance                                                                                core
+  power/          power-system studies: load flow, short circuit, protection, arc flash, stability, contingency, OPF, .psys files                 core
+  ev/             EV charging stations: vehicles, chargers, policies, planning, cost, distribution, .evs files                                    core, energy, power
+  formats/        the netlist parser and the behavioural-expression parser                                                                       core, controls, powerelec, photonics
+  cosim/          C code generation, hardware / software in the loop, FMI 2.0                                                                    core, controls
+  verification/   closed-form validation, ngspice cross-validation, benchmark                                                                     core, formats
+  apps/           Tk studio, browser-editor server and the editor itself (apps/editor/index.html), themes, HTML reports                          everything below
+  cli.py          the command-line interface; __main__.py is a two-line entry point
+  _compat.py      keeps the old flat import paths working (openpe.simulator is openpe.core.simulator)
+  _paths.py       locates the bundled example data in an installed package or a checkout
+```
+
+### Where to put new code
+
+* A new circuit element or device: `core/` if it is generic, otherwise the domain package that owns it (`powerelec/`, `photonics/`). Register netlist syntax in `formats/netlist.py`
+  and, if it has a natural "value" for `.change`, call `core.changes.register_default_attr` from its module.
+* A new control block: `controls/blocks.py` plus a line in `formats/netlist.py`'s block table.
+* A new study or analysis: `analysis/` (circuit-level) or `power/` (network-level); give it a CLI sub-command in `cli.py`.
+* A model with a known reference: add a case to `verification/validation.py` (closed form) or `verification/crossval.py` (ngspice).
+
+### Compatibility
+
+Code written against the flat layout keeps working: `import openpe.simulator`, `from openpe import hil` and `from openpe.control import PI` resolve to the
+same objects as the new paths. New code should use the sub-package paths (`from openpe.core.simulator import Simulator`, `from openpe.cosim import hil`).
+
+### Repository
+
+```
+examples/        runnable showcase scripts (+ output/ plots)         circuits/      example netlists
+powersystems/    example power-system (.psys) cases                   evstations/    example EV charging stations (.evs)
+tests/           pytest suite: analytic checks, editor API, browser end-to-end, structure, ngspice cross-validation
+packaging/       PyInstaller build, Windows installer (Inno Setup)    docs/          documentation and screenshots
+gui.py, main.py, run_examples.py, run_tests.py                         one-click launchers (also as PyCharm run configurations in .run/)
 ```

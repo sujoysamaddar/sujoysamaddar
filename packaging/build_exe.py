@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sep = ";" if os.name == "nt" else ":"
 cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--name", "openpe", "--onedir",
        "--collect-submodules", "openpe", "--hidden-import", "matplotlib.backends.backend_agg",
-       "--add-data", f"{os.path.join(ROOT, 'openpe', 'editor')}{sep}openpe/editor"]
+       "--add-data", f"{os.path.join(ROOT, 'openpe', 'apps', 'editor')}{sep}openpe/apps/editor"]
 for d in ("circuits", "powersystems", "evstations", "examples"):
     cmd += ["--add-data", f"{os.path.join(ROOT, d)}{sep}openpe/data/{d}"]
 if os.name != "nt":                                                     # the Windows build keeps Tkinter (python.org Python ships it) for OpenPE Studio

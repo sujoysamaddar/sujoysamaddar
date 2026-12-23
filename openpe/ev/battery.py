@@ -13,7 +13,7 @@ derating (cold below 5 degC, hot above 40 degC).
 """
 import math
 
-from ..batterymodel import cell_ocv
+from ..core.batterymodel import cell_ocv
 
 
 class BatteryPack:

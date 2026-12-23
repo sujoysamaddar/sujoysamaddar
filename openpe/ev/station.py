@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..power.economics import CableType  # noqa: F401  (re-exported for station files)
+from ..power.economics import CableType
 from .components import TRANSFORMERS, TransformerSpec, cable_by_area
 from .policies import Demand, allocate
 from .vehicles import generate_fleet
@@ -154,7 +154,7 @@ def pv_series(spec, n, dt_min, seed=1):
     """kW produced by a PvSpec: the simple bell profile, or with a latitude the physical model of ``openpe.solar``."""
     if spec.lat is None:
         return pv_profile(n, dt_min, spec.kwp, spec.perf, spec.cloud, seed)
-    from ..solar import PVSystem
+    from ..energy.solar import PVSystem
     tilt = abs(spec.lat) if spec.tilt is None else spec.tilt
     sysm = PVSystem(kwp=spec.kwp, lat=spec.lat, lon=spec.lon, tz=spec.tz, tilt=tilt, azimuth=spec.azimuth, tracking=spec.tracking)
     return sysm.power_series(n, dt_min, spec.day, sky=min(1.0, max(0.1, 1.0 - spec.cloud)), seed=seed)

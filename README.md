@@ -1074,6 +1074,15 @@ the fringing factor predicts, converges within 8 % between grids, and a closed r
 estimate: no eddy currents, no 3-D leakage, no losses (see `magnetics.py` for those), and uniform grid cells, so keep the gap at least 3 cells wide
 (a warning tells you). It is **not** a replacement for a 3-D FEM package; the VTK export lets you inspect the field in ParaView.
 
+### Performance: where the time goes
+
+Measured with the profiler on a closed-loop buck converter: about 20 000 steps per second (50 us per step), and on a 600-node RC
+ladder 400 steps per second. In both cases the dominant cost is Python-level work per element (stamping the right-hand side, updating
+states, collecting probes), not the linear algebra: the dense matrix-vector products are about a fifth of the time even at 600 nodes. A sparse
+or compiled linear solver would therefore give roughly 1.2x on large circuits and nothing on small ones, so none was added; a real
+speed-up needs vectorised element stamping or compiled element kernels, which is a larger redesign. The practical levers today are `adaptive=True`
+(accurate results at 5-20 steps per switching period instead of 250), `record_every`, and `workers=` in the Monte-Carlo tools.
+
 ## Feature overview
 
 | PSIM-style feature | OpenPE implementation |

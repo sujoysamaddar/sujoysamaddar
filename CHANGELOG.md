@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes. Versions follow `openpe.__version__`; the release tag `v0.3.0` is created by the maintainer (the CI proxy used for
+development cannot push tags), so entries after 0.3.0 are listed under *Unreleased*.
+
+## Unreleased
+
+### Solver
+* Optional adaptive stepping (`adaptive=True`): PWM carrier crossings and diode / thyristor commutations are located inside the step; output stays on the uniform grid.
+* Vectorised element banks for identical R, C and L elements and an optional sparse LU for large circuits: 4-5x faster on 200-1500-node circuits. `python -m openpe bench`.
+* Behavioural `B` / `E` / `G` sources, `.func`, brace expressions, `.lib` sections, `PARAMS:` subcircuits, `.noise`, `.step`, PULSE / EXP / PWL sources, `.model` cards.
+* `PeakCurrentMode` control block; `External` block for co-simulation.
+
+### Analysis and design
+* Averaged models for DCM and peak-current-mode control; periodic steady state (shooting); EMI / LISN with CISPR 32 limits; tolerance, sensitivity and worst-case analysis; reliability models.
+* Induction motor, PMSM FOC and V/f drives, grid-tied inverter, device-loss library with a thermal loop, C code generation.
+* Power systems: N-1 contingency, PV-curve voltage stability, unbalanced load flow, optimal power flow with LMPs.
+* Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
+
+### Quality
+* Validation against closed-form references (`python -m openpe validate`) and against ngspice (`--ngspice`), both in CI.
+* Refreshed editor and Studio appearance; HTML report generator.
+
+## 0.3.0
+
+* Installable package, console scripts (`openpe`, `openpe-studio`), bundled examples, standalone executable build and Windows installer script.
+
+## 0.2.x and earlier
+
+* Power-converter design suite, optoelectronics, solar plant study, EV charging stations, generator models, ETAP-style power-system studies,
+  drag-and-drop schematic editor, Studio desktop application, loss and thermal analysis.

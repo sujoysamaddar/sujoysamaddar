@@ -19,7 +19,7 @@ import os
 import shlex
 from dataclasses import dataclass, field
 
-from ..units import parse_value
+from ..core.units import parse_value
 from .arcflash import arc_flash_study, study_report
 from .harmonics import frequency_scan, harmonic_analysis
 from .loadflow import load_flow

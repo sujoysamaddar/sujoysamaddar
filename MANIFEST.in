@@ -1,5 +1,6 @@
-include LICENSE README.md
-recursive-include openpe/editor *.html
+include LICENSE README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md
+recursive-include docs *.md *.png
+recursive-include openpe/apps/editor *.html
 recursive-include circuits *.net
 recursive-include powersystems *.psys
 recursive-include evstations *.evs

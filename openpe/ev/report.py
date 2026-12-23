@@ -1,7 +1,7 @@
 """Plots for the charging-station simulation: a one-page dashboard and a vehicle charge curve."""
 import numpy as np
 
-from ..plotstyle import CURVES, modern
+from ..core.plotstyle import CURVES, modern
 
 
 def _figure(show, figsize):

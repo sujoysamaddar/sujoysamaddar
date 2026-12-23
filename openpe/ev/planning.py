@@ -660,7 +660,7 @@ def station_to_evs(st, brief=None):
 def plot_design(design, plan=None, sweep_rows=None, save=None, show=False, figsize=(12, 8)):
     """Four panels: service against the number of fast outlets, the capital cost by item, the cumulative cash of the staged
     and upfront plans, and the build-out roadmap."""
-    from ..plotstyle import CURVES, style
+    from ..core.plotstyle import CURVES, style
     from .report import _figure, _finish
     with style():
         fig = _figure(show, figsize)

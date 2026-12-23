@@ -14,7 +14,7 @@ published curve data (``CurvePoints``).
 import math
 from dataclasses import dataclass
 
-from ..plotstyle import modern
+from ..core.plotstyle import modern
 import numpy as np
 
 from .system import PowerSystemError

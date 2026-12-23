@@ -15,8 +15,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..power import (OvercurrentRelay, PowerSystem, ShortCircuit, ThermalMagneticBreaker, arc_flash_study, harmonic_analysis,
-                     load_flow, plot_sld)
+from ..power import OvercurrentRelay, PowerSystem, ShortCircuit, ThermalMagneticBreaker, arc_flash_study, harmonic_analysis, load_flow, plot_sld
 from .components import CABLES, select_breaker, select_busbar
 
 SQRT3 = math.sqrt(3.0)

@@ -10,7 +10,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 def test_version_and_entry_points():
     toml = open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8").read()
     assert re.search(r'^version = \{ attr = "openpe.__version__" \}', toml, re.M) and re.match(r"\d+\.\d+\.\d+$", openpe.__version__)
-    assert 'openpe = "openpe.__main__:main"' in toml and 'openpe-studio = "openpe.gui:main"' in toml
+    assert 'openpe = "openpe.__main__:main"' in toml and 'openpe-studio = "openpe.apps.gui:main"' in toml
     for pkg in ("ev", "power"):                                        # subpackages are found automatically, not listed by hand
         assert os.path.exists(os.path.join(ROOT, "openpe", pkg, "__init__.py"))
     assert 'packages = ["openpe"]' not in toml

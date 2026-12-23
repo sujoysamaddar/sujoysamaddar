@@ -28,7 +28,7 @@ exe = ["pyinstaller>=6"]
 openpe = "openpe.__main__:main"
 
 [project.gui-scripts]
-openpe-studio = "openpe.gui:main"
+openpe-studio = "openpe.apps.gui:main"
 
 [tool.setuptools.dynamic]
 version = { attr = "openpe.__version__" }
@@ -37,7 +37,7 @@ version = { attr = "openpe.__version__" }
 include = ["openpe*"]
 
 [tool.setuptools.package-data]
-openpe = ["editor/*.html", "data/**/*"]
+openpe = ["apps/editor/*.html", "data/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

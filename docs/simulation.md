@@ -1,0 +1,378 @@
+# Circuit simulation
+
+## Changing values
+
+There are five ways to change a value, from the design stage to the middle of a simulation.
+
+**1. During the simulation (`.change`, `Circuit.at`).** Change a component or control-block value
+at a chosen time, with no extra switches or sources. A load step is one line:
+
+```text
+.change 4m Rload 3                 ; the load resistor becomes 3 ohm at 4 ms
+.change 7m vref 9                  ; control signal 'vref' (a CONST block) steps to 9
+.change 0.3 M1 tload=4             ; DC-motor load torque, by parameter name
+```
+
+```python
+c.at(4e-3, "Rload", 3.0)           # same thing from Python
+c.at(2e-3, "V1", freq=2e3)         # any parameter: here the frequency of a sine source
+c.set_value("R1", 4.7e3)           # or change a value right now, before simulating
+```
+
+Targets are element names (`R1`, `V1`, `M1`, `T1_Lm`...) or control blocks, named by their
+output signal or by their netlist name (`B4`). A change takes effect from the first time step
+that starts at or after its time. Waveform plots (Studio, the browser editor and `Results.plot`)
+mark where values changed. Unknown targets or parameters, and invalid values such as a
+resistor ≤ 0, are rejected before the run starts, with the list of valid names.
+
+**2. Standard component values (E-series).** `openpe.eseries` implements E6, E12, E24, E48 and E96:
+
+```python
+from openpe import eseries
+eseries.nearest(4.6e3, "E24")      # 4700.0
+eseries.step(4.7e3, +1, "E24")     # 5100.0  (next standard value up)
+eseries.step(4.7e3, -1, "E96")     # 4640.0
+```
+
+`designparams.snap_to_series(text, "E24", "RC")` snaps every R and C in a netlist and reports the
+error each snap makes. Example 14 shows how a 1.59 kΩ resistor becomes 1.6 kΩ (E24, −0.5 % on
+the cut-off) or 1.5 kΩ (E12, +6 %).
+
+**3. Without editing the file (command line).**
+
+```bash
+python -m openpe run circuits/load_step.net --list-params            # what can be changed
+python -m openpe run circuits/load_step.net --set Rload.value=4 --set .tran."stop time"=6m
+python -m openpe run circuits/rlc_step.net --sweep R1.value=2:50:6:log --csv sweep.csv
+```
+
+`--set LABEL=VALUE` is repeatable. A mistyped label gets suggestions ("did you mean:
+R1.value..."). `--sweep LABEL=START:STOP:N[:log]` re-runs the circuit for each value and
+tabulates the netlist's `.measure` lines.
+
+**4. OpenPE Studio.** The Design parameters panel (value box, slider, ±10 % stepping, sweep) has
+a **Standard values** row with previous / next / Snap buttons for the E-series of your choice.
+**Tools → Snap R / C / L values to a standard series** converts the whole design in one step
+(one Ctrl+Z undoes it), and **Tools → Schedule a value change** inserts a validated
+`.change` line. The `.change` times and values are themselves tunable parameters.
+
+**5. Browser schematic editor.** Double-click any part for a quick tuner next to it: a value box,
+a ÷10…×10 slider, ◀ ▶ to step through standard values, **Snap**, and Reset. Turn on **Auto-run**
+and the waveforms update while you drag the slider. Resistors, capacitors, inductors and sources
+also have **Change at time / Change to** fields. The **Std values** button snaps the selection (or
+the whole circuit) to the chosen E-series.
+
+<p align="center"><img src="docs/editor_tuner.png" width="80%" alt="Quick tuner in the schematic editor, with a value change marked on the waveform"></p>
+
+## Loss, thermal and design tools
+
+**Losses and efficiency.** Give switching devices data-sheet style loss parameters and ask for a
+report:
+
+```text
+S1 in sw g ron=15m vf=0 eon=25u eoff=35u vref=48 iref=10      ; MOSFET: energies measured at 48 V / 10 A
+D1 0 sw vf=0.45 ron=8m erec=2u vref=48 iref=10                 ; Schottky: reverse-recovery energy
+.losses in=Vin out=Rload                                        ; report after the run
+```
+
+```python
+rep = res.last(0.4e-3).loss_report(output="Rload", input="Vin")
+print(rep)                       # per device: conduction W, switching W, total, and efficiency
+rep.efficiency, rep.switching_loss, rep.to_dict()
+```
+
+* **Conduction loss:** the mean of v·i over the window, including `ron` and the on-state drop `vf`.
+* **Switching loss:** each turn-on, turn-off or recovery adds `E · (V / vref) · (I / iref)`, where V and I are
+  the actual blocking voltage and current at that commutation. The running total is the probe `Esw(S1)`.
+* **Efficiency:** the output power divided by (input power − energy stored in C/L + switching loss). The
+  stored-energy term keeps the figure correct even when the window is not a steady-state period.
+  Switching loss is a post-processed estimate that the simulated circuit does not draw, so it is added to
+  the input.
+* **Sampling error:** "other" in the report includes a sampling error that halves when the time step
+  halves. Use at least 200 steps per switching period for sub-percent figures.
+* **Junction temperature:** `res.junction_temperature("S1", stages=[(0.8, 0.002), (1.2, 0.05)], ta=40)`
+  gives Tj(t) for a Foster network of (K/W, J/K) stages, from the device's conduction power plus its
+  switching energy.
+
+OpenPE Studio shows the report in a **Losses** tab, and the browser editor in a **Losses** tab fed by the
+Analyses panel's *Loss report* option (switches and diodes have energy fields).
+
+<p align="center"><img src="docs/studio_losses.png" width="80%" alt="Losses tab of OpenPE Studio for a two-phase interleaved buck"></p>
+
+**Step-response metrics.** `res.step_info("V(out)", t_step=4e-3)` returns the rise time (10–90 %),
+delay, peak, overshoot, peak time and 2 % settling time of a step response, rising or falling.
+The same numbers are available as `.measure` lines (`rise`, `delay`, `overshoot`, `peaktime`, `settle`,
+`final`, `power`, `eff`, plus `mean`, `rms`, `min`, `max`, `pp`, `thd`):
+
+```text
+.measure overshoot V(out) 4m       ; overshoot (%) of the step that happens at 4 ms
+```
+
+**Design by target (solving).** Find the parameter value that makes a measurement reach a number:
+
+```bash
+python -m openpe run circuits/rlc_step.net --solve R1.value=2:50 --target "overshoot V(b)=20" --save tuned.net
+# R1.value = 9.11908 -> overshoot V(b) = 19.9992 (target 20, 10 runs)     analytic: 9.12 ohm
+```
+
+```python
+from openpe import solve_for
+sol = solve_for(open("circuits/rlc_step.net").read(), "R1.value", "overshoot V(b)", 20, lo=2, hi=50)
+sol.value, sol.measure, sol.text
+```
+
+The solver is the Illinois method (bisection-safe, usually 8–12 runs); add `log=True` / `:log` for ranges
+spanning decades. If the target isn't between the measurements at the ends of the range, the error shows both.
+OpenPE Studio has **Tools → Solve the selected parameter for a target value** (it searches between the Parameter
+sweep *From* and *To* boxes and writes the answer into the netlist) and a **Step metrics** button for the
+selected waveform.
+
+**Sub-circuits.** Define a block once and reuse it, with parameters and nesting:
+
+```text
+.subckt phase in out duty ph=0            ; ports, then parameters with defaults
+S1 in sw g ron=20m
+D1 0 sw vf=0.5
+L1 sw out 50u
+B1 PWM g duty freq={fsw} phase={ph}
+.ends
+X1 in out d phase ph=0                    ; instances: X<name> nodes... SUBCKT [param=value]
+X2 in out d phase ph=180                  ; elements become X1.S1, X2.L1 ... (use them in .plot / .measure)
+```
+
+`circuits/interleaved_buck.net` builds a two-phase interleaved buck this way: at D = 0.5 the ripple
+currents cancel and the output ripple falls from 133 mV to 4.4 mV (example 16).
+
+**More parts.**
+
+* `SaturableInductor(name, a, b, l0, isat, lsat)`, or `L1 a b 1m isat=2 lsat=100u` in a netlist. Flux linkage is
+  λ(i) = lsat·i + (l0 − lsat)·isat·tanh(i/isat). It conserves flux exactly, is a short at DC, has the correct
+  small-signal inductance in AC analysis, and records `L(name)` and `flux(name)`.
+* `LookupTable(out, in, xs, ys)`, or `B2 LOOKUP y x xs=0,2,4 ys=0,5,1`. It is piecewise linear and holds its end
+  values (or extrapolates with `extrapolate=1`).
+* `SVPWM(da, db, dc, va, vb, vc, vdc)`, or `B4 SVPWM da db dc va vb vc vdc=400`. It performs min-max
+  common-mode injection, so a three-phase inverter reaches Vdc/√3 per phase, 15 % more than sine PWM
+  (example 17).
+
+### SPICE compatibility
+
+`PULSE(v1 v2 td tr tf pw per)`, `EXP(...)`, `PWL(t1 v1 t2 v2 ...)` sources; `.model NAME D|NPN|PNP|NMOS|PMOS(param=value ...)`
+cards referenced from `D`, `Q` and `M` lines (a four-node SPICE `M` line with a bulk node works); `.include` / `.lib`
+files; `.meas` as an alias of `.measure`; and parameter sweeps:
+
+```
+.param R1=100
+.step param R1 list 100 1k 10k          ; or: .step param R1 100 1k 100
+.tran 2u 2m
+```
+
+```python
+nl = netlist.load("circuit.net")
+runs = nl.run_steps()          # {100.0: Results, 1000.0: Results, ...}; several .step lines give a Cartesian product
+```
+
+### Periodic steady state
+
+```python
+from openpe.steady import steady_state
+ss = steady_state(circuit, period=20e-6, dt=0.1e-6)
+ss.results, ss.state, ss.converged       # one converged period and the periodic capacitor / inductor states
+```
+
+A shooting method with Anderson acceleration on the capacitor voltages and inductor currents. The buck converter above
+needs 4 simulated periods instead of ~600, which is the same answer in 1/150 of the time. Circuits with stateful control
+blocks (PI, filters ...) fall back to `mode="settle"` because controller states cannot be set from outside.
+
+### Tolerance, sensitivity and worst-case analysis
+
+```python
+from openpe import tolerance as tol
+spec = {"R1": 0.01, "C1": 0.2, "Vin": ("uniform", 0.05), "B3:kp": 0.05}      # name[:attribute] -> tolerance
+metric = lambda res: res.last(0.5e-3).mean("V(out)")
+mc = tol.monte_carlo(circuit, spec, metric, dict(dt=0.1e-6, t_end=4e-3), n=200, seed=1, workers=4, limits=(11.8, 12.2))
+print(mc)                                            # mean, sigma, percentiles and yield
+print(tol.sensitivity(circuit, spec, metric, sim))   # % of metric per % of parameter, ranked
+print(tol.worst_case(circuit, spec, metric, sim))    # extreme corners (assumes a monotonic metric)
+```
+
+Runs are reproducible with `seed`, parallel with `workers`, and parts can share a draw with `groups=[("R1", "R2")]`.
+
+### Noise analysis
+
+```python
+n = circuit.noise("out", np.logspace(1, 7, 200), source="V1")      # or  .noise V(out) dec 20 10 10meg source=V1
+n.onoise, n.inoise, n.rms(), n.contrib, n.dominant(1e3)
+```
+
+Thermal noise of resistors and shot noise of PN diodes through the AC small-signal matrix; an RC network returns the
+textbook kT/C. BJT, MOSFET, op-amp and flicker noise are not modelled.
+
+### Adaptive time stepping and event location
+
+```python
+res = circuit.simulate(dt=1e-6, t_end=12e-3, adaptive=True)      # netlist:  .tran 1u 12m adaptive=1
+```
+
+With `adaptive=True` every nominal step is split at the exact instants where a PWM carrier crosses its modulation
+input (for PWM blocks that drive a switch directly) and where a diode or thyristor current crosses zero (found by
+bisection to 0.25 % of the step). Output is still recorded on the uniform grid, so FFT, THD and EMI tools keep
+working. A buck converter at 2 us steps (5 steps per switching period) reproduces the 25 ns reference output within
+0.1 V, where the fixed grid is off by more than 0.5 V; a discontinuous-conduction buck at 0.5 us lands within 1 %
+of the 10 ns reference where the fixed grid returns 9.7 V against 12.1 V. Costs extra matrix factorisations per
+switching event; off by default, and with it off the results are bit-identical to before. PWM edges hidden behind a
+`DEADTIME` or logic block stay on the step grid.
+
+### Behavioural sources and SPICE model libraries (clean-room, no vendor content)
+
+```
+.param gain=3 k={gain*2}
+.func sq(x) {x*x}
+B1 out 0 V=k*V(in)+0.1*sq(V(in))             ; also  I=...,  E1 y 0 value={...},  G1 z 0 value={...}
+.lib parts.lib DIODES                         ; sections  .lib NAME ... .endl  and plain .include files
+```
+
+Expressions support `V(n)`, `V(a,b)`, `I(element)`, `time`, `.param` names, `.func` functions, `limit`, `if`, `u`, `uramp`, `pwr`, `^`, SPICE
+suffixes and `{...}` arithmetic anywhere in a line. They are parsed into a restricted syntax tree (no Python beyond arithmetic can
+run) and linearised by Newton iteration. Subcircuits accept `PARAMS:`; vendor-style directives that OpenPE does not use
+(`.options`, `.temp`, `.save`, `.probe`, `.global` ...) and `.model` types it has no device for are skipped with a warning
+instead of an error.
+
+**Licensing.** All of this is original code written from the public SPICE syntax conventions. OpenPE ships no manufacturer model, library
+or netlist and copies nothing from any simulator's source. Vendor models (MOSFET, IGBT, op-amp ...) are the vendors' copyright: download
+them from the manufacturer under their terms and load them with `.lib` / `.include`; OpenPE only reads the file you point it at. Models that use
+unsupported devices or encrypted content cannot be read and are skipped with a warning.
+
+## Feature overview
+
+| PSIM-style feature | OpenPE implementation |
+|---|---|
+| **Ideal switch models** | `Switch` (MOSFET/IGBT, optional body diode), `Diode` (optional Vf), `Thyristor` (latching SCR). Piecewise-linear on/off resistances, with automatic diode/thyristor state iteration. |
+| **Fast fixed-step solver** | MNA with trapezoidal (default) or backward-Euler companion models. Each switch-state combination's matrix is inverted **once and cached**, so a converter that cycles through a few topologies costs one matrix-vector product per step. |
+| **Clean switching transients** | When the topology changes, that step is recomputed with backward Euler. This suppresses the trapezoidal rule's numerical ringing. Steps with no consistent switch state (zero crossing inside the step) are resolved automatically. |
+| **Separate power and control circuits** | Control blocks run once per step after the power solve (one-step delay, as in PSIM). Algebraic loops are detected and reported. |
+| **Sensors** | `VoltageSensor`, `CurrentSensor`, `ProbeSensor` (any quantity, e.g. `speed(M1)`). Signal-controlled sources (`V(..., signal="x")`) take control signals back into the power circuit. |
+| **Control library** | Constant, sine, triangle/sawtooth carriers, square, step, ramp, gain, sum, product, divide, abs, limiter, rate limiter, comparator (with hysteresis), logic gates, **PWM**, **dead time**, integrator, **PI / PID** with anti-windup, **transfer function** (Tustin), low-pass, unit delay, moving average, RMS meter, abc↔dq transforms, PLL. |
+| **C block** | `PythonBlock(outputs, inputs, fn, state)` runs arbitrary user code with persistent state, for example a complete digital controller. `Function` covers simple algebraic expressions. |
+| **Digital control** | `SampleHold` (ZOH/ADC sampling, synchronous sampling), unit delay, computation-delay modelling inside a `PythonBlock`. |
+| **Magnetics** | `IdealTransformer`, `Transformer` (magnetising + leakage inductance, winding resistance), `CoupledInductors` (any coupling k). |
+| **Motor drive module** | `DCMotor`, fully electro-mechanical (current *and* speed are solver unknowns). Load torque can be a constant, a function `f(t, w)` or a control signal. Probes: `I`, `speed`, `rpm`, `Te`. |
+| **Sources** | DC, sine, square, step, piecewise-linear, any `f(t)`, balanced `ThreePhaseSource`, current sources. |
+| **SIMVIEW-like post-processing** | `mean`, `rms`, `min/max`, `ripple`, `fft`, `harmonic`, `thd`, `power` per element, `efficiency`, `power_factor`, differential voltages `V(a,b)`, time windows, multi-panel plots, spectrum plots, CSV export. |
+| **Parameter sweep** | `parameter_sweep(build, {"L": [...], "fsw": [...]}, ...)`: Cartesian sweeps, optional multiprocessing, table output. |
+| **AC sweep** | `ac_sweep(...)`: frequency response by **small-signal injection into the switching circuit**, so no averaged model is needed. `plot_bode`, `tf_response` for comparison. |
+| **Netlist + CLI** | SPICE-like text netlists with control blocks, `.param`, `.tran`, `.plot`, `.measure`, `.window`. `python -m openpe run file.net --plot out.png --csv out.csv`. |
+| **Subcircuits** | `Circuit.subcircuit(prefix, other, port_map)` reuses any circuit as a block. |
+
+| SPICE-class feature | OpenPE implementation |
+|---|---|
+| **DC operating point (`.op`)** | `circuit.op()`: capacitors open, inductors short. Newton-Raphson with SPICE junction limiting, falling back to source stepping. Prints a bias table with node voltages, branch currents and device data (Vbe, Vce, gm, region...). |
+| **DC sweep (`.dc`)** | `circuit.dc("V1", values)` for I-V curves, transfer curves and line regulation. Each point starts from the previous solution. |
+| **AC small-signal (`.ac`)** | `circuit.ac(freqs)`: complex MNA linearised at the operating point. `ACResult` gives `mag_db`, `phase_deg`, `transfer(out, ref)`, `peak`, `bandwidth`, `corners` (−3 dB low/high) and Bode plots. Sources take `ac=` magnitude and `ac_phase=`. |
+| **Transient from the bias point** | `simulate(..., initial="op")` starts from the DC solution (SPICE default). `initial="ic"` (the default here) starts from the element initial conditions. |
+| **Nonlinear semiconductors** | `PNDiode` (Shockley: Is, n, series rs, junction cj, Zener breakdown bv/ibv), `Zener`, `BJT` (Ebers-Moll transport model, NPN/PNP, βF/βR, Early voltage, cje/cjc), `MOSFET` (level-1 square law, NMOS/PMOS, λ, symmetric source/drain, cgs/cgd). |
+| **Controlled sources** | `VCVS` (E), `VCCS` (G), `CCCS` (F), `CCVS` (H). F and H are controlled by any branch current: voltage source, inductor, E or H source. |
+| **Op-amp** | `OpAmp`: open-loop gain, single-pole gain-bandwidth product, output resistance, smooth rail saturation. |
+| **Monte Carlo** | `monte_carlo(run, nominal, tolerances, n, distribution="uniform"|"gauss")` wraps any analysis. `MonteCarloResult` gives statistics, `yield_` against spec limits and histograms. |
+| **Robust convergence** | Newton with junction limiting, FET step limiting, op-amp output limiting, round-off limit-cycle detection, automatic time-step subdivision when Newton fails, and source stepping for the operating point. |
+
+---
+
+## Measurement instruments
+
+`openpe.instruments` adds a bench of virtual meters and output devices, declared in the netlist with `.meter`
+and read after the run over the `.window` (or the whole record).  Each reading is printed by the command line and
+the Studio **Meters** tab, and returned by the editor API (`meters`).
+
+| Instrument | Line | Reports |
+|---|---|---|
+| Voltmeter / ammeter | `.meter voltmeter VM V(out) [ac]` | true RMS (`ac`: AC component only), mean, peak, min, max |
+| Wattmeter | `.meter wattmeter WM V(out) I(R1)` | P, Q (magnitude), S, power factor |
+| Power analyser | `.meter analyzer PA V(out) I(R1) f0=50 [cycles=1]` | Vrms, Irms, P, Q, S, PF, crest factors, frequency, THD of V and I |
+| Oscilloscope | `.meter scope SC V(out) [trigger=0 slope=rise]` | peak-to-peak, mean, min, max, frequency, period, crossings |
+| Spectrum analyser | `.meter spectrum SA V(out) f0=50 [h=25]` | fundamental, each harmonic in % of fundamental, THD, dominant harmonic |
+| Energy meter | `.meter energy EN Rload` | mean power, energy in J and Wh over the window |
+| Logic indicator | `.meter indicator LED g threshold=0.5 [hyst=0.1]` | ON/OFF, duty cycle, transitions |
+| Bar gauge | `.meter gauge G1 V(out) min=0 max=12` | value (final 5 % of the record) and percentage of the scale |
+| Data logger | `.meter logger LG V(out) I(L1) file=out.csv [decimate=10]` | writes the samples to CSV |
+
+```text
+.meter voltmeter VM V(out)
+.meter wattmeter WM V(out) I(Rload)
+.meter analyzer  PA V(out) I(Rload) f0=25k
+.meter indicator LED g threshold=0.5
+```
+
+```python
+import openpe.instruments as I
+bench, warnings = I.read_all(res.last(2e-3), nl.meters)     # res from nl.run()
+print(I.report(bench))
+vm = I.read(res, "voltmeter VM V(out)")
+print(vm["rms"], vm["mean"])
+```
+
+A bad declaration is reported as a warning and does not stop the other instruments.  `circuits/instrumented_buck.net`
+has a full bench; `examples/19_measurement_instruments.py` plots it.  The readings are checked against analytic
+signals in `tests/test_instruments.py`.
+
+## Netlist format
+
+```text
+* comment
+.param vin=48 fsw=50k
+Vin   in  0   DC {vin}            ; V/I: [DC v] [AC mag [ph]] [SIN(off amp f [ph]) | SQUARE v1 v2 f [duty] | STEP t v0 v1 | SIGNAL sig [gain]]
+S1    in  sw  gate                ; switch: n1 n2 gate_signal [ron= roff= body_diode=1]
+D1    0   sw                      ; diode: anode cathode [vf= ron= roff=]
+Q1    a   k   g1                  ; thyristor
+L1    sw  out 100u  ic=0
+L2    a   b   1m    isat=2 lsat=100u   ; saturable inductor
+C1    out 0   220u  ic=0
+T1    p1 p2 s1 s2 2 lm=200u llk=2u    ; transformer, n = Np/Ns
+K1    a b c d 1m 4m 0.99              ; coupled inductors L1 L2 k
+M1    a 0 ra=1 la=5m ke=0.5 j=0.01 tload=tl   ; DC motor
+G1    a b c 0 400 50                  ; 3-phase source, VLL rms, f
+W1    a b c 0 f1 f2 vll=400 f=50 p=2 xs=1.2 ra=0.1 j=4 if=2 rf=10 lf=1 tm=tmech   ; synchronous generator (psi= for permanent magnets)
+N1    a b f1 f2 vr=230 rpm=1500 if=1 ra=0.5 la=5m rf=230 lf=5 j=1 res=0.03 tm=0   ; DC generator (separate / shunt / series by wiring)
+Y1    bat 0 cells=96 ah=60 soc=0.5 accel=2.4e5   ; lithium-ion battery pack: EMF(SOC) behind R, SOC probe soc(Y1)
+O1    b 0 color=white if=350m rth=15 cth=1m                  ; LED / laser diode (light output, lumens, junction temperature probes)
+Z1    0 n light=10u wl=850                                    ; photodiode / solar cell (light in watts, or a control signal)
+A1    a k c e ctr=1.0 if=5m bw=50k                            ; optocoupler: LED a-k, phototransistor c-e
+P1    pv 0 voc=37.8 isc=8.9 vmp=30.5 imp=8.2 ns=60 series=2 g=1000 t=25   ; PV panel/array (g W/m2, t degC; g and t may be a control signal; noct=45 makes t the ambient)
+B5 MPPT duty vpv ipv algo=po step=0.01 ts=3m d0=0.35               ; maximum-power-point tracker (algo=po|inc) for a PV converter
+* analog devices
+D2    a k is=1e-14 n=1.8 rs=0.1 bv=5.6    ; Shockley diode (any of is/n/rs/bv/cj selects it)
+Q2    c b e NPN is=1e-14 bf=150 vaf=100   ; BJT (NPN|PNP)
+M2    d g s NMOS vto=1 kp=1m lambda=0.02  ; MOSFET (NMOS|PMOS)
+E1    o 0 a b 10                          ; VCVS      G2 o 0 a b 1m   ; VCCS (5 fields)
+F1    o 0 Vsense 2                        ; CCCS      H1 o 0 Vsense 1k ; CCVS
+XU1   OPAMP inp inn out gain=200k gbw=1meg vmax=15 vmin=-15
+* control blocks:  B<id> TYPE outputs... inputs... key=value
+B1 VSENSOR  vo out 0
+B2 ISENSOR  il L1
+B3 SUM      err vref vo signs=+-
+B4 PI       d err kp=0.05 ki=200 lo=0 hi=0.95
+B5 PWM      gate d freq={fsw}
+B6 TF       y u num=1 den=1e-3,1
+.tran 0.2u 8m [method=trap|be] [start=t] [every=n] [init=ic|op]
+.op                                ; DC operating point
+.dc V1 0 5 0.01                    ; DC sweep: source start stop step
+.ac dec 20 10 1meg                 ; AC analysis: dec|oct|lin points fstart fstop
+.window 1m                         ; measurements over the last 1 ms
+.subckt NAME ports... [p=default]  ...  .ends   ; sub-circuit;  X<name> nodes... NAME [p=value]
+.losses in=Vin out=Rload           ; loss and efficiency report (devices=S1,D1 to restrict)
+.change 4m Rload 3                 ; change a value at a time: .change time target value
+.change 0.3 M1 tload=4             ;   or  key=value
+.plot V(out),vref I(L1)            ; comma = overlay in one panel
+.measure mean V(out)               ; mean | rms | max | min | pp | thd sig f0 [cycles]
+.end
+```
+
+## Conventions
+
+* Ground is node `0` (aliases `gnd`, `GND`, `ground`).
+* Element current `I(X)` flows from the element's first node to its second
+  *through the element* (passive sign convention). `power(X) > 0` means
+  absorbed, so a source delivering power reads negative.
+* Recorded automatically: every node voltage `V(n)`, every element current,
+  every control signal, plus element extras such as `speed(M1)` or `Is(T1)`.
+  Differential voltages: `res["V(a,b)"]`. Voltage across an element:
+  `res["VE(R1)"]`.

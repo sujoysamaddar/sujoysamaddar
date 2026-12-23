@@ -989,6 +989,26 @@ ramp (subharmonic instability). Checked against simulation: buck DC gain within 
 step-response time constant within 5 % (0.2 % in the test run). The sampled-data double pole and the RHP-zero frequency are
 from the literature and are not verified by simulation here.
 
+### Behavioural sources and SPICE model libraries (clean-room, no vendor content)
+
+```
+.param gain=3 k={gain*2}
+.func sq(x) {x*x}
+B1 out 0 V=k*V(in)+0.1*sq(V(in))             ; also  I=...,  E1 y 0 value={...},  G1 z 0 value={...}
+.lib parts.lib DIODES                         ; sections  .lib NAME ... .endl  and plain .include files
+```
+
+Expressions support `V(n)`, `V(a,b)`, `I(element)`, `time`, `.param` names, `.func` functions, `limit`, `if`, `u`, `uramp`, `pwr`, `^`, SPICE
+suffixes and `{...}` arithmetic anywhere in a line. They are parsed into a restricted syntax tree (no Python beyond arithmetic can
+run) and linearised by Newton iteration. Subcircuits accept `PARAMS:`; vendor-style directives that OpenPE does not use
+(`.options`, `.temp`, `.save`, `.probe`, `.global` ...) and `.model` types it has no device for are skipped with a warning
+instead of an error.
+
+**Licensing.** All of this is original code written from the public SPICE syntax conventions. OpenPE ships no manufacturer model, library
+or netlist and copies nothing from any simulator's source. Vendor models (MOSFET, IGBT, op-amp ...) are the vendors' copyright: download
+them from the manufacturer under their terms and load them with `.lib` / `.include`; OpenPE only reads the file you point it at. Models that use
+unsupported devices or encrypted content cannot be read and are skipped with a warning.
+
 ## Feature overview
 
 | PSIM-style feature | OpenPE implementation |

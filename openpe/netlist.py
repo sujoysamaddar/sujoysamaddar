@@ -74,6 +74,7 @@ import re
 
 import numpy as np
 
+from . import behavioral as beh
 from . import control as ctl
 from .changes import ValueChange
 from . import devices as dv
@@ -275,6 +276,27 @@ def _freqs(kind, n, f1, f2):
     return np.logspace(np.log10(f1), np.log10(f2), count)
 
 
+_IGNORED_DIRECTIVES = {".options", ".option", ".opt", ".save", ".probe", ".global", ".width", ".temp", ".nodeset", ".print",
+                       ".backanno", ".plotwin", ".wave", ".lib_section"}
+
+
+def _extract_section(text, section):
+    """Lines of ``.lib SECTION`` ... ``.endl`` (all of ``text`` without .lib / .endl markers when no section is named)."""
+    out, on = [], section is None
+    for ln in text.splitlines():
+        tk = ln.split()
+        low = tk[0].lower() if tk else ""
+        if low == ".lib" and len(tk) == 2:
+            on = section is not None and tk[1].lower() == section.lower()
+            continue
+        if low == ".endl":
+            on = section is None
+            continue
+        if on:
+            out.append(ln)
+    return "\n".join(out)
+
+
 def _expand_includes(text, base, depth=0):
     """Inline '.include file' / '.lib file' lines (SPICE model libraries)."""
     import os
@@ -289,7 +311,10 @@ def _expand_includes(text, base, depth=0):
             if not os.path.exists(path):
                 raise ValueError(f"{tk[0]}: file not found: {fn}")
             with open(path, encoding="utf-8", errors="replace") as f:
-                out.append(_expand_includes(f.read(), os.path.dirname(path), depth + 1))
+                body = f.read()
+            if tk[0].lower() == ".lib":
+                body = _extract_section(body, tk[2] if len(tk) > 2 else None)
+            out.append(_expand_includes(body, os.path.dirname(path), depth + 1))
         else:
             out.append(ln)
     return "\n".join(out)
@@ -323,7 +348,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
     raw = text.splitlines()
     lines = []
     for ln in raw:
-        s = ln.split(";", 1)[0].rstrip()
+        s = re.split(r";|\s\$\s", ln, maxsplit=1)[0].rstrip()
         if not s.strip() or s.lstrip()[0] in "*#":
             continue
         if s.lstrip().startswith("+") and lines:
@@ -340,7 +365,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
         if tk[0].lower() == ".subckt":
             if len(tk) < 2:
                 raise ValueError(f"netlist line {i + 1}: .subckt needs a name")
-            ports = [t for t in tk[2:] if "=" not in t]
+            ports = [t for t in tk[2:] if "=" not in t and t.lower() not in ("params:", "params")]
             defaults = dict(t.split("=", 1) for t in tk[2:] if "=" in t)
             body = []
             i += 1
@@ -356,12 +381,16 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
     lines = outer
 
     # ---- .model cards (SPICE device models) and .step
+    warnings = []
     models, steps, rest = {}, [], []
     for ln in lines:
         tk = ln.split()
         if tk[0].lower() == ".model":
-            nm, typ, mp = _parse_model(tk)
-            models[nm] = (typ, mp)
+            try:
+                nm, typ, mp = _parse_model(tk)
+                models[nm] = (typ, mp)
+            except ValueError as exc:
+                warnings.append(f"{exc}: model {tk[1] if len(tk) > 1 else '?'} skipped")
         elif tk[0].lower() == ".step":
             a = [x for x in tk[1:] if x.lower() not in ("lin", "dec", "oct")]
             if len(a) < 4 or a[0].lower() != "param":
@@ -379,14 +408,45 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
     params = {}
     losses = None
     c = Circuit(title or "netlist")
-    tran, plots, measures, analyses, warnings, meters = {}, [], [], [], [], []
+    tran, plots, measures, analyses, meters = {}, [], [], [], []
     milli = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?M(?!EG)[a-zA-Z]*$")
 
+    numparams, funcs = {}, {}
+
+    def _const(text):
+        """Evaluate a constant expression (numbers, .param names, .func functions); ValueError if it needs circuit values."""
+        try:
+            return parse_value(text)
+        except ValueError:
+            pass
+        ex = beh.Expression(text, numparams, funcs)
+        if ex.nodes or ex.currents:
+            raise ValueError("depends on circuit values")
+        return ex.evaluate(lambda n: 0.0, lambda n: 0.0, 0.0)
+
     def subst(s):
-        return re.sub(r"\{(\w+)\}", lambda m: params[m.group(1)], s)
+        def one(m):
+            inner = m.group(1).strip()
+            if re.fullmatch(r"\w+", inner) and inner in params:
+                return params[inner]
+            try:
+                return repr(_const(inner))
+            except ValueError:
+                return m.group(0)                       # needs node voltages: left for a behavioural source
+        return re.sub(r"\{([^{}]+)\}", one, s)
 
     for lineno, ln in enumerate(lines, 1):
         ln = subst(ln)
+        mb = re.match(r"^([Bb]\S*)\s+(\S+)\s+(\S+)\s+([VvIi])\s*=\s*(.+)$", ln) or \
+            re.match(r"^([EeGg]\S*)\s+(\S+)\s+(\S+)\s+()value\s*=\s*(.+)$", ln, re.I)
+        if mb:
+            nm, na, nb, kd, ex = mb.groups()
+            kd = kd.upper() or ("V" if nm[0] in "Ee" else "I")
+            try:
+                c.add(beh.BehavioralSource(nm, na, nb, ex.strip().strip("{}"), kd, numparams, funcs))
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
+            continue
         tok = ln.split()
         head = tok[0]
         for t in tok[1:]:
@@ -398,9 +458,25 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
             if head.startswith("."):
                 d = head.lower()
                 if d == ".param":
-                    for t in tok[1:]:
-                        k, v = t.split("=", 1)
-                        params[k] = repr(overrides[k]) if k in overrides else v
+                    for t in re.findall(r"(\w+)\s*=\s*(\{[^{}]*\}|\S+)", " ".join(tok[1:])):
+                        k, v = t
+                        if k in overrides:
+                            params[k] = repr(overrides[k])
+                        else:
+                            v = v.strip("{}")
+                            try:
+                                params[k] = repr(_const(v))
+                            except ValueError:
+                                params[k] = v
+                        try:
+                            numparams[k] = parse_value(params[k])
+                        except ValueError:
+                            pass
+                elif d == ".func":
+                    fname, fn = beh.make_function(" ".join(tok[1:]), numparams, funcs)
+                    funcs[fname] = fn
+                elif d in _IGNORED_DIRECTIVES:
+                    warnings.append(f"line {lineno}: {head} is not used by OpenPE and was ignored")
                 elif d == ".tran":
                     pos, kw = _kv(tok[1:])
                     tran["dt"] = parse_value(pos[0])

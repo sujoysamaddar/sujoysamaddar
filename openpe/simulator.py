@@ -109,6 +109,8 @@ class Simulator:
         self._atol = np.full(k, self.abstol)
         self._atol[:len(nodes)] = self.vntol
         by_name = {e.name: e for e in prims}
+        for e in prims:
+            e._sim_nodes = self.node_index
 
         def lookup(name):
             if name not in by_name:

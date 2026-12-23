@@ -584,3 +584,75 @@ def test_peak_current_subharmonic_and_errors():
         pe.PeakCurrentMode("g", "il", "vc", fclk=0.0)
     nl = parse("V1 in 0 24\nR1 in 0 1\nB1 PCM g il vc fclk=100k ri=0.5 se=2e4\n.tran 1u 2u\n")
     assert any(type(b).__name__ == "PeakCurrentMode" for b in nl.circuit.blocks)
+
+
+# ---------------------------------------------------------------- behavioural sources, .func, expressions, .lib sections
+from openpe.behavioral import Expression  # noqa: E402
+
+
+def test_expression_parser_is_restricted_and_supports_spice_syntax():
+    e = Expression("2k*V(a,b)^2 + limit(V(c), -1, 1) + if(V(a)>1, 5, 7)")
+    assert set(e.nodes) == {"a", "b", "c"}
+    v = {"a": 3.0, "b": 1.0, "c": 5.0}
+    assert e.evaluate(lambda n: v[n], lambda n: 0.0, 0.0) == pytest.approx(2000 * 4 + 1 + 5)
+    for bad in ("__import__('os').system('x')", "V(a).real", "[1,2]", "lambda: 1", "open('f')", "x.y"):
+        with pytest.raises(ValueError):
+            Expression(bad)
+    with pytest.raises(ValueError):
+        Expression("1 +")
+    with pytest.raises(ValueError):
+        Expression("unknown_name + 1")
+
+
+def test_behavioral_sources_on_netlist_lines():
+    nl = parse("""
+.param gain=3 k={gain*2}
+.func sq(x) {x*x}
+V1 in 0 SIN(0 1 1k)
+B1 out 0 V=k*V(in)+0.1*sq(V(in))
+Rl out 0 1k
+B2 cur 0 I=limit(V(in)/1k, -0.4m, 0.4m)
+R2 cur 0 1k
+E3 y 0 value={2*V(in)+time*0}
+G4 z 0 value={V(in)*1m}
+R3 z 0 1k
+.tran 2u 2m
+""")
+    r = nl.run()
+    assert np.max(np.abs(r["V(out)"] - (6 * r["V(in)"] + 0.1 * r["V(in)"] ** 2))) < 1e-6
+    assert r["V(cur)"].max() == pytest.approx(0.4, abs=1e-3)                    # limited at 0.4 mA * 1k
+    assert r["V(y)"].max() == pytest.approx(2.0, abs=1e-6) and r["V(z)"].min() == pytest.approx(-1.0, abs=1e-6)
+    assert r["I(B1)"][100] == pytest.approx(-r["V(out)"][100] / 1e3, rel=1e-3)
+
+
+def test_behavioral_source_uses_branch_current_and_time():
+    nl = parse("V1 a 0 1\nR1 a b 1k\nVs b 0 0\nB1 c 0 V=I(Vs)*2k+time\nR2 c 0 1k\n.tran 10u 1m\n")
+    r = nl.run()
+    # I(Vs) = 1 mA flows a -> b -> Vs (positive into its + terminal): V(c) = 1 mA * 2k + time
+    assert r["V(c)"][-1] == pytest.approx(2.0 + r.t[-1], abs=0.02)
+    with pytest.raises(ValueError):
+        parse("B1 a 0 V=V(nowhere)\nR1 a 0 1\n.tran 1u 2u\n").run()
+
+
+def test_vendor_style_library_sections_models_and_params(tmp_path):
+    (tmp_path / "parts.lib").write_text(
+        "* original test library (no vendor content)\n"
+        ".lib DIODES\n.model DX D(Is=2e-12 N=1.8 Rs=0.3 Cjo=5p M=0.5 Vj=0.7 Tt=2n Level=1)\n.endl DIODES\n"
+        ".lib FILTERS\n.subckt RCF in out PARAMS: r=1k c=1u\nR1 in out {r}\nC1 out 0 {c}\n.ends RCF\n.endl FILTERS\n")
+    nl = parse(".lib parts.lib DIODES\n.lib parts.lib FILTERS\n.options reltol=1e-4\n.temp 40\n"
+               "V1 in 0 5\nR1 in a 1k\nD1 a 0 DX\nX1 in f RCF r=2k c=0.5u\n.tran 10u 1m\n", base_dir=str(tmp_path))
+    d = next(e for e in nl.circuit.elements if e.name == "D1")
+    assert d.is_ == 2e-12 and d.n == 1.8 and d.rs == 0.3
+    assert any(".options" in w for w in nl.warnings) and any(".temp" in w for w in nl.warnings)
+    r = nl.run()
+    assert 0.5 < r["V(a)"][-1] < 1.2 and r["V(f)"][-1] == pytest.approx(5 * (1 - math.exp(-1)), rel=0.01)       # RC = 2k * 0.5u = 1 ms
+
+
+def test_unsupported_model_type_is_a_warning_not_a_failure():
+    nl = parse(".model JX NJF(Beta=1m Vto=-2)\nV1 a 0 1\nR1 a 0 1k\n.tran 1u 2u\n")
+    assert any("JX" in w for w in nl.warnings)
+
+
+def test_param_expressions_in_braces():
+    nl = parse(".param f0=1k\n.param w={2*3.14159265*f0}\nV1 a 0 1\nR1 a b {w/1000}\nR2 b 0 {w/1000}\n.tran 1u 2u\n")
+    assert next(e for e in nl.circuit.elements if e.name == "R1").r == pytest.approx(2 * math.pi, rel=1e-6)

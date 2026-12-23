@@ -99,6 +99,7 @@ def apply(root, name="light"):
     except tk.TclError:
         pass
     root.configure(background=p["bg"])
+    _set_fonts(root)
     style.configure(".", background=p["bg"], foreground=p["fg"], fieldbackground=p["field"],
                     bordercolor=p["border"], lightcolor=p["panel"], darkcolor=p["border"],
                     troughcolor=p["bg"], selectbackground=p["accent"], selectforeground=p["accent_fg"],
@@ -117,7 +118,7 @@ def apply(root, name="light"):
     style.configure("TPanedwindow", background=p["bg"])
     style.configure("Sash", sashthickness=6, gripcount=0)
     style.configure("TButton", background=p["panel"], foreground=p["fg"], bordercolor=p["border"],
-                    lightcolor=p["panel"], darkcolor=p["panel"], padding=(10, 4), relief="flat", focusthickness=0)
+                    lightcolor=p["panel"], darkcolor=p["panel"], padding=(12, 5), relief="flat", focusthickness=0)
     style.map("TButton", background=[("pressed", p["sel"]), ("active", p["sel"]), ("disabled", p["bg"])],
               foreground=[("disabled", p["muted"])], bordercolor=[("active", p["accent"])])
     style.configure("Accent.TButton", background=p["accent"], foreground=p["accent_fg"], bordercolor=p["accent"],
@@ -134,7 +135,7 @@ def apply(root, name="light"):
     style.configure("TRadiobutton", background=p["bg"], foreground=p["fg"])
     style.map("TCheckbutton", background=[("active", p["bg"])])
     style.configure("TNotebook", background=p["bg"], bordercolor=p["border"], tabmargins=(4, 4, 4, 0))
-    style.configure("TNotebook.Tab", background=p["bg"], foreground=p["muted"], padding=(14, 6),
+    style.configure("TNotebook.Tab", background=p["bg"], foreground=p["muted"], padding=(16, 7),
                     bordercolor=p["border"])
     style.map("TNotebook.Tab", background=[("selected", p["panel"]), ("active", p["sel"])],
               foreground=[("selected", p["accent"]), ("active", p["fg"])])
@@ -168,6 +169,23 @@ def apply(root, name="light"):
     import matplotlib as mpl
     mpl.rcParams.update(mpl_rc(name))
     return p
+
+
+def _set_fonts(root):
+    """Prefer a clean UI font when the system has one; otherwise keep the Tk default."""
+    import tkinter.font as tkfont
+    try:
+        have = set(tkfont.families(root))
+    except tk.TclError:
+        return
+    for fam in ("Segoe UI", "SF Pro Text", "Inter", "Helvetica Neue", "Noto Sans", "DejaVu Sans"):
+        if fam in have:
+            for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont", "TkCaptionFont"):
+                try:
+                    tkfont.nametofont(name).configure(family=fam)
+                except tk.TclError:
+                    pass
+            break
 
 
 def recolor_tree(widget, p):

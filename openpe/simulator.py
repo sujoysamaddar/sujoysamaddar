@@ -52,7 +52,7 @@ class Simulator:
     def __init__(self, circuit, dt, t_end, method="trap", record_every=1,
                  t_record_start=0.0, max_iter=50, damp_switching=True,
                  cache_size=4096, record=None, gmin=1e-12, initial="ic",
-                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9):
+                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9, adaptive=False, event_tol=2.5e-3, min_seg=0.02):
         if method not in ("trap", "be"):
             raise ValueError("method must be 'trap' or 'be'")
         self.circuit = circuit.copy()
@@ -68,6 +68,7 @@ class Simulator:
         if initial not in ("ic", "op"):
             raise ValueError("initial must be 'ic' (initial conditions) or 'op' (DC operating point)")
         self.initial = initial
+        self.adaptive, self.event_tol, self.min_seg = bool(adaptive), float(event_tol), float(min_seg)
         self.nr_max, self.reltol = nr_max, reltol
         self.vntol, self.abstol = vntol, abstol
         self._compile()
@@ -125,6 +126,11 @@ class Simulator:
         from .changes import resolve_changes
         self._events = resolve_changes(self.circuit.changes, prims, self.circuit.blocks)
         self.direct = [b for b in self.blocks if b.feedthrough]
+        # PWM blocks whose output drives a gated switch directly: their carrier crossings are exact event times
+        # in adaptive mode (a DeadTime / logic block in between hides the edge, so those gates stay on the step grid)
+        gate_names = {e.gate for e in self.gated}
+        self._pwm_direct = [(b, [e for e in self.gated if e.gate in b.outputs]) for b in self.blocks
+                            if hasattr(b, "carrier_edges") and gate_names & set(b.outputs)]
         self.delayed = [b for b in self.blocks if not b.feedthrough]
 
         driven = {o for b in self.blocks for o in b.outputs}
@@ -296,7 +302,7 @@ class Simulator:
         """Newton failed for a full step: retry it as 2, 4, ... 32 backward-
         Euler substeps (element states are restored between attempts).
         Returns (x, key, converged, element_states_updated)."""
-        t_end, dt = ctx.t, self.dt
+        t_end, dt = ctx.t, ctx.dt
         t0 = t_end - dt
         snap = [dict(e.__dict__) for e in self.elements]
         guess = self._x_guess.copy()
@@ -322,6 +328,92 @@ class Simulator:
             self._x_guess = guess.copy()
         ctx.dt, ctx.t = dt, t_end
         return x, key, False, False
+
+    # ------------------------------------------------------------------
+    # adaptive stepping: event location inside a step
+    def _trial(self, ctx, h, t_end, states):
+        """Solve a step of length ``h`` with the switch states held fixed (no state iteration, no element update).
+        Returns (x, newton_ok, worst self-commutated violation)."""
+        for e, st in zip(self.switching, states):
+            e.on = st
+        ctx.dt, ctx.t = h, t_end
+        x, ok = self._point(self._key(ctx), ctx)
+        viol = max((e.violation(x, ctx) for e in self.self_commutated), default=0.0)
+        return x, ok, viol
+
+    def _advance(self, ctx, h, t_end, method, prev_key, locate=True):
+        """Advance the power circuit by ``h`` to ``t_end`` (one solver step with damping, sub-stepping and, in adaptive
+        mode, location of a diode / thyristor commutation that happens inside the step).  Returns the new previous key."""
+        ctx.dt, ctx.t, ctx.method = h, t_end, method
+        s0 = [e.on for e in self.switching]
+        x, key, ok = self._solve(ctx)
+        if self.adaptive and locate and self.self_commutated and h > 1e-3 * self.dt:
+            sc = {id(e) for e in self.self_commutated}
+            if any(e.on != s for e, s in zip(self.switching, s0) if id(e) in sc):
+                t0 = t_end - h
+                lo, hi = 0.0, 1.0
+                for _ in range(10):
+                    mid = 0.5 * (lo + hi)
+                    _, _, viol = self._trial(ctx, mid * h, t0 + mid * h, s0)
+                    if viol > 0.0:
+                        hi = mid
+                    else:
+                        lo = mid
+                    if hi - lo < self.event_tol:
+                        break
+                if lo * h > 1e-3 * self.dt:
+                    h1 = lo * h
+                    x1, ok1, _ = self._trial(ctx, h1, t0 + h1, s0)
+                    ctx.method = method
+                    ctx.x = x1
+                    self._x_guess = x1
+                    for e in self.elements:
+                        e.update(x1, ctx)
+                    self.stats["events_located"] += 1
+                    k1 = self._key(ctx)
+                    return self._advance(ctx, h - h1, t_end, method, k1, locate=False)
+                for e, st in zip(self.switching, s0):          # event at the very start: nothing to split
+                    e.on = st
+                ctx.dt, ctx.t, ctx.method = h, t_end, method
+                x, key, ok = self._solve(ctx)
+        if method == "trap" and (not ok or (self.damp_switching and prev_key is not None and key[2:] != prev_key[2:])):
+            ctx.method = "be"
+            x, key, ok = self._solve(ctx)
+            self.stats["damped_steps"] += 1
+        updated = False
+        if not ok and self.nonlinear:
+            x, key, ok, updated = self._substeps(ctx)
+        if not ok:
+            self.stats["nonconverged"] += 1
+        ctx.x = x
+        self._x_guess = x
+        if not updated:
+            for e in self.elements:
+                e.update(x, ctx)
+        return key
+
+    def _pwm_segments(self, t0, t1, ctx):
+        """Split (t0, t1] at the carrier crossings of directly-driving PWM blocks.  Returns [(t_end, {signal: value})]."""
+        pts = {t1}
+        eps = self.min_seg * self.dt
+        for b, _ in self._pwm_direct:
+            for te in b.carrier_edges(t0, t1, ctx.signals[b.inputs[0]]):
+                if t0 + eps < te < t1 - eps:
+                    pts.add(te)
+        edges = sorted(pts)
+        out, ta = [], t0
+        for tb in edges:
+            tm = 0.5 * (ta + tb)
+            vals = {}
+            for b, _ in self._pwm_direct:
+                g = b.gate_at(tm, ctx.signals[b.inputs[0]])
+                vals[b.outputs[0]] = g
+                if len(b.outputs) > 1:
+                    vals[b.outputs[1]] = 1.0 - g
+            out.append((tb, vals))
+            ta = tb
+        self.stats["pwm_edges"] += len(out) - 1
+        return out
 
     def _initial_solution(self, ctx):
         """Operating point at t=0 honouring capacitor-voltage and
@@ -385,6 +477,7 @@ class Simulator:
     def _prepare(self):
         """Fresh context with initialised elements and control blocks."""
         self._new_stats()
+        self.stats.update(events_located=0, pwm_edges=0)
         ctx = _Ctx(self)
         ctx.x = np.zeros(self.size)
         self._x_guess = np.zeros(self.size)
@@ -587,34 +680,26 @@ class Simulator:
         prev_key = None
         next_report = 0.1
         for n in range(1, n_steps + 1):
-            ctx.t = n * self.dt
-            self._apply_due(ctx.t - self.dt)
-            for e in self.gated:
-                e.set_gate(ctx)
+            t0, t1 = (n - 1) * self.dt, n * self.dt
+            self._apply_due(t0)
             # first step uses backward Euler: initial capacitor currents /
             # inductor voltages are unknown, which trapezoidal would mis-use
-            ctx.method = "be" if n == 1 and self.initial == "ic" else self.method
-            x, key, ok = self._solve(ctx)
-            if ctx.method == "trap" and (not ok or (
-                    self.damp_switching and prev_key is not None and key[2:] != prev_key[2:])):
-                # topology changed (or trapezoidal found no consistent switch
-                # state): redo the step with backward Euler, keeping the new
-                # switch states as the starting guess
-                ctx.method = "be"
-                x, key, ok = self._solve(ctx)
-                self.stats["damped_steps"] += 1
-            updated = False
-            if not ok and self.nonlinear:
-                x, key, ok, updated = self._substeps(ctx)
-            if not ok:
-                self.stats["nonconverged"] += 1
-            ctx.x = x
-            self._x_guess = x
-            if not updated:
-                for e in self.elements:
-                    e.update(x, ctx)
-            prev_key = key
-            ctx._probes = self._collect_probes(x)
+            method = "be" if n == 1 and self.initial == "ic" else self.method
+            if self.adaptive and self._pwm_direct:
+                ta = t0
+                for tb, vals in self._pwm_segments(t0, t1, ctx):
+                    ctx.signals.update(vals)
+                    for e in self.gated:
+                        e.set_gate(ctx)
+                    prev_key = self._advance(ctx, tb - ta, tb, method, prev_key)
+                    ta = tb
+            else:
+                ctx.t = t1
+                for e in self.gated:
+                    e.set_gate(ctx)
+                prev_key = self._advance(ctx, self.dt, t1, method, prev_key)
+            ctx.dt, ctx.t = self.dt, t1
+            ctx._probes = self._collect_probes(ctx.x)
             self._eval_control(ctx)
 
             if ctx.t >= self.t_record_start - 1e-15 and n % self.record_every == 0:

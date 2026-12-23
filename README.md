@@ -798,7 +798,7 @@ vendor's current documentation before relying on a row.
 | Solar, EV, optoelectronics, power-system studies | separate | no | separate | no | no | no | built in |
 | Cost | licence | licence | licence | free / licence | licence | hardware | free, open source |
 
-Still behind the commercial tools: no adaptive time stepping or peak-current-mode models yet, no real-time / hardware-in-the-loop target, no 3-D FEM magnetics, no FMU export,
+Still behind the commercial tools: no peak-current-mode models yet, no real-time / hardware-in-the-loop target, no 3-D FEM magnetics, no FMU export,
 no vendor-signed device models (the built-in library holds *generic* parts per technology class), and fixed-step
 solving only. The sections below describe the new pieces.
 
@@ -957,6 +957,21 @@ print(pv_curve(ps, step=0.1).to_text())   # nose point, margin to collapse, weak
 ```
 
 Also in `.psys` files as `analysis contingency` and `analysis pvcurve`.
+
+### Adaptive time stepping and event location
+
+```python
+res = circuit.simulate(dt=1e-6, t_end=12e-3, adaptive=True)      # netlist:  .tran 1u 12m adaptive=1
+```
+
+With `adaptive=True` every nominal step is split at the exact instants where a PWM carrier crosses its modulation
+input (for PWM blocks that drive a switch directly) and where a diode or thyristor current crosses zero (found by
+bisection to 0.25 % of the step). Output is still recorded on the uniform grid, so FFT, THD and EMI tools keep
+working. A buck converter at 2 us steps (5 steps per switching period) reproduces the 25 ns reference output within
+0.1 V, where the fixed grid is off by more than 0.5 V; a discontinuous-conduction buck at 0.5 us lands within 1 %
+of the 10 ns reference where the fixed grid returns 9.7 V against 12.1 V. Costs extra matrix factorisations per
+switching event; off by default, and with it off the results are bit-identical to before. PWM edges hidden behind a
+`DEADTIME` or logic block stay on the step grid.
 
 ## Feature overview
 

@@ -410,6 +410,8 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                         tran["t_record_start"] = parse_value(kw["start"])
                     if "every" in kw:
                         tran["record_every"] = int(parse_value(kw["every"]))
+                    if "adaptive" in kw:
+                        tran["adaptive"] = bool(_num(kw["adaptive"]))
                     if "init" in kw:
                         tran["initial"] = kw["init"].lower()   # 'ic' (default) or 'op'
 

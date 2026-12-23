@@ -365,6 +365,34 @@ class PWM(Block):
         return g if len(self.outputs) == 1 else (g, 1.0 - g)
 
 
+    # -- exact carrier crossings, used by the simulator's adaptive mode ---------------------------------
+    def _level(self, u):
+        return (u - self.vmin) / (self.vmax - self.vmin)
+
+    def gate_at(self, t, u):
+        """Continuous-time gate value (1.0 / 0.0) at absolute time ``t`` for a held modulation input ``u``."""
+        frac = (t * self.freq + self.phase / 360.0) % 1.0
+        c = (2 * frac if frac < 0.5 else 2 - 2 * frac) if self.carrier == "triangle" else frac
+        return 1.0 if self._level(u) > c else 0.0
+
+    def carrier_edges(self, t0, t1, u):
+        """Times in (t0, t1] at which the carrier crosses the level ``u`` (the gate flips)."""
+        a = self._level(u)
+        if a <= 0.0 or a >= 1.0:
+            return []
+        fr = [a / 2, 1 - a / 2] if self.carrier == "triangle" else [a]
+        ph = self.phase / 360.0
+        out = []
+        for f in fr:
+            m0 = math.floor(t0 * self.freq + ph - f) - 1
+            m1 = math.ceil(t1 * self.freq + ph - f) + 1
+            for m in range(m0, m1 + 1):
+                te = (m + f - ph) / self.freq
+                if t0 < te <= t1:
+                    out.append(te)
+        return sorted(out)
+
+
 # ---------------------------------------------------------------------------
 # Dynamic blocks
 # ---------------------------------------------------------------------------

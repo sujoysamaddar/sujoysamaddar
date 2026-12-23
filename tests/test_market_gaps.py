@@ -476,3 +476,53 @@ def test_pv_curve_collapse_and_margin():
     bad.loads["LD"].p_mw = 1e5
     with pytest.raises(Exception):
         pv_curve(bad)
+
+
+# ---------------------------------------------------------------- adaptive stepping / event location
+def _buck_pwm(duty, L=100e-6, R=6.0):
+    c = pe.Circuit("b")
+    c.V("Vin", "in", "0", 48)
+    c.S("Q", "in", "sw", "g")
+    c.D("D", "0", "sw")
+    c.L("L", "sw", "out", L)
+    c.C("C", "out", "0", 100e-6)
+    c.R("R", "out", "0", R)
+    c.add(pe.Constant("d", duty), pe.PWM("g", "d", 100e3))
+    return c
+
+
+def test_adaptive_pwm_edges_remove_duty_quantisation():
+    ref = _buck_pwm(0.2537).simulate(25e-9, 12e-3, record_every=40).last(0.5e-3)["V(out)"].mean()
+    for dt in (2e-6, 0.5e-6):                      # 5 and 20 steps per switching period
+        a = _buck_pwm(0.2537).simulate(dt, 12e-3, adaptive=True, record_every=max(1, int(1e-6 / dt)))
+        assert a.last(0.5e-3)["V(out)"].mean() == pytest.approx(ref, abs=0.1)
+        assert a.meta["stats"]["pwm_edges"] > 1000
+    plain = _buck_pwm(0.2537).simulate(2e-6, 12e-3).last(0.5e-3)["V(out)"].mean()
+    assert abs(plain - ref) > 0.5                  # the fixed grid cannot resolve this duty at all
+
+
+def test_adaptive_locates_diode_commutation_in_dcm():
+    ref = _buck_pwm(0.13, L=10e-6, R=10.0).simulate(10e-9, 5e-3, record_every=100).last(0.3e-3)["V(out)"].mean()
+    r = _buck_pwm(0.13, L=10e-6, R=10.0).simulate(0.5e-6, 5e-3, adaptive=True, record_every=2)
+    assert r.meta["stats"]["events_located"] > 400
+    assert r.last(0.3e-3)["V(out)"].mean() == pytest.approx(ref, rel=0.02)
+    assert r.last(0.3e-3)["I(L)"].min() >= -1e-3                 # current stops at zero, no negative undershoot
+
+
+def test_adaptive_is_off_by_default_and_in_netlist():
+    r = _buck_pwm(0.25).simulate(1e-6, 1e-4)
+    assert r.meta["stats"]["pwm_edges"] == 0 and r.meta["stats"]["events_located"] == 0
+    nl = parse("V1 a 0 1\nR1 a 0 1\n.tran 1u 10u adaptive=1\n")
+    assert nl.tran["adaptive"] is True
+
+
+def test_pwm_carrier_edges_match_gate():
+    b = pe.PWM("g", "d", 1e3)
+    for u in (0.1, 0.5, 0.93):
+        edges = b.carrier_edges(0.0, 3e-3, u)
+        assert len(edges) == 6
+        for te in edges:
+            assert b.gate_at(te - 1e-9, u) != b.gate_at(te + 1e-9, u)
+    assert b.carrier_edges(0, 1e-3, 0.0) == [] and b.carrier_edges(0, 1e-3, 1.0) == []
+    saw = pe.PWM("g", "d", 1e3, carrier="sawtooth")
+    assert len(saw.carrier_edges(0, 2e-3, 0.4)) == 2

@@ -449,6 +449,12 @@ class Simulator:
             tm = 0.5 * (ta + tb)
             vals = {}
             for b, _ in self._pwm_direct:
+                if hasattr(b, "gate_pair"):                  # modulators with their own complementary logic (dead band)
+                    hi, lo = b.gate_pair(tm, ctx.signals[b.inputs[0]])
+                    vals[b.outputs[0]] = hi
+                    if len(b.outputs) > 1:
+                        vals[b.outputs[1]] = lo
+                    continue
                 g = b.gate_at(tm, ctx.signals[b.inputs[0]])
                 vals[b.outputs[0]] = g
                 if len(b.outputs) > 1:

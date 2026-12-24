@@ -523,6 +523,22 @@ def main(argv=None):
     cv.add_argument("--bode", metavar="PNG", help="plot the plant, compensator and loop gain (topologies with an averaged model)")
     cv.add_argument("--efficiency", action="store_true", help="estimated efficiency at 10 / 25 / 50 / 75 / 100 % load")
     sub.add_parser("blocks", help="list control block types")
+    fw = sub.add_parser("firmware", help="firmware package (C controller, HAL header, ISR skeleton, host test, CPU / memory budget) from the control blocks of a netlist")
+    fw.add_argument("netlist", nargs="?")
+    fw.add_argument("--dt", default="50u", help="control period (s), default 50u")
+    fw.add_argument("--mcu", default="generic-cortex-m4f-168MHz", help="MCU profile (see --list-mcus)")
+    fw.add_argument("--fixed", metavar="I.F", help="fixed-point Q-format as int_bits.frac_bits, e.g. 1.14 (needs Fixed* blocks: FXGAIN, FXPI, FXSUM, FXQ)")
+    fw.add_argument("--out", default="firmware", help="output folder")
+    fw.add_argument("--name", default="ctrl")
+    fw.add_argument("--budget", action="store_true", help="print the CPU / memory budget only")
+    fw.add_argument("--list-mcus", action="store_true")
+    vl = sub.add_parser("vlsi", help="VLSI / ULSI tools: technology scaling table, static timing and power of a Verilog design")
+    vl.add_argument("what", choices=["scaling", "timing"])
+    vl.add_argument("file", nargs="?", help="structural Verilog file (timing)")
+    vl.add_argument("--top", help="top module")
+    vl.add_argument("--node", default="65nm")
+    vl.add_argument("--clock-ps", type=float, default=1000.0, help="clock period for slack (ps)")
+    vl.add_argument("--activity", type=float, default=0.5, help="input toggle probability per cycle for the power estimate")
     bn = sub.add_parser("bench", help="time the solver on a few reference workloads (steps per second)")
     bn.add_argument("--quick", action="store_true", help="shorter runs")
     vd = sub.add_parser("validate", help="check the solver against closed-form references (exit status 1 if any case is out of tolerance)")
@@ -555,6 +571,52 @@ def main(argv=None):
     if args.cmd == "editor":
         from .apps.server import serve
         serve(args.host, args.port, open_browser=not args.no_browser)
+        return 0
+
+    if args.cmd == "firmware":
+        from .embedded import firmware, timing
+        from .core.units import parse_value
+        if args.list_mcus:
+            for m in timing.MCUS.values():
+                print(f"{m.name:<30}{m.clock_hz / 1e6:7.0f} MHz  {'FPU' if m.has_fpu else 'no FPU'}  RAM {m.ram_kb:g} kB  flash {m.flash_kb:g} kB  {m.note}")
+            return 0
+        if not args.netlist:
+            print("error: give a netlist", file=sys.stderr)
+            return 2
+        from .formats.netlist import load
+        nl = load(args.netlist)
+        mcu, dt = timing.get_mcu(args.mcu), parse_value(args.dt)
+        fixed = None
+        if args.fixed:
+            from .embedded.fixedpoint import QFormat
+            ib, fb = (int(x) for x in args.fixed.split("."))
+            fixed = QFormat(ib, fb)
+        if args.budget:
+            print(timing.report(nl.circuit, mcu, dt, fixed=fixed is not None))
+            return 0
+        files = firmware.generate(args.out, nl.circuit, dt, mcu, name=args.name, fixed=fixed)
+        print(f"firmware written to {args.out}: {', '.join(files)}")
+        print(files["BUDGET.txt"] and open(files["BUDGET.txt"]).read())
+        return 0
+
+    if args.cmd == "vlsi":
+        from .vlsi import tech
+        if args.what == "scaling":
+            print(f"{'node':<8}{'Vdd':>6}{'FO4 ps':>9}{'Mgates/mm2':>12}{'E/switch fJ':>13}{'Lcrit um':>10}")
+            for r in tech.scaling_table():
+                print(f"{r[0]:<8}{r[1]:6.2f}{r[2]:9.2f}{r[3]:12.2f}{r[4]:13.3f}{r[5]:10.1f}")
+            return 0
+        if not args.file:
+            print("error: give a Verilog file", file=sys.stderr)
+            return 2
+        from .vlsi import cells, logic, power, sta
+        nlist = logic.parse_verilog(open(args.file).read(), args.top)
+        lib = cells.CellLib(tech.get(args.node))
+        rep = sta.analyze(nlist, lib, args.clock_ps * 1e-12)
+        print(f"{nlist.name}: {nlist.gate_count} cells at {args.node}")
+        print(rep.to_text())
+        act = power.activity_probabilistic(nlist, input_prob=0.5, input_activity=args.activity)
+        print(power.estimate(nlist, lib, act, 1.0 / (args.clock_ps * 1e-12)).to_text())
         return 0
 
     if args.cmd == "bench":

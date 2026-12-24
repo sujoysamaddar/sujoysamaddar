@@ -21,10 +21,12 @@ ALLOWED = {
     "energy": {"core"},
     "power": {"core"},
     "ev": {"core", "energy", "power"},
-    "formats": {"core", "controls", "powerelec", "photonics"},
+    "formats": {"core", "controls", "powerelec", "photonics", "embedded"},
     "cosim": {"core", "controls"},
+    "embedded": {"core", "controls", "cosim"},
+    "vlsi": {"core"},
     "verification": {"core", "formats"},
-    "apps": {"core", "controls", "analysis", "powerelec", "photonics", "energy", "power", "ev", "formats", "cosim", "verification"},
+    "apps": {"core", "controls", "analysis", "powerelec", "photonics", "energy", "power", "ev", "formats", "cosim", "verification", "embedded", "vlsi"},
 }
 INFRA = {"_paths", "_compat", "__version__", "root"}
 

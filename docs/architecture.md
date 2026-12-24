@@ -48,6 +48,8 @@ openpe/
   power/          power-system studies: load flow, short circuit, protection, arc flash, stability, contingency, OPF, .psys files                 core
   ev/             EV charging stations: vehicles, chargers, policies, planning, cost, distribution, .evs files                                    core, energy, power
   formats/        the netlist parser and the behavioural-expression parser                                                                       core, controls, powerelec, photonics
+  embedded/       microcontroller peripherals, fixed point, CPU budgets, communication links, firmware generation                          core, controls, cosim
+  vlsi/           technology models, CMOS circuits, standard cells, logic simulation, timing, power, interconnect, SRAM                      core
   cosim/          C code generation, hardware / software in the loop, FMI 2.0                                                                    core, controls
   verification/   closed-form validation, ngspice cross-validation, benchmark                                                                     core, formats
   apps/           Tk studio, browser-editor server and the editor itself (apps/editor/index.html), themes, HTML reports                          everything below

@@ -81,6 +81,10 @@ from ..core import devices as dv
 from ..core import elements as el
 from ..powerelec import machines as mc
 from ..photonics import optoelectronics as oe
+from ..embedded import comms as ecomms
+from ..embedded import fixedpoint as efx
+from ..embedded import peripherals as eper
+from ..embedded import timing as etim
 from ..core import waveforms as wf
 from ..core.circuit import Circuit
 from ..core.units import parse_value
@@ -123,6 +127,17 @@ BLOCK_TYPES = {
     "QUANT": (ctl.Quantizer, 1, 1),
     "PCM": (ctl.PeakCurrentMode, 1, 2),
     "EXT": (ctl.External, 1, 0),
+    "ADC": (eper.ADC, 1, 1),
+    "DAC": (eper.DAC, 1, 1),
+    "DPWM": (eper.DigitalPWM, 1, 1),
+    "TRIP": (eper.TripZone, 1, 1),
+    "WDOG": (eper.Watchdog, 1, 1),
+    "LINK": (ecomms.CommLink, 1, 1),
+    "DELAYC": (etim.ComputationDelay, 1, 1),
+    "FXGAIN": (efx.FixedGain, 1, 1),
+    "FXPI": (efx.FixedPI, 1, 1),
+    "FXQ": (efx.FixedQuantizer, 1, 1),
+    "FXSUM": (efx.FixedSum, 1, None),
     "ABC2DQ": (ctl.ABCtoDQ, 2, 4),
     "DQ2ABC": (ctl.DQtoABC, 3, 3),
     "AVERAGE": (ctl.MovingAverage, 1, 1),
@@ -728,10 +743,17 @@ def _parse_block(pos, kw):
             params[k] = _numlist(v)
         elif k in ("signs", "carrier", "op", "algo"):
             params[k] = v
-        elif k == "out_comp":
+        elif k in ("out_comp", "mode", "update", "reset"):
             params[k] = v
+        elif k in ("ib", "fb"):
+            params[k] = int(parse_value(v))
         else:
             params[k] = _num(v)
+    if btype.startswith("FX"):                      # fixed-point blocks take the Q-format as ib= (integer bits) and fb= (fractional bits)
+        ib, fb = params.pop("ib", 0), params.pop("fb", 15)
+        params["q"] = efx.QFormat(ib, fb)
+        if btype == "FXSUM":
+            return cls(outs[0], ins, **params)
     if btype in ("AND", "OR", "XOR", "NOT"):
         return cls(outs[0], ins, btype.lower())
     if btype in ("SUM", "PRODUCT"):

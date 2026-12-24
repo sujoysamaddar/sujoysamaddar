@@ -571,6 +571,9 @@ def main(argv=None):
     fw.add_argument("--name", default="ctrl")
     fw.add_argument("--budget", action="store_true", help="print the CPU / memory budget only")
     fw.add_argument("--list-mcus", action="store_true")
+    rt = sub.add_parser("rtos", help="real-time schedulability of control tasks: utilisation, worst-case response times, simulated jitter")
+    rt.add_argument("tasks", nargs="+", metavar="NAME:PERIOD:WCET[:PRIORITY]", help="e.g. current:50u:18u:3 speed:1m:60u:2 (priority defaults to rate-monotonic)")
+    rt.add_argument("--duration", default="50m", help="simulated time for the jitter run")
     vl = sub.add_parser("vlsi", help="VLSI / ULSI tools: technology scaling table, static timing and power of a Verilog design")
     vl.add_argument("what", choices=["scaling", "timing"])
     vl.add_argument("file", nargs="?", help="structural Verilog file (timing)")
@@ -612,6 +615,23 @@ def main(argv=None):
         serve(args.host, args.port, open_browser=not args.no_browser)
         return 0
 
+    if args.cmd == "rtos":
+        from .embedded import scheduler
+        from .formats.netlist import _num
+        try:
+            ts = []
+            for spec in args.tasks:
+                f = spec.split(":")
+                ts.append(scheduler.Task(f[0], _num(f[1]), _num(f[2]), int(f[3]) if len(f) > 3 else 1))
+            if not any(len(s.split(":")) > 3 for s in args.tasks):
+                ts = scheduler.rate_monotonic(ts)
+            an = scheduler.analyze(ts)
+            print(an.to_text())
+            print(scheduler.simulate(ts, _num(args.duration)).to_text())
+        except (ValueError, IndexError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        return 0 if an.schedulable else 1
     if args.cmd == "firmware":
         from .embedded import firmware, timing
         from .core.units import parse_value

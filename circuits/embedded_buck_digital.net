@@ -1,0 +1,25 @@
+* Digitally controlled buck: 12-bit ADC with conversion latency, fixed-point (Q2.14) PI regulator, hardware-timer PWM with dead band,
+* trip zone for over-current, and the computation delay of the control interrupt.  Compare with buck_current_mode.net (ideal analog blocks).
+.title Digital buck: ADC + fixed-point PI + timer PWM
+Vin   in  0   DC 48
+S1    in  sw  gh
+S2    sw  0   gl
+D1    0   sw
+L1    sw  out 100u
+C1    out 0   100u
+Rload out 0   6
+* ---- sensing and conversion: a 16:1 divider (gain 1/16) feeds a 12-bit, 1 V full-scale ADC, so the fixed-point loop works on 0..1
+B1 VSENSOR  vo out 0 gain=0.0625
+B2 ADC      vadc vo bits=12 vref=1 fs=100k conv_time=1.5u noise_lsb=0.5 seed=1
+B4 CONST    ref value=0.75
+* ---- fixed-point controller (Q2.14, 16-bit words)
+B5 FXSUM    e ref vadc signs=+- ib=1 fb=14
+B6 FXPI     d e kp=0.05 ki=400 lo=0 hi=0.9 ts=10u ib=1 fb=14
+B7 DELAYC   dd d latency=3u
+* ---- timer PWM: 100 MHz timer, 100 kHz, 5 ticks of dead band, shadowed compare register
+B8 DPWM     gh dd f_pwm=100k timer_clock=100meg dead_ticks=5 out_comp=gl
+B9 ISENSOR  il L1
+.tran 0.5u 12m adaptive=1
+.window 0.5m
+.plot V(out) I(L1) d,dd
+.measure mean V(out)

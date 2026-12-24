@@ -64,6 +64,8 @@ More in [Getting started](docs/getting-started.md): analog circuits, AC and nois
 | Energy systems | EV charging stations with design and planning; PV modules, plants, weather-based yield, financial model | [EV and solar](docs/energy-systems.md) |
 | Optoelectronics | LED, laser, photodiode and optocoupler elements; photometry, link budget, receiver and flicker tools | [Optoelectronics](docs/optoelectronics.md) |
 | Interfaces | Drag-and-drop browser editor with live waveforms and current-flow animation; Tk desktop studio; CLI; HTML reports | [Editor and Studio](docs/editor-and-studio.md) |
+| Embedded controllers | ADC / DAC, timer-based PWM with dead band, trip zone, watchdog, fixed-point (Q-format) arithmetic, CPU-time and memory budgets per MCU, CAN-style links, firmware package with a bit-exact fixed-point C controller | [Embedded](docs/embedded.md) |
+| VLSI / ULSI | Technology scaling nodes, transistor-level CMOS, logical-effort cell library, gate-level logic simulation and a Verilog subset, static timing, power, interconnect, sizing, variation, SRAM margins | [VLSI](docs/vlsi.md) |
 | Hardware and co-simulation | C code generation, hardware- / software-in-the-loop over UDP or serial, FMI 2.0 controller FMUs, 2-D magnetic field solver | [Co-simulation](docs/co-simulation.md) |
 
 ## Quality

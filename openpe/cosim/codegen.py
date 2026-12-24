@@ -47,7 +47,8 @@ def generate_c(circuit, dt, name="ctrl", real="float", outputs=None, return_io=F
         raise ValueError("circuit has no control blocks")
     order = Simulator._order_blocks(blocks)
     sfx = "f" if real == "float" else ""
-    sensors = [b for b in order if isinstance(b, _SENSORS)]
+    used = {i for b in order for i in b.inputs}
+    sensors = [b for b in order if isinstance(b, _SENSORS) and b.outputs[0] in used]       # a sensor nothing reads is not an input of the firmware
     inputs = [b.outputs[0] for b in sensors]
     sig = {}                       # signal name -> C expression
 
@@ -166,7 +167,9 @@ def generate_c(circuit, dt, name="ctrl", real="float", outputs=None, return_io=F
             s3 = f"({real}){_f(2 * math.pi / 3)}"
             for k, sh in enumerate(("", f" - {s3}", f" + {s3}")):
                 assign(k, f"{u[0]} * cos{sfx}({tt}{sh}) - {u[1]} * sin{sfx}({tt}{sh})")
-        elif t is ctl.PWM:
+        elif t.__name__ in ("ADC", "ComputationDelay"):    # peripheral / timing models: the firmware reads the converter through its HAL, the delay is physical
+            sig[b.outputs[0]] = u[0]
+        elif t is ctl.PWM or t.__name__ == "DigitalPWM":
             sig[b.outputs[0]] = u[0]                       # duty goes to the timer compare register
             if len(b.outputs) > 1:
                 sig[b.outputs[1]] = u[0]
@@ -180,7 +183,7 @@ def generate_c(circuit, dt, name="ctrl", real="float", outputs=None, return_io=F
         body.append(f"    s->time_ += ({real}){_f(dt)};")
     pwm_duty = {}
     for b in order:
-        if type(b) is ctl.PWM:
+        if type(b) is ctl.PWM or type(b).__name__ == "DigitalPWM":
             pwm_duty[b.outputs[0]] = b.inputs[0]
     if outputs is None:
         produced = [x for b in order if not isinstance(b, _SENSORS) for x in b.outputs]

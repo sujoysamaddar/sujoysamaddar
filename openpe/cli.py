@@ -346,6 +346,36 @@ def _pv(args):
     return 0
 
 
+def _vehicle(args):
+    from .ev import aging, drivecycle, obc, powertrain, trip
+    try:
+        car = powertrain.EV.preset(args.car)
+        name = args.cycle
+        if name in ("urban", "highway", "mixed"):
+            cyc = getattr(drivecycle, name)()
+        elif name.startswith("constant:"):
+            cyc = drivecycle.constant(float(name.split(":")[1]), 600)
+        else:
+            cyc = drivecycle.from_csv(name)
+        print(f"{args.car}: {car.p.mass_kg:.0f} kg, {car.p.battery_kwh:g} kWh, motor {car.motor.name} ({car.motor.peak_power_kw:.0f} kW peak)")
+        print(f"0-100 km/h {car.acceleration_time(0, 100):.1f} s, top speed {car.max_speed_kmh():.0f} km/h, gradeability {car.gradeability(30):.0f} % at 30 km/h")
+        print(f"cycle '{cyc.name}': " + car.simulate(cyc, t_amb=args.temp).summary())
+        if args.age_years is not None:
+            a = aging.AgingModel()
+            kw = dict(years=args.age_years, cycles_per_day=1.0, dod=0.6, temp_c=args.temp)
+            print(f"after {args.age_years:g} years: capacity {100 * (1 - a.capacity_fade(**kw)):.0f} % of new, years to 80 %: {a.years_to_eol(cycles_per_day=1.0, dod=0.6, temp_c=args.temp):.1f}")
+        if args.obc:
+            print(obc.design_obc(args.obc, args.grid).to_text())
+        if args.trip:
+            legs = [trip.Segment(*(float(x) for x in leg.split(":"))) for leg in args.trip.split(",")]
+            chg = [trip.Charger(float(c.split(":")[0]), float(c.split(":")[1]), f"km{c.split(':')[0]}") for c in (args.chargers or "").split(",") if c]
+            print(trip.plan_trip(car, legs, chg, t_amb=args.temp).to_text())
+    except (KeyError, ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _ev(args):
     from .ev import compare_policies, load_evs, plot_dashboard, plot_one_line, run_evs, to_psys
     from .power import PowerSystemError
@@ -427,6 +457,15 @@ def main(argv=None):
     ev.add_argument("--sld", metavar="PNG", help="save the one-line diagram at the peak")
     ev.add_argument("--psys", metavar="FILE", help="write the distribution system as a .psys file")
     ev.add_argument("--export", metavar="FILE", help="for a design brief: write the designed station as a .evs file you can tune and simulate")
+    vh = sub.add_parser("vehicle", help="electric-vehicle powertrain: consumption and range on a drive cycle, performance figures, ageing, on-board charger, trip plan")
+    vh.add_argument("--car", default="sedan", help="preset: compact, sedan, suv, van")
+    vh.add_argument("--cycle", default="mixed", help="urban, highway, mixed, constant:KMH, or a CSV file (time_s, speed_kmh[, grade_percent])")
+    vh.add_argument("--temp", type=float, default=25.0, help="ambient temperature in C")
+    vh.add_argument("--age-years", type=float, help="also report the range after this many years (1 cycle per day at 60 percent depth, 25 C unless --temp)")
+    vh.add_argument("--obc", type=float, metavar="KW", help="size an on-board charger of this power (--grid selects the supply)")
+    vh.add_argument("--grid", default="1ph230", help="1ph230, 1ph120, 3ph400, 3ph208")
+    vh.add_argument("--trip", metavar="KM:KMH,...", help="route as distance:speed legs, e.g. 150:110,50:80; chargers with --chargers")
+    vh.add_argument("--chargers", metavar="KM:KW,...", help="charger positions and powers along the route")
     so = sub.add_parser("solar", help="solar power: energy yield of a photovoltaic system, a day, a year, or a module's I-V curves")
     so.add_argument("--lat", type=float, default=48.0, help="latitude in degrees (south negative)")
     so.add_argument("--lon", type=float, default=11.0, help="longitude in degrees (east positive)")
@@ -523,6 +562,22 @@ def main(argv=None):
     cv.add_argument("--bode", metavar="PNG", help="plot the plant, compensator and loop gain (topologies with an averaged model)")
     cv.add_argument("--efficiency", action="store_true", help="estimated efficiency at 10 / 25 / 50 / 75 / 100 % load")
     sub.add_parser("blocks", help="list control block types")
+    fw = sub.add_parser("firmware", help="firmware package (C controller, HAL header, ISR skeleton, host test, CPU / memory budget) from the control blocks of a netlist")
+    fw.add_argument("netlist", nargs="?")
+    fw.add_argument("--dt", default="50u", help="control period (s), default 50u")
+    fw.add_argument("--mcu", default="generic-cortex-m4f-168MHz", help="MCU profile (see --list-mcus)")
+    fw.add_argument("--fixed", metavar="I.F", help="fixed-point Q-format as int_bits.frac_bits, e.g. 1.14 (needs Fixed* blocks: FXGAIN, FXPI, FXSUM, FXQ)")
+    fw.add_argument("--out", default="firmware", help="output folder")
+    fw.add_argument("--name", default="ctrl")
+    fw.add_argument("--budget", action="store_true", help="print the CPU / memory budget only")
+    fw.add_argument("--list-mcus", action="store_true")
+    vl = sub.add_parser("vlsi", help="VLSI / ULSI tools: technology scaling table, static timing and power of a Verilog design")
+    vl.add_argument("what", choices=["scaling", "timing"])
+    vl.add_argument("file", nargs="?", help="structural Verilog file (timing)")
+    vl.add_argument("--top", help="top module")
+    vl.add_argument("--node", default="65nm")
+    vl.add_argument("--clock-ps", type=float, default=1000.0, help="clock period for slack (ps)")
+    vl.add_argument("--activity", type=float, default=0.5, help="input toggle probability per cycle for the power estimate")
     bn = sub.add_parser("bench", help="time the solver on a few reference workloads (steps per second)")
     bn.add_argument("--quick", action="store_true", help="shorter runs")
     vd = sub.add_parser("validate", help="check the solver against closed-form references (exit status 1 if any case is out of tolerance)")
@@ -557,6 +612,52 @@ def main(argv=None):
         serve(args.host, args.port, open_browser=not args.no_browser)
         return 0
 
+    if args.cmd == "firmware":
+        from .embedded import firmware, timing
+        from .core.units import parse_value
+        if args.list_mcus:
+            for m in timing.MCUS.values():
+                print(f"{m.name:<30}{m.clock_hz / 1e6:7.0f} MHz  {'FPU' if m.has_fpu else 'no FPU'}  RAM {m.ram_kb:g} kB  flash {m.flash_kb:g} kB  {m.note}")
+            return 0
+        if not args.netlist:
+            print("error: give a netlist", file=sys.stderr)
+            return 2
+        from .formats.netlist import load
+        nl = load(args.netlist)
+        mcu, dt = timing.get_mcu(args.mcu), parse_value(args.dt)
+        fixed = None
+        if args.fixed:
+            from .embedded.fixedpoint import QFormat
+            ib, fb = (int(x) for x in args.fixed.split("."))
+            fixed = QFormat(ib, fb)
+        if args.budget:
+            print(timing.report(nl.circuit, mcu, dt, fixed=fixed is not None))
+            return 0
+        files = firmware.generate(args.out, nl.circuit, dt, mcu, name=args.name, fixed=fixed)
+        print(f"firmware written to {args.out}: {', '.join(files)}")
+        print(files["BUDGET.txt"] and open(files["BUDGET.txt"]).read())
+        return 0
+
+    if args.cmd == "vlsi":
+        from .vlsi import tech
+        if args.what == "scaling":
+            print(f"{'node':<8}{'Vdd':>6}{'FO4 ps':>9}{'Mgates/mm2':>12}{'E/switch fJ':>13}{'Lcrit um':>10}")
+            for r in tech.scaling_table():
+                print(f"{r[0]:<8}{r[1]:6.2f}{r[2]:9.2f}{r[3]:12.2f}{r[4]:13.3f}{r[5]:10.1f}")
+            return 0
+        if not args.file:
+            print("error: give a Verilog file", file=sys.stderr)
+            return 2
+        from .vlsi import cells, logic, power, sta
+        nlist = logic.parse_verilog(open(args.file).read(), args.top)
+        lib = cells.CellLib(tech.get(args.node))
+        rep = sta.analyze(nlist, lib, args.clock_ps * 1e-12)
+        print(f"{nlist.name}: {nlist.gate_count} cells at {args.node}")
+        print(rep.to_text())
+        act = power.activity_probabilistic(nlist, input_prob=0.5, input_activity=args.activity)
+        print(power.estimate(nlist, lib, act, 1.0 / (args.clock_ps * 1e-12)).to_text())
+        return 0
+
     if args.cmd == "bench":
         from .verification import benchmark
         benchmark.run(quick=args.quick)
@@ -587,6 +688,8 @@ def main(argv=None):
         return _power(args)
     if args.cmd == "ev":
         return _ev(args)
+    if args.cmd == "vehicle":
+        return _vehicle(args)
     if args.cmd == "solar":
         return _solar(args)
     if args.cmd == "pv":

@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Open-source power-electronics and circuit simulator: switching converters, SPICE-class analyses, control blocks, machines, power-system studies, EV charging stations, solar plants and optoelectronics, with a drag-and-drop schematic editor"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.21", "matplotlib>=3.5"]
+dependencies = ["numpy>=1.21", "matplotlib>=3.10.9"]
 license = { text = "MIT" }
 keywords = ["power electronics", "circuit simulation", "SPICE", "converters", "solar", "EV charging"]
 classifiers = [

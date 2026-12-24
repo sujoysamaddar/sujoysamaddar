@@ -575,11 +575,13 @@ def main(argv=None):
     rt.add_argument("tasks", nargs="+", metavar="NAME:PERIOD:WCET[:PRIORITY]", help="e.g. current:50u:18u:3 speed:1m:60u:2 (priority defaults to rate-monotonic)")
     rt.add_argument("--duration", default="50m", help="simulated time for the jitter run")
     vl = sub.add_parser("vlsi", help="VLSI / ULSI tools: technology scaling table, static timing and power of a Verilog design")
-    vl.add_argument("what", choices=["scaling", "timing"])
+    vl.add_argument("what", choices=["scaling", "timing", "atpg", "place", "age"])
     vl.add_argument("file", nargs="?", help="structural Verilog file (timing)")
     vl.add_argument("--top", help="top module")
     vl.add_argument("--node", default="65nm")
     vl.add_argument("--clock-ps", type=float, default=1000.0, help="clock period for slack (ps)")
+    vl.add_argument("--years", type=float, default=10.0, help="ageing study: years of stress")
+    vl.add_argument("--temp", type=float, default=105.0, help="ageing study: junction temperature in C")
     vl.add_argument("--activity", type=float, default=0.5, help="input toggle probability per cycle for the power estimate")
     bn = sub.add_parser("bench", help="time the solver on a few reference workloads (steps per second)")
     bn.add_argument("--quick", action="store_true", help="shorter runs")
@@ -660,6 +662,12 @@ def main(argv=None):
 
     if args.cmd == "vlsi":
         from .vlsi import tech
+        if args.what == "age":
+            from .vlsi import reliability
+            t = tech.get(args.node)
+            d = reliability.delay_degradation(t, args.years, args.temp)
+            print(f"{args.node}, {args.years:g} years at {args.temp:g} C: dVth NBTI {d.dvth_nbti_mv:.1f} mV, HCI {d.dvth_hci_mv:.1f} mV, delay +{d.delay_increase_percent:.1f} % (fmax -{d.fmax_loss_percent:.1f} %)")
+            return 0
         if args.what == "scaling":
             print(f"{'node':<8}{'Vdd':>6}{'FO4 ps':>9}{'Mgates/mm2':>12}{'E/switch fJ':>13}{'Lcrit um':>10}")
             for r in tech.scaling_table():
@@ -670,6 +678,17 @@ def main(argv=None):
             return 2
         from .vlsi import cells, logic, power, sta
         nlist = logic.parse_verilog(open(args.file).read(), args.top)
+        if args.what == "atpg":
+            from .vlsi import dft
+            r = dft.generate_tests(nlist)
+            print(f"{nlist.name}: {r.total} stuck-at faults, {len(r.patterns)} patterns ({len(dft.compact(nlist, r.patterns))} after compaction), "
+                  f"coverage of testable faults {100 * r.coverage:.1f} %, {len(r.redundant)} redundant, {len(r.aborted)} aborted")
+            return 0
+        if args.what == "place":
+            from .vlsi import placement
+            p = placement.place(nlist)
+            print(f"{nlist.name}: {nlist.gate_count} cells on {p.rows}x{p.cols} sites, HPWL {p.random_hpwl:.0f} -> {p.hpwl:.0f} ({100 * p.improvement:.0f} % shorter)")
+            return 0
         lib = cells.CellLib(tech.get(args.node))
         rep = sta.analyze(nlist, lib, args.clock_ps * 1e-12)
         print(f"{nlist.name}: {nlist.gate_count} cells at {args.node}")

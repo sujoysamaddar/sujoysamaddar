@@ -20,7 +20,7 @@ ALLOWED = {
     "photonics": {"core"},
     "energy": {"core"},
     "power": {"core"},
-    "ev": {"core", "energy", "power"},
+    "ev": {"core", "energy", "power", "powerelec"},
     "formats": {"core", "controls", "powerelec", "photonics", "embedded"},
     "cosim": {"core", "controls"},
     "embedded": {"core", "controls", "cosim"},

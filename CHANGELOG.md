@@ -17,6 +17,9 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Power systems: N-1 contingency, PV-curve voltage stability, unbalanced load flow, optimal power flow with LMPs.
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
+### Electric vehicles
+* `openpe.ev` vehicle side: drive cycles, traction-motor torque / efficiency maps, powertrain energy and range with regeneration, BMS (EKF state of charge, balancing, derating), ageing, on-board charger and EVSE signalling, trip planner, `openpe vehicle`.
+
 ### Embedded and VLSI
 * `openpe.embedded`: ADC / DAC, digital PWM timer with dead band, trip zone, watchdog, Q-format fixed-point blocks and bit-exact C generation, MCU CPU / memory budgets, computation delay, CAN-style links, firmware package, `openpe firmware`.
 * `openpe.vlsi`: technology nodes, alpha-power-law CMOS, logical-effort cells, event-driven gate-level simulator with a structural-Verilog subset, static timing, power, interconnect, sizing, variation, SRAM noise margins, `openpe vlsi`.

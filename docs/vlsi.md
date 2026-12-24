@@ -18,6 +18,12 @@ true ULSI sizes of 10^7 gates and beyond are out of reach.
 | Interconnect | `interconnect` | Elmore delay, distributed RC lines (0.38 R C, checked against an RC-ladder simulation), repeater insertion |
 | Sizing | `sizing` | Logical-effort path sizing, optimal stage count, buffer chains |
 | Variation | `variation` | PVT corners, edge delays at skewed corners, Pelgrom mismatch, Monte-Carlo path delay |
+| Design for test | `dft` | Stuck-at fault list, bit-parallel fault simulation, random-then-exhaustive test generation with redundancy proofs, pattern compaction, scan-chain insertion |
+| Clock tree | `clock` | H-tree buffering of N sinks: levels, buffers, wire length, insertion delay, skew from variation, power |
+| Power delivery | `powergrid` | Resistive-mesh IR drop with pads and hotspots; electromigration lifetime (Black's equation) |
+| Reliability | `reliability` | NBTI / HCI threshold drift, delay and fmax loss, guardband, lifetime against a delay budget |
+| Placement | `placement` | Simulated-annealing placement (HPWL), placement-derived wire capacitance fed back to static timing |
+| Voltage scaling | `dvfs` | Frequency against supply, dynamic + leakage power, sub-threshold energy minimum, lowest voltage for a frequency target, power-gating break-even |
 | Memory | `memory` | 6T SRAM hold and read static noise margin from butterfly curves, cell ratio, mismatch |
 
 ## Examples
@@ -41,6 +47,9 @@ memory.snm(t, "read", beta=1.5)       # SRAM read noise margin
 ```
 python -m openpe vlsi scaling                                   # the scaling table
 python -m openpe vlsi timing add8.v --top add8 --node 28nm --clock-ps 500
+python -m openpe vlsi atpg add8.v --top add8                    # stuck-at test patterns, coverage, redundant faults
+python -m openpe vlsi place add8.v --top add8                   # annealed placement wirelength
+python -m openpe vlsi age --node 28nm --years 10 --temp 105    # NBTI / HCI delay degradation
 ```
 
 ## How far to trust it
@@ -49,4 +58,6 @@ python -m openpe vlsi timing add8.v --top add8 --node 28nm --clock-ps 500
 * `AlphaMOS` is a delay and transfer-curve model: no body effect, no short-channel threshold roll-off, and leakage budgets come from the node's `ioff` table, not from the model's sub-threshold tail.
 * Static timing uses lumped per-fan-out wire capacitance, one clock and one corner; hold analysis derates the fastest path by a fixed factor.
 * Probabilistic activity assumes independent signals; simulated activity counts glitches. Expect the two to differ by up to a few times on reconvergent logic.
+* Test generation is random-then-exhaustive (blocks up to about 20 controllable inputs); it is not PODEM. Faults are on nets (stem faults), not fan-out branches.
+* The clock tree, power grid, placement and ageing models are early-estimate abstractions: no CTS, no multi-layer extraction, no legalisation or routing, and reliability coefficients are illustrative, not foundry data.
 * Verilog support is the structural subset listed in `openpe/vlsi/logic.py`; behavioural constructs raise an error rather than being ignored.

@@ -17,6 +17,9 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Power systems: N-1 contingency, PV-curve voltage stability, unbalanced load flow, optimal power flow with LMPs.
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
+### VLSI
+* Design for test (fault simulation, ATPG, compaction, scan), clock-tree estimation, IR drop and electromigration, NBTI/HCI ageing, annealing placement with timing feedback, voltage scaling; `openpe vlsi atpg|place|age`.
+
 ### Quality and gaps closed
 * Tooling: ruff and mypy configuration (both clean), coverage gate (93 %, floor 80 %), lint / type / package-metadata CI job, pre-commit, editorconfig, `py.typed`, PR and issue templates, dependabot.
 * Noise analysis now includes BJT shot noise, MOSFET channel thermal noise and 1/f flicker noise (`kf`, `af`).

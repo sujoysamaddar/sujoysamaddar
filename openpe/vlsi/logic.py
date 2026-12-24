@@ -31,7 +31,7 @@ class Gate:
     output: str
     name: str = ""
     size: float = 1.0
-    delay: float = None        # ps; None = use the simulator's default
+    delay: float | None = None        # ps; None = use the simulator's default
 
 
 @dataclass
@@ -41,7 +41,7 @@ class Dff:
     clk: str
     name: str = ""
     size: float = 1.0
-    clk_to_q: float = None
+    clk_to_q: float | None = None
 
 
 class Netlist:

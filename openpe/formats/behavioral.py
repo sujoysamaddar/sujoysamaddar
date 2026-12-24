@@ -94,7 +94,7 @@ class Expression:
         env.update(FUNCS)
         env.update(self.params)
         env.update(self.user_funcs)
-        return float(eval(self.code, env))          # noqa: S307  (restricted syntax tree, no builtins)
+        return float(eval(self.code, env))
 
 
 def make_function(spec, params, funcs):
@@ -116,7 +116,7 @@ def make_function(spec, params, funcs):
         env.update(params)
         env.update(funcs)
         env.update(dict(zip(args, vals)))
-        return float(eval(code, env))               # noqa: S307
+        return float(eval(code, env))
     return name, fn
 
 

@@ -626,7 +626,8 @@ class Simulator:
         """Small-signal noise analysis (.noise) about the DC operating point.
 
         Noise sources: thermal noise of resistors (4kT/R) and shot noise of PN diodes (2 q |Id|), also of LEDs and
-        photodiodes that expose ``current``.  BJT, MOSFET, op-amp and flicker noise are not modelled.  Each source is a
+        photodiodes that expose ``current``; BJT shot noise (collector and base) with optional ``kf``/``af`` base flicker noise; MOSFET channel thermal
+        noise 4kT*gamma*gm (``gamma`` default 2/3) with optional ``kf``/``af`` flicker noise.  Op-amp input noise is not modelled.  Each source is a
         current between its two nodes; the transfer to V(out) - V(ref) comes from the inverse of the AC matrix.
         Returns :class:`NoiseResult` (output noise density in V/sqrt(Hz), per-source contributions, and the input-referred
         density when ``source`` names the AC input).
@@ -638,7 +639,7 @@ class Simulator:
         self._operating_point(ctx)
         ctx.method = "dc"
         x = ctx.x
-        idx = lambda n: -1 if n in el.GROUND_NAMES else self.node_index[n]      # noqa: E731
+        idx = lambda n: -1 if n in el.GROUND_NAMES else self.node_index[n]
         o, r_ = idx(out), idx(ref)
         if o < 0 and r_ < 0:
             raise ValueError("noise output is ground")
@@ -648,6 +649,17 @@ class Simulator:
                 srcs.append((e.name, e.idx[0], e.idx[1], 4 * K_B * t_k / e.r))
             elif isinstance(e, dv.PNDiode):
                 srcs.append((e.name, e.idx[0], e.idx[1], 2 * Q * abs(float(e.current(x)))))
+            elif isinstance(e, dv.BJT):
+                c_, b_, e_ = e.idx
+                srcs.append((f"{e.name}.ic", c_, e_, 2 * Q * abs(e._op["ic"])))
+                srcs.append((f"{e.name}.ib", b_, e_, 2 * Q * abs(e._op["ib"])))
+                if e.kf:
+                    srcs.append((f"{e.name}.flicker", b_, e_, _Flicker(e.kf * abs(e._op["ib"]) ** e.af)))
+            elif isinstance(e, dv.MOSFET):
+                d_, _, s_ = e.idx
+                srcs.append((f"{e.name}.channel", d_, s_, 4 * K_B * t_k * e.gamma * abs(e._op["gm"])))
+                if e.kf:
+                    srcs.append((f"{e.name}.flicker", d_, s_, _Flicker(e.kf * abs(e._op["id"]) ** e.af)))
         freqs = np.asarray(freqs, float)
         contrib = {n: np.zeros(len(freqs)) for n, *_ in srcs}
         total = np.zeros(len(freqs))
@@ -668,7 +680,7 @@ class Simulator:
             row = (Yi[o] if o >= 0 else 0) - (Yi[r_] if r_ >= 0 else 0)
             for n, a, b, psd in srcs:
                 h = (row[a] if a >= 0 else 0) - (row[b] if b >= 0 else 0)
-                c = abs(h) ** 2 * psd
+                c = abs(h) ** 2 * (psd(f) if callable(psd) else psd)
                 contrib[n][k] = c
                 total[k] += c
             if source is not None:
@@ -853,6 +865,16 @@ class OPResult:
 
     def __repr__(self):
         return self.table()
+
+
+class _Flicker:
+    """1/f noise current density: ``k / f`` (A^2/Hz)."""
+
+    def __init__(self, k):
+        self.k = k
+
+    def __call__(self, f):
+        return self.k / max(f, 1e-30)
 
 
 class NoiseResult:

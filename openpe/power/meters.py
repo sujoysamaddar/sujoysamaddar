@@ -32,10 +32,10 @@ class LineCurrent:
     angle_to_deg: float
     p_from_mw: float           # power flowing into the line at the 'from' end
     q_from_mvar: float
-    rating_a: float = None     # rated current on the 'from' side (A)
-    loading_pct: float = None
-    fault_a: float = None      # share of the fault current at `fault_bus` through this line (A, from side)
-    fault_bus: str = None
+    rating_a: float | None = None     # rated current on the 'from' side (A)
+    loading_pct: float | None = None
+    fault_a: float | None = None      # share of the fault current at `fault_bus` through this line (A, from side)
+    fault_bus: str | None = None
     warnings: list = field(default_factory=list)
 
     def to_text(self):

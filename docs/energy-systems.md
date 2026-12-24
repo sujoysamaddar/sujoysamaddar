@@ -60,7 +60,7 @@ still fully charged. `examples/20_ev_charging_station.py` runs all four levels.
 **What it does not do:** solar and storage are AC-coupled (no shared DC bus); there is no vehicle-to-grid, no grid-side reactive-power control and no
 on-site generation dispatch; arrivals follow a statistical day, not measured traffic (a CSV of real arrivals can be loaded with `fleet file=`); the
 load flow is balanced, harmonic sources add arithmetically (a worst case) and the catalog values are typical rather than a manufacturer's; the
-policies are rule-based, not an optimiser; charger communication (OCPP) and payment are not modelled.
+the station policies are rule-based (the depot simulation in [Electric vehicles](electric-vehicles.md) has an LP optimiser); charger communication (OCPP) and payment are not modelled.
 
 ### Station design and planning
 

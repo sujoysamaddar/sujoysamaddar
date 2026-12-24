@@ -8,7 +8,7 @@ if __package__ in (None, ""):
     import openpe  # noqa: F401
     __package__ = "openpe"
 
-from .cli import main  # noqa: E402,F401
+from .cli import main
 
 if __name__ == "__main__":
     sys.exit(main())

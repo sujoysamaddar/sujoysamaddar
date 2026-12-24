@@ -21,4 +21,4 @@ vendor's current documentation before relying on a row.
 
 Still behind the commercial tools: no hard real-time target (HIL works through a software-paced link or lock-step), no 3-D FEM magnetics
 (a 2-D solver is included), no plant FMU export (controller FMUs only), and no vendor-signed device models (the built-in library holds *generic*
-parts per technology class; vendor files are read from the user's own copy). Step sizes are fixed, with optional event location. Details of the newer pieces are in [Circuit simulation](simulation.md), [Power electronics](power-electronics.md), [Power-system studies](power-systems.md) and [Co-simulation](co-simulation.md).
+parts per technology class; vendor files are read from the user's own copy). Step sizes are fixed unless adaptive stepping with event location is switched on. Details of the newer pieces are in [Circuit simulation](simulation.md), [Power electronics](power-electronics.md), [Power-system studies](power-systems.md) and [Co-simulation](co-simulation.md).

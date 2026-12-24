@@ -155,7 +155,7 @@ def read_epw(path):
     rows = [ln.split(",") for ln in lines[8:] if ln.strip()]
     if not rows or len(rows[0]) < 22:
         raise ValueError(f"{path}: EPW data section is missing or short")
-    col = lambda k: np.array([float(r[k]) for r in rows])        # noqa: E731
+    col = lambda k: np.array([float(r[k]) for r in rows])
     temp, ghi, dni, dhi, wind = col(6), col(13), col(14), col(15), col(21)
     ghi, dni, dhi, temp, wind = _to_8760([ghi, dni, dhi, temp, wind], len(rows))
     return Weather(name, lat, lon, tz, elev, np.clip(ghi, 0, None), np.clip(dni, 0, None), np.clip(dhi, 0, None), temp, wind,

@@ -34,7 +34,7 @@ MU0 = 4e-7 * math.pi
 class Material:
     name: str
     mu_r: float = 1.0
-    bh: tuple = None            # ((B1, H1), (B2, H2), ...) increasing, starting at (0, 0): nonlinear B-H curve
+    bh: tuple | None = None            # ((B1, H1), (B2, H2), ...) increasing, starting at (0, 0): nonlinear B-H curve
 
 
 @dataclass
@@ -47,7 +47,7 @@ class Region:
     material: Material
     turns: float = 0.0          # winding: number of conductors in this rectangle
     sign: float = 1.0           # +1 current into / out of the page relative to the winding current
-    coil: str = None            # name of the winding this region belongs to
+    coil: str | None = None            # name of the winding this region belongs to
 
 
 class Geometry:
@@ -119,7 +119,7 @@ class Geometry:
     # -- discretisation --------------------------------------------------------------------------
     def _coeffs(self, nu):
         dx, dy = self.dx, self.dy
-        hm = lambda a, b: 2 * a * b / (a + b)                       # noqa: E731
+        hm = lambda a, b: 2 * a * b / (a + b)
         kx = hm(nu[:, :-1], nu[:, 1:]) * dy / dx                    # between (j,i) and (j,i+1)
         ky = hm(nu[:-1, :], nu[1:, :]) * dx / dy
         kl, kr = nu[:, 0] * dy / (dx / 2), nu[:, -1] * dy / (dx / 2)   # Dirichlet A = 0 at the box edge

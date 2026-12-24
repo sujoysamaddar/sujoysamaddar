@@ -204,7 +204,7 @@ def _run_steps(self, **overrides):
     return out
 
 
-Netlist.run_steps = _run_steps
+Netlist.run_steps = _run_steps  # type: ignore[attr-defined]
 
 
 def _kv(tokens):

@@ -153,7 +153,7 @@ class SerialLink:
 
     def __init__(self, port, baud=921600, timeout=0.5):
         try:
-            import serial                                           # noqa: F401
+            import serial
         except ImportError as exc:
             raise ImportError("SerialLink needs pyserial: pip install pyserial") from exc
         self.ser = serial.Serial(port, baud, timeout=timeout)

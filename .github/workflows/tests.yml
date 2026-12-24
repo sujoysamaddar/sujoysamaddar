@@ -1,6 +1,18 @@
 name: tests
 on: [push, pull_request]
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - run: ruff check openpe tests
+      - run: mypy
+      - name: Package builds and its metadata is valid
+        run: python -m build && pip install twine && twine check dist/*
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -14,7 +26,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: sudo apt-get update -q && sudo apt-get install -y -q ngspice
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - name: Tests with coverage gate (see [tool.coverage.report] fail_under)
+        run: pytest -q --cov --cov-report=term:skip-covered
       - name: Closed-form and cross-simulator validation
         run: python -m openpe validate --ngspice
   editor-e2e:

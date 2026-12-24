@@ -124,7 +124,7 @@ def _apply(case, kind, tok, lineno):
     if not tok:
         raise PowerSystemError(f"line {lineno}: {kind} needs a name")
     name, kw = tok[0], _kv(tok[1:], lineno)
-    n = lambda key, default=None, req=False: _num(kw, key, default, req, lineno)      # noqa: E731
+    n = lambda key, default=None, req=False: _num(kw, key, default, req, lineno)
     if kind == "bus":
         ps.add_bus(name, n("kv", req=True), kw.get("type", "pq").lower(), n("vm", 1.0), n("va", 0.0), n("x"), n("y"))
     elif kind == "utility":
@@ -177,7 +177,7 @@ def run_case(case, only=None):
              [(k, {}) for k in (only or ("loadflow", "shortcircuit"))]
     text, results = [], {}
     for kind, kw in wanted:
-        num = lambda key, d=None: parse_value(kw[key]) if key in kw else d          # noqa: E731
+        num = lambda key, d=None: parse_value(kw[key]) if key in kw else d
         if kind == "loadflow":
             r = load_flow(ps, method=kw.get("method", "newton"), source_impedance=kw.get("source_impedance", "0") in ("1", "true"))
             results["loadflow"] = r

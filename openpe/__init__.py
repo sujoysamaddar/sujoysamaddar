@@ -14,7 +14,7 @@ if _sys.version_info < (3, 10):
     raise ImportError(f"OpenPE needs Python 3.10 or newer (this interpreter is {_sys.version.split()[0]}). "
                       "In PyCharm: Settings > Project > Python Interpreter.")
 try:
-    import numpy as _np  # noqa: F401
+    import numpy as _np
 except ImportError as _exc:
     raise ImportError("OpenPE needs numpy. Install the requirements with:  pip install -r requirements.txt  "
                       "(PyCharm: open requirements.txt and click 'Install requirements').") from _exc

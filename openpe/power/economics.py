@@ -175,7 +175,7 @@ class CableType:
     name: str
     area_mm2: float
     ampacity: float                   # A at the installation conditions (from the standard's table)
-    r_ohm_km: float = None
+    r_ohm_km: float | None = None
     x_ohm_km: float = 0.08
     material: str = "Cu"
     insulation: str = "XLPE"

@@ -19,7 +19,7 @@ import time
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.pyplot as plt
 
 _CSS = ("body{font-family:system-ui,sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#1b2430}"
         "h1{border-bottom:3px solid #2563eb;padding-bottom:.2em}h2{margin-top:1.6em;color:#1e3a8a}"

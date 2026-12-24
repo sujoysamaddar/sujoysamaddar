@@ -281,7 +281,7 @@ def test_too_few_outlets_lose_vehicles_in_the_queue():
 
 
 def test_equal_policy_gives_identical_vehicles_identical_power():
-    mk = lambda i: ev.Vehicle(i, ev.CATALOG["sedan"], 0.0, 600.0, 0.2, 0.9, False, 60.0)       # noqa: E731
+    mk = lambda i: ev.Vehicle(i, ev.CATALOG["sedan"], 0.0, 600.0, 0.2, 0.9, False, 60.0)
     st = ev.Station("e", ev.GridSpec(limit_kw=30), TRANSFORMERS[400], clusters=[
         ev.Cluster("A", [C["AC22"]] * 2, 20, ev.cable_by_area(50))], policy="equal")
     r = ev.simulate(st, [mk(1), mk(2)], hours=1.0)

@@ -584,4 +584,4 @@ def _gain_curve(self, fns=None, q=None, ln=None):
     return fns, llc_gain(fns, ln or st["Ln"], q or st["Q"])
 
 
-ConverterDesign.gain_curve = _gain_curve
+ConverterDesign.gain_curve = _gain_curve  # type: ignore[attr-defined]

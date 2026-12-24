@@ -200,7 +200,7 @@ def converter_design(req):
     from ..powerelec import magnetics as mg
     from ..powerelec import smallsignal as ss
     from ..core.units import parse_value
-    num = lambda k, d: parse_value(str(req.get(k, d)))                      # noqa: E731
+    num = lambda k, d: parse_value(str(req.get(k, d)))
     fsw = num("fsw", "100k")
     d = cvt.design(str(req.get("topology", "buck")), num("vin", 24), num("vout", 12), num("iout", 5), fsw, num("ripple_i", 0.3), num("ripple_v", 0.01),
                    rc=num("rc", 0))

@@ -162,7 +162,7 @@ class PVSystem:
     mismatch: float = 0.02
     wiring: float = 0.015
     availability: float = 0.01
-    inverter_kw: float = None                       # AC rating (default: kwp / 1.15)
+    inverter_kw: float | None = None                       # AC rating (default: kwp / 1.15)
     inverter_losses: tuple = (0.004, 0.010, 0.012)  # no-load, linear and quadratic loss as fractions of the rating
     degradation: float = 0.005                      # per year
     module: object = field(default=None, repr=False)  # a PVModule for the exact single-diode power instead of the linear model

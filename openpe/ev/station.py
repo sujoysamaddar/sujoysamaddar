@@ -32,7 +32,7 @@ class GridSpec:
     kv_mv: float = 11.0
     mva_sc: float = 250.0
     xr: float = 8.0
-    limit_kw: float = None          # contracted import limit (None: transformer rating decides)
+    limit_kw: float | None = None          # contracted import limit (None: transformer rating decides)
     kv_lv: float = 0.4
 
 
@@ -51,10 +51,10 @@ class PvSpec:
     kwp: float
     perf: float = 0.80              # performance ratio including inverter
     cloud: float = 0.15             # day-to-day variability (0 = clear sky)
-    lat: float = None               # give a latitude to use the physical solar model of openpe.solar (sun position,
+    lat: float | None = None               # give a latitude to use the physical solar model of openpe.solar (sun position,
     lon: float = 0.0                # plane-of-array irradiance, cell temperature, inverter) instead of the simple bell
     tz: float = 0.0
-    tilt: float = None              # default: the latitude
+    tilt: float | None = None              # default: the latitude
     azimuth: float = 180.0          # degrees from north (180 = south)
     day: int = 172                  # day of the year the simulation starts
     tracking: str = "fixed"         # or "single_axis"
@@ -87,10 +87,10 @@ class Cluster:
     name: str
     chargers: list                  # ChargerType instances, one per outlet
     feeder_m: float = 100.0
-    cable: CableType = None
+    cable: CableType | None = None
     runs: int = 1
-    ess: EssSpec = None
-    pv: PvSpec = None
+    ess: EssSpec | None = None
+    pv: PvSpec | None = None
 
     def __post_init__(self):
         if self.cable is None:
@@ -115,8 +115,8 @@ class Station:
     loading_limit: float = 1.0       # permitted transformer loading (per unit of kVA)
     vehicles_per_day: int = 120
     dc_share: float = 0.5
-    mix: dict = None
-    arrive_hours: float = None      # vehicles arrive during the first arrive_hours (default: the whole run)
+    mix: dict | None = None
+    arrive_hours: float | None = None      # vehicles arrive during the first arrive_hours (default: the whole run)
     fleet_shape: str = "commuter"   # arrival pattern preset: commuter | evening | uniform | retail
     park_hours: float = 4.0         # typical stay of a vehicle on an AC post
     fast_target_soc: float = 0.80   # state of charge a fast-charging vehicle wants when it leaves
@@ -327,7 +327,7 @@ def simulate(station, fleet=None, hours=24.0, dt_min=1.0, policy=None, seed=None
         if cl.pv:
             pv[:, ci] = pv_series(cl.pv, n, dt_min, seed + ci)
     ess_soc_now = [cl.ess.soc0 if cl.ess else np.nan for cl in st.clusters]
-    a = lambda *shape: np.zeros(shape)   # noqa: E731
+    a = lambda *shape: np.zeros(shape)
     p_out, p_ch, p_pva, p_pvu, p_ess = a(n), a(n), a(n), a(n), a(n)
     p_imp_lv, p_fl, p_txl, p_imp, q_lv, txl = a(n), a(n), a(n), a(n), a(n), a(n)
     c_net, c_q, slot_kw = a(n, nc), a(n, nc), a(n, ns)

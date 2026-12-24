@@ -42,8 +42,8 @@ class LossReport:
     t0: float
     t1: float
     rows: list = field(default_factory=list)
-    p_in: float = None         # W delivered by the input source(s)
-    p_out: float = None        # W absorbed by the output element(s)
+    p_in: float | None = None         # W delivered by the input source(s)
+    p_out: float | None = None        # W absorbed by the output element(s)
     p_storage: float = 0.0     # W of net energy going into capacitors / inductors (drift of the window)
 
     @property

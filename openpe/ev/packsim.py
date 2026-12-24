@@ -10,7 +10,6 @@ Each cell has its own capacity, series resistance and state of charge (normal sp
 the whole pack: the usable capacity is that of the weakest cell, which is why spread costs range and why balancing matters.  Cell temperature is a common value; each cell's heat uses its own resistance.
 Not modelled: cell-to-cell thermal gradients, hysteresis, ageing during the run.
 """
-import math
 
 import numpy as np
 

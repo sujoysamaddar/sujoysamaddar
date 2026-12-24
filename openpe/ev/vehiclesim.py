@@ -21,13 +21,11 @@ What it adds to the quasi-static cycle model of :mod:`openpe.ev.powertrain`:
 
 Limits: longitudinal dynamics only (no cornering or tyre slip), a lumped single-node pack temperature, a constant driver gain, and the thermal-system powers are generic.
 """
-import math
 from dataclasses import dataclass
 
 import numpy as np
 
 from . import powertrain
-from .drivecycle import DriveCycle
 
 
 @dataclass

@@ -34,7 +34,7 @@ def test_drive_cycle_metrics_and_builders(tmp_path):
 def test_motor_envelope_and_efficiency_map():
     m = TractionMotor.preset("pmsm-100kW")
     assert 90 < m.peak_power_kw < 115 and 250 < m.t_peak < 330 and 2500 < m.base_speed_rpm < 3500
-    w = lambda rpm: rpm * 2 * math.pi / 60                                   # noqa: E731
+    w = lambda rpm: rpm * 2 * math.pi / 60
     assert m.max_torque(w(500)) == pytest.approx(m.t_peak, rel=0.02)         # constant torque below base speed
     t = [m.max_torque(w(r)) for r in (3500, 5000, 8000, 12000)]
     assert all(a > b for a, b in zip(t, t[1:]))                              # field weakening: torque falls with speed
@@ -326,3 +326,26 @@ def test_pack_spread_costs_capacity_and_balancing_recovers_it():
     p = packsim.PackSim(soc_sd=0.05, cap_sd=0.0, soc0=0.9, seed=4)
     before, bled = p.spread_mv(), p.rest_and_balance(hours=12.0, threshold_v=0.002)
     assert bled > 0 and p.spread_mv() < before
+
+
+def test_aging_resistance_growth_and_plating():
+    a = aging.AgingModel()
+    kw = dict(years=8, cycles_per_day=0.7, dod=0.6, temp_c=25)
+    assert a.resistance_factor(years=0, cycles_per_day=1.0) == pytest.approx(1.0)
+    assert a.resistance_factor(**kw) == pytest.approx(1 + 2 * a.capacity_fade(**kw)) and 1.2 < a.resistance_factor(**kw) < 1.7
+    assert a.power_fade(**kw) == pytest.approx(1 / a.resistance_factor(**kw)) and a.power_fade(**kw) < 1.0
+    assert a.plating_loss(100, 1.0, 20.0) == 0.0 and a.plating_loss(100, 0.1, -5.0) == 0.0
+    assert a.plating_loss(100, 2.0, -5.0) > a.plating_loss(100, 1.0, -5.0) > a.plating_loss(100, 1.0, 5.0) > 0
+
+
+def test_optimal_depot_schedule_cuts_peak_and_cost():
+    pytest.importorskip("scipy")
+    from openpe.ev import fleet
+    d = fleet.Depot(_vans(), chargers=12, charger_kw=11.0, site_limit_kw=None)
+    asap, opt = d.simulate(3, "asap"), d.simulate(3, "optimal")
+    assert not opt.not_ready and opt.peak_kw < 0.5 * asap.peak_kw                  # the peak charge is part of the objective
+    assert opt.cost < 0.5 * asap.cost
+    capped = fleet.Depot(_vans(), chargers=12, charger_kw=11.0, site_limit_kw=40.0).simulate(3, "optimal")
+    assert capped.peak_kw <= 40.0 + 1e-6 and not capped.not_ready
+    tight = fleet.Depot(_vans(), chargers=2, charger_kw=3.7, site_limit_kw=7.0).simulate(3, "optimal")
+    assert tight.peak_kw <= 7.0 + 1e-6                                                # infeasible needs fall back to unmet energy, never to a limit violation

@@ -183,7 +183,7 @@ def test_boost_mppt_finds_and_follows_the_maximum_power_point():
     r = _tracked("pv_boost_mppt.net")
     p, n = r.data["ppv"], len(r.data["ppv"])
     t_end = 0.26
-    k = lambda t: int(t / t_end * (n - 1))                                                    # noqa: E731
+    k = lambda t: int(t / t_end * (n - 1))
     full = p[k(0.08):k(0.13)].mean()
     assert full > 0.97 * m.mpp(1000, 25)[2]
     dim = p[k(0.23):k(0.26)].mean()

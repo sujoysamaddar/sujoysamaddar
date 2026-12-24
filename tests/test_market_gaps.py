@@ -1,7 +1,6 @@
 """Gap-closing features: SPICE compatibility, steady-state, EMI, induction motor + FOC, device library, C codegen."""
 import math
 import shutil
-import shutil
 import subprocess
 
 import numpy as np
@@ -280,9 +279,9 @@ def test_codegen_compiles_foc_controller(tmp_path):
 
 
 # ---------------------------------------------------------------- second round: DCM, tolerance, grid-tie, reliability, report
-from openpe import gridtie, reliability, report  # noqa: E402
-from openpe import tolerance as tol  # noqa: E402
-from openpe.smallsignal import dcm_model  # noqa: E402
+from openpe import gridtie, reliability, report
+from openpe import tolerance as tol
+from openpe.smallsignal import dcm_model
 
 
 def _dcm_circuit(top, vin, duty, L, C, R, f):
@@ -333,7 +332,7 @@ SIM = dict(dt=10e-6, t_end=10e-3)
 
 
 def test_monte_carlo_sensitivity_worst_case():
-    metric = lambda r: r["V(out)"][-1]            # noqa: E731
+    metric = lambda r: r["V(out)"][-1]
     spec = {"R1": 0.05, "R2": 0.05}
     mc = tol.monte_carlo(_divider(), spec, metric, SIM, n=80, seed=3, limits=(4.7, 5.3))
     assert mc.nominal == pytest.approx(5.0, abs=1e-3) and 0.005 < mc.values.std() < 0.08
@@ -397,8 +396,8 @@ def test_html_report(tmp_path):
 
 
 # ---------------------------------------------------------------- third round: validation, noise, contingency, PV curve
-from openpe import validation  # noqa: E402
-from openpe.power import PowerSystem, contingency, pv_curve  # noqa: E402
+from openpe import validation
+from openpe.power import PowerSystem, contingency, pv_curve
 
 
 def test_validation_suite_all_within_tolerance():
@@ -530,7 +529,7 @@ def test_pwm_carrier_edges_match_gate():
 
 
 # ---------------------------------------------------------------- peak current mode
-from openpe.smallsignal import peak_current_model  # noqa: E402
+from openpe.smallsignal import peak_current_model
 
 
 def _pcm_circuit(top, vin, vc, se, R, vc_step=None):
@@ -588,7 +587,7 @@ def test_peak_current_subharmonic_and_errors():
 
 
 # ---------------------------------------------------------------- behavioural sources, .func, expressions, .lib sections
-from openpe.behavioral import Expression  # noqa: E402
+from openpe.behavioral import Expression
 
 
 def test_expression_parser_is_restricted_and_supports_spice_syntax():
@@ -660,7 +659,7 @@ def test_param_expressions_in_braces():
 
 
 # ---------------------------------------------------------------- unbalanced load flow and optimal power flow
-from openpe.power import load_flow, opf, solve_qp, unbalanced_load_flow  # noqa: E402
+from openpe.power import load_flow, opf, solve_qp, unbalanced_load_flow
 
 
 def _feeder(phases=None):
@@ -768,7 +767,7 @@ def test_opf_ac_adds_losses_and_reports_violations():
 
 
 # ---------------------------------------------------------------- hardware / software in the loop
-from openpe import hil  # noqa: E402
+from openpe import hil
 
 DT_HIL = 1e-6
 
@@ -862,10 +861,10 @@ def test_external_block_netlist_letter():
 
 
 # ---------------------------------------------------------------- FMI 2.0 co-simulation export / import
-import xml.etree.ElementTree as ET  # noqa: E402
-import zipfile  # noqa: E402
+import xml.etree.ElementTree as ET
+import zipfile
 
-from openpe import fmu  # noqa: E402
+from openpe import fmu
 
 
 @pytest.mark.skipif(shutil.which("gcc") is None, reason="needs a C compiler")
@@ -929,7 +928,7 @@ def test_fmu_block_closes_the_loop_and_rejects_bad_files(tmp_path):
 
 
 # ---------------------------------------------------------------- 2-D magnetostatic field solver
-from openpe import fem  # noqa: E402
+from openpe import fem
 
 
 def _closed_ring(mu_r=2000.0, n=(140, 140)):
@@ -1004,8 +1003,8 @@ def test_fem_input_validation():
 
 
 # ---------------------------------------------------------------- solver speed: element banks and sparse LU
-from openpe import benchmark  # noqa: E402
-from openpe.simulator import Simulator  # noqa: E402
+from openpe import benchmark
+from openpe.simulator import Simulator
 
 
 def _compare(a, b, tol):
@@ -1076,7 +1075,7 @@ def test_benchmark_runs_and_cli(capsys):
 
 
 # ---------------------------------------------------------------- cross-simulator validation against ngspice
-from openpe import crossval  # noqa: E402
+from openpe import crossval
 
 needs_ngspice = pytest.mark.skipif(crossval.ngspice_path() is None, reason="ngspice not installed")
 
@@ -1109,3 +1108,32 @@ def test_crossval_cli_message_without_ngspice(monkeypatch, capsys):
     assert "ngspice not found" in capsys.readouterr().out
     with pytest.raises(RuntimeError):
         crossval.run()
+
+
+def test_noise_of_bjt_and_mosfet_and_flicker():
+    import numpy as np
+    import openpe as pe
+    from openpe.core import devices as dv
+    q, k_b, t_k = 1.602176634e-19, 1.380649e-23, 300.15
+    # BJT in the forward-active region with an ideal base drive: output noise = RC * sqrt(2 q Ic + 4 k T / RC)
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "vcc", "0", 10.0), pe.VoltageSource("VB", "b", "0", 0.62), pe.Resistor("RC", "vcc", "out", 1e3))
+    c.add(dv.BJT("Q1", "out", "b", "0", "npn", is_=1e-14, bf=100))
+    r = c.simulate(1e-6, 2e-6)
+    ic = abs(float(r["I(Q1)"][-1]))
+    n = c.noise("out", [1e3])
+    assert "Q1.ic" in n.contrib and "Q1.ib" in n.contrib
+    assert n.onoise[0] == pytest.approx(1e3 * np.sqrt(2 * q * ic + 4 * k_b * t_k / 1e3), rel=0.05)
+    # MOSFET in saturation: channel noise 4kT (2/3) gm into the load resistor; flicker adds a 1/f contribution
+    def stage(kf):
+        c = pe.Circuit()
+        c.add(pe.VoltageSource("V1", "vdd", "0", 5.0), pe.VoltageSource("VG", "g", "0", 1.4), pe.Resistor("RL", "vdd", "out", 2e3))
+        c.add(dv.MOSFET("M1", "out", "g", "0", "nmos", vto=1.0, kp=2e-4, w=10, l=1, lam=0.0, kf=kf))
+        return c
+    gm = 2e-3 * 0.4
+    n0 = stage(0.0).noise("out", [1e3, 1e5])
+    assert n0.contrib["M1.channel"][0] ** 2 == pytest.approx(4 * k_b * t_k * (2 / 3) * gm * (2e3 / (1 + 0)) ** 2, rel=0.1)
+    nf = stage(1e-22).noise("out", [10.0, 100.0, 1e6])
+    fl = nf.contrib["M1.flicker"]
+    assert fl[0] / fl[1] == pytest.approx(np.sqrt(10.0), rel=0.02) and fl[2] < 0.01 * fl[0]      # density falls as 1/sqrt(f)
+    assert nf.onoise[0] > n0.onoise[0]

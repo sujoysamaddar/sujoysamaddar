@@ -19,8 +19,8 @@ class HostingCapacity:
     limit_mw: float
     limiting: str                      # what ended the search
     steps: list = field(default_factory=list)        # (mw, max voltage pu, max branch loading %, reverse flow MW at the source)
-    fault_ka_before: float = None
-    fault_ka_after: float = None
+    fault_ka_before: float | None = None
+    fault_ka_after: float | None = None
 
     def to_text(self):
         out = [f"hosting capacity of {self.bus}: {self.limit_mw:.2f} MW ({self.limiting})",

@@ -80,9 +80,9 @@ class EMIReport:
     worst_freq: float
     worst_margin_db: float
     passed: bool
-    f: np.ndarray = None
-    level: np.ndarray = None
-    limit: np.ndarray = None
+    f: np.ndarray | None = None
+    level: np.ndarray | None = None
+    limit: np.ndarray | None = None
 
     def __repr__(self):
         v = "PASS" if self.passed else "FAIL"

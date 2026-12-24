@@ -127,7 +127,7 @@ class ArrayDesign:
     cables: dict
     bom: list
     warnings: list
-    land_m2: float = None
+    land_m2: float | None = None
 
     @property
     def n_strings(self):

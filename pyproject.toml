@@ -12,6 +12,10 @@ dependencies = ["numpy>=1.21", "matplotlib>=3.5"]
 license = { text = "MIT" }
 keywords = ["power electronics", "circuit simulation", "SPICE", "converters", "solar", "EV charging"]
 classifiers = [
+    "Typing :: Typed",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.13",
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Education",
@@ -21,8 +25,13 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "build"]
+dev = ["pytest>=7", "pytest-cov>=4", "build", "ruff>=0.5", "mypy>=1.8", "scipy>=1.9"]
+optimize = ["scipy>=1.9"]            # optimal depot charging (linear programming)
 exe = ["pyinstaller>=6"]
+
+[project.urls]
+Homepage = "https://github.com/sujoysamaddar/sujoysamaddar"
+Changelog = "https://github.com/sujoysamaddar/sujoysamaddar/blob/main/CHANGELOG.md"
 
 [project.scripts]
 openpe = "openpe.__main__:main"
@@ -37,8 +46,45 @@ version = { attr = "openpe.__version__" }
 include = ["openpe*"]
 
 [tool.setuptools.package-data]
-openpe = ["apps/editor/*.html", "data/**/*"]
+openpe = ["py.typed", "apps/editor/*.html", "data/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]          # tests run from a fresh checkout without "pip install -e ."
+
+[tool.ruff]
+line-length = 200                     # the code base keeps related equations on one line; wrapping is not enforced
+target-version = "py310"
+extend-exclude = ["build", "openpe/data"]
+
+[tool.ruff.lint]
+select = ["F", "E9", "E7", "W6", "B", "RUF100"]
+ignore = [
+    "E741",     # single-letter names (l, I, O) are standard in circuit equations
+    "E701", "E702", "E731",
+    "B905",     # zip() without strict=: lengths are validated where it matters
+    "B007", "B023", "B028", "B017", "B018",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/__init__.py" = ["F401", "F403"]   # re-exports
+"openpe/_compat.py" = ["F401"]
+"tests/*" = ["B", "E7"]
+
+[tool.coverage.run]
+source = ["openpe"]
+omit = ["openpe/apps/gui.py", "openpe/apps/theme.py", "openpe/data/*"]
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = true
+fail_under = 80
+exclude_lines = ["pragma: no cover", "if __name__ == .__main__.:", "raise NotImplementedError"]
+
+[tool.mypy]
+ignore_missing_imports = true
+check_untyped_defs = false
+warn_unused_ignores = true
+implicit_optional = true
+files = ["openpe"]
+exclude = ["openpe/data/"]

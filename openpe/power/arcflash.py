@@ -81,8 +81,8 @@ class ArcFlashResult:
     boundary_mm: float
     working_distance_mm: float
     gap_mm: float
-    ia_reduced_ka: float = None
-    clearing_time_reduced: float = None
+    ia_reduced_ka: float | None = None
+    clearing_time_reduced: float | None = None
     warnings: list = field(default_factory=list)
 
     @property

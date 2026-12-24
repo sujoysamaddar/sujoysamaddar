@@ -197,7 +197,7 @@ class PVModule:
         lo, hi = 0.0, self.voc_at(g, t_cell)
         gr = (math.sqrt(5.0) - 1.0) / 2.0
         c, d = hi - gr * (hi - lo), lo + gr * (hi - lo)
-        p = lambda v: v * self.current(v, g, t_cell)       # noqa: E731
+        p = lambda v: v * self.current(v, g, t_cell)
         fc, fd = p(c), p(d)
         for _ in range(60):
             if fc > fd:

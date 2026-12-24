@@ -33,10 +33,11 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .pvdb import InverterData, ModuleData
 from .solar import plane_of_array_components, tracker_angles
 from .weather import DAY, MONTH, HOURS, Weather
 
-_TABLES = {}
+_TABLES: dict = {}
 MONTH_NAMES = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 G_GRID = np.array([0, 25, 50, 100, 150, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1400.0])
 T_GRID = np.array([-20, -10, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90.0])
@@ -108,7 +109,7 @@ def iam_diffuse(tilt_deg, b0=0.05):
     t = tilt_deg
     th_sky = 59.7 - 0.1388 * t + 0.001497 * t * t
     th_gnd = 90.0 - 0.5788 * t + 0.002693 * t * t
-    f = lambda th: float(np.clip(1.0 - b0 * (1.0 / math.cos(math.radians(th)) - 1.0), 0.0, 1.0))   # noqa: E731
+    f = lambda th: float(np.clip(1.0 - b0 * (1.0 / math.cos(math.radians(th)) - 1.0), 0.0, 1.0))
     return f(th_sky), f(th_gnd)
 
 
@@ -127,17 +128,17 @@ def horizon_elevation(az_deg, profile):
 # ------------------------------------------------------------------------------------ the plant
 @dataclass
 class PVPlant:
-    module: object                       # pvdb.ModuleData
-    inverter: object                     # pvdb.InverterData
+    module: ModuleData
+    inverter: InverterData
     n_series: int = 20                   # modules per string
     n_strings: int = 10                  # strings in the whole plant
     n_inverters: int = 1
     tilt: float = 25.0
     azimuth: float = 180.0               # from north; 180 faces south, 0 north (southern hemisphere)
     tracking: str = "fixed"              # "fixed" or "single_axis" (horizontal north-south axis, back-tracking)
-    gcr: float = None                    # ground coverage ratio (module slant length / row pitch); None: no row-to-row shading
+    gcr: float | None = None                    # ground coverage ratio (module slant length / row pitch); None: no row-to-row shading
     layout: str = "landscape"            # shading: "linear", "landscape" (substrings stacked across the shade) or "portrait"
-    horizon: list = None                 # [(azimuth, elevation), ...] in degrees
+    horizon: list | None = None                 # [(azimuth, elevation), ...] in degrees
     albedo: float = 0.2
     iam_b0: float = 0.05
     soiling: object = 0.02               # fraction, or 12 monthly fractions
@@ -254,7 +255,7 @@ class PVPlant:
         p_mod25 = interp_power(table, g_tot, np.full(HOURS, 25.0))
         n = self.n_modules
         p_stc_array = n * mod.pmax / 1000.0
-        e = lambda x: float(np.sum(x) * dt_h)                                                   # noqa: E731
+        e = lambda x: float(np.sum(x) * dt_h)
         kwp = self.kwp
         p_irr = np.where(g_tot > 0, n * p_mod25 / 1000.0, 0.0)
         p_temp = np.where(g_tot > 0, n * p_mod / 1000.0, 0.0)
@@ -269,6 +270,7 @@ class PVPlant:
 
         # conversion ---------------------------------------------------------------------------
         pn = inv.pac_kw * self.n_inverters
+        assert inv.losses is not None                      # filled in by InverterData.__post_init__
         p0, c1, c2 = inv.losses
         per = p_dc / self.n_inverters
         unclipped = per - (p0 * inv.pac_kw + c1 * per + c2 * per * per / inv.pac_kw)
@@ -281,7 +283,7 @@ class PVPlant:
         p_grid = p_ac * (1.0 - self.availability)
 
         # loss tree -----------------------------------------------------------------------------
-        nom = lambda g: e(g) / 1000.0 * kwp                                                    # noqa: E731
+        nom = lambda g: e(g) / 1000.0 * kwp
         tree = []
 
         def step(label, value, kind="loss"):

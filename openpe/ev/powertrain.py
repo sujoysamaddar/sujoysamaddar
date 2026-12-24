@@ -17,7 +17,7 @@ What it does not model: transient motor / inverter dynamics, gear shifts (single
 Defaults of the presets are typical of each class and meant for studies and teaching: replace them with data for a real vehicle.
 """
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 

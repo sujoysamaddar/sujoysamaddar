@@ -173,7 +173,7 @@ class FinanceResult:
 
     def to_text(self):
         y = self.year1
-        f = lambda x: "n/a" if x is None else f"{x:.1f} years"                                  # noqa: E731
+        f = lambda x: "n/a" if x is None else f"{x:.1f} years"
         out = [f"investment {self.capex:,.0f}; {self.years}-year project at a {100 * self.discount:.1f} % discount rate",
                f"year 1: production {y['production']:,.0f} kWh, used on site {y['direct'] + y['battery']:,.0f} kWh "
                f"(direct {y['direct']:,.0f}, through the battery {y['battery']:,.0f}), exported {y['export']:,.0f} kWh, bought {y['import']:,.0f} kWh",
@@ -189,7 +189,7 @@ def _irr(cf):
     if not (cf.min() < 0 < cf.max()):
         return None
     lo, hi = -0.99, 10.0
-    npv = lambda r: float(np.sum(cf / (1.0 + r) ** np.arange(len(cf))))                          # noqa: E731
+    npv = lambda r: float(np.sum(cf / (1.0 + r) ** np.arange(len(cf))))
     if npv(lo) * npv(hi) > 0:
         return None
     for _ in range(200):

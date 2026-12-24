@@ -139,7 +139,7 @@ class BJT(Element):
     is_nonlinear = True
 
     def __init__(self, name, c, b, e, polarity="npn", is_=1e-15, bf=100.0, br=1.0, vaf=None,
-                 cje=0.0, cjc=0.0, temp=27.0):
+                 cje=0.0, cjc=0.0, temp=27.0, kf=0.0, af=1.0):
         super().__init__(name, c, b, e)
         pol = polarity.lower()
         if pol not in ("npn", "pnp"):
@@ -148,6 +148,7 @@ class BJT(Element):
         self.is_, self.beta_f, self.beta_r = float(is_), float(bf), float(br)
         self.vaf = None if vaf in (None, 0) else float(vaf)
         self.cje, self.cjc = float(cje), float(cjc)
+        self.kf, self.af = float(kf), float(af)               # flicker noise: base-current PSD kf * Ib^af / f
         self.vt = thermal_voltage(temp)
         self.vcrit = self.vt * math.log(self.vt / (math.sqrt(2) * self.is_))
         self.limited = False
@@ -232,7 +233,7 @@ class MOSFET(Element):
     is_nonlinear = True
 
     def __init__(self, name, d, g, s, polarity="nmos", vto=None, kp=2e-5, w=1.0, l=1.0, lam=0.0,
-                 cgs=0.0, cgd=0.0):
+                 cgs=0.0, cgd=0.0, kf=0.0, af=1.0, gamma=2.0 / 3.0):
         super().__init__(name, d, g, s)
         pol = polarity.lower()
         if pol not in ("nmos", "pmos"):
@@ -244,6 +245,7 @@ class MOSFET(Element):
         self.beta = float(kp) * float(w) / float(l)
         self.lam = float(lam)
         self.cgs, self.cgd = float(cgs), float(cgd)
+        self.kf, self.af, self.gamma = float(kf), float(af), float(gamma)    # noise: channel 4kT gamma gm, flicker kf * Id^af / f
         self.limited = False
 
     def expand(self):

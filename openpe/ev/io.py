@@ -32,12 +32,12 @@ class EvCase:
     station: Station
     hours: float = 24.0
     dt_min: float = 1.0
-    fleet_file: str = None
+    fleet_file: str | None = None
     profile_min: float = 15.0
     transformer_auto: bool = False
-    design: dict = None                 # a `design` line: size the station for the demand instead of simulating the one described
+    design: dict | None = None                 # a `design` line: size the station for the demand instead of simulating the one described
     site: dict = field(default_factory=dict)
-    plan: dict = None                   # a `plan` line: years of demand growth
+    plan: dict | None = None                   # a `plan` line: years of demand growth
     costs: dict = field(default_factory=dict)
     title: str = ""
     notes: list = field(default_factory=list)
@@ -97,7 +97,7 @@ def parse_evs(text, title=""):
         if kind in ("cluster", "charger", "ess", "pv") and rest and "=" not in rest[0]:
             name, rest = rest[0], rest[1:]
         kw = _kv(rest, lineno)
-        n = lambda key, default=None: _num(kw, key, default, lineno)          # noqa: E731
+        n = lambda key, default=None: _num(kw, key, default, lineno)
         if kind == "station":
             st.name = kw.get("name", st.name)
             case.hours, case.dt_min = n("hours", case.hours), n("dt_min", case.dt_min)

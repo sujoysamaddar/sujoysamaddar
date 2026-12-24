@@ -339,6 +339,7 @@ def test_aging_resistance_growth_and_plating():
 
 
 def test_optimal_depot_schedule_cuts_peak_and_cost():
+    pytest.importorskip("scipy")
     from openpe.ev import fleet
     d = fleet.Depot(_vans(), chargers=12, charger_kw=11.0, site_limit_kw=None)
     asap, opt = d.simulate(3, "asap"), d.simulate(3, "optimal")

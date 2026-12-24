@@ -211,7 +211,10 @@ class Depot:
 
     def _replan(self, st, k, t, h, plugged, packs, dt):
         """Receding-horizon LP: cheapest schedule (energy + peak charge) that delivers every plugged vehicle's remaining need before departure."""
-        from scipy.optimize import linprog
+        try:
+            from scipy.optimize import linprog
+        except ImportError as exc:
+            raise ImportError("the 'optimal' policy needs scipy: pip install 'openpe[optimize]'") from exc
         key = (tuple(sorted(plugged)), k // 6)               # event (set of plugged vehicles) or every 30 minutes
         if key == st["key"]:
             return st
@@ -269,7 +272,7 @@ class Depot:
                 st["plan"][name] = np.repeat(row, step)
         return st
 
-    def compare(self, days=2, policies=("asap", "valley", "v2g", "optimal")):
+    def compare(self, days=2, policies=("asap", "valley", "v2g")):
         return {p: self.simulate(days, p) for p in policies}
 
 

@@ -11,7 +11,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install build && python -m build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: python-package, path: dist/* }
   executable:
     strategy:
@@ -29,7 +29,7 @@ jobs:
       - name: Zip
         shell: bash
         run: cd dist && python -c "import shutil,sys; shutil.make_archive('openpe-${{ matrix.os }}', 'zip', '.', 'openpe')"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: "openpe-${{ matrix.os }}", path: "dist/openpe-${{ matrix.os }}.zip" }
   windows-installer:
     runs-on: windows-latest
@@ -48,7 +48,7 @@ jobs:
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
           if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
           & $iscc "/DMyAppVersion=$v" packaging\openpe.iss
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: windows-installer, path: "dist/OpenPE-*-setup.exe" }
   publish:
     needs: [wheel, executable, windows-installer]

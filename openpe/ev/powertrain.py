@@ -28,6 +28,12 @@ G = 9.80665
 RHO_AIR = 1.2
 
 
+def air_density(t_c=20.0, altitude_m=0.0):
+    """Air density (kg/m^3) from ambient temperature and altitude (standard-atmosphere pressure)."""
+    p = 101325.0 * (1.0 - 2.25577e-5 * altitude_m) ** 5.25588
+    return p / (287.05 * (t_c + 273.15))
+
+
 @dataclass
 class EVParams:
     name: str
@@ -116,11 +122,11 @@ class EV:
         return BatteryPack(p.battery_kwh, p.battery_cells, soc, c_rate=1.5, discharge_c_rate=3.0, t_amb=t_amb)
 
     # ------------------------------------------------------------------------------------------ road load
-    def road_force(self, v, a=0.0, grade=0.0):
-        """Traction force at the wheels (N) for speed ``v`` (m/s), acceleration ``a`` and slope ``grade`` (rad)."""
+    def road_force(self, v, a=0.0, grade=0.0, headwind=0.0, rho=RHO_AIR):
+        """Traction force at the wheels (N) for speed ``v`` (m/s), acceleration ``a``, slope ``grade`` (rad), headwind (m/s, negative = tailwind) and air density ``rho``."""
         p = self.p
         roll = p.mass_kg * G * p.crr * math.cos(grade) if v > 0.01 or a > 0 else 0.0
-        return (p.mass_kg * p.rotating_mass_factor * a + roll + 0.5 * RHO_AIR * p.cd_a * v * v + p.mass_kg * G * math.sin(grade))
+        return (p.mass_kg * p.rotating_mass_factor * a + roll + 0.5 * rho * p.cd_a * (v + headwind) * abs(v + headwind) + p.mass_kg * G * math.sin(grade))
 
     def _motor_point(self, force, v):
         """(motor torque (N m, + motoring), motor speed (rad/s)) for a wheel force and speed."""
@@ -136,7 +142,7 @@ class EV:
         return p.aux_kw + extra
 
     # ------------------------------------------------------------------------------------------ simulation
-    def simulate(self, cycle, soc0=0.9, t_amb=25.0, soc_min=0.05):
+    def simulate(self, cycle, soc0=0.9, t_amb=25.0, soc_min=0.05, headwind=0.0, altitude_m=0.0):
         p, m = self.p, self.motor
         pack = self.new_pack(soc0, t_amb)
         dt, v, grade = cycle.dt, cycle.v, cycle.grade
@@ -146,8 +152,9 @@ class EV:
         e_trac = e_regen = e_fric = e_aux = 0.0
         limited = 0.0
         aux_kw = self.aux_power_kw(t_amb)
+        rho = air_density(t_amb, altitude_m)
         for k in range(n):
-            F = self.road_force(v[k], a[k], grade[k])
+            F = self.road_force(v[k], a[k], grade[k], headwind, rho)
             p_wheel = F * v[k]
             pw[k] = p_wheel / 1000.0
             if v[k] < 0.05 and abs(a[k]) < 0.05:

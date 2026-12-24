@@ -10,6 +10,7 @@ Two sides, one package (`openpe.ev`): the **charging station** (chargers, smart-
 | Battery management | `bms` | Thevenin cell model, extended Kalman filter SOC estimator (against Coulomb counting), passive balancing, current / voltage / temperature derating and fault flags |
 | Ageing | `aging` | Calendar and cycling capacity fade (temperature, depth of discharge, SOC), years to 80 %, range after ageing |
 | On-board charger | `obc` | Single- or three-phase PFC + isolated DC-DC sizing with an efficiency estimate; EVSE pilot-duty current and state signalling |
+| Closed-loop simulation | `vehiclesim` | Driver model (PI speed follower with motor, battery and comfort acceleration limits), wind, altitude, coolant-loop thermal management, Monte-Carlo range spread (P10/P50/P90), bridge to the station simulator |
 | Trip planner | `trip` | Route energy per leg, charging stops chosen along the route, charge times from the pack's own taper (a 350 kW charger does not speed up a 150 kW car) |
 
 ```python

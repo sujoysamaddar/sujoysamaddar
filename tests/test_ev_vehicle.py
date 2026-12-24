@@ -243,3 +243,46 @@ def test_vehicle_cli(capsys, tmp_path):
     assert "0-100 km/h" in out and "Wh/km" in out and "on-board charger" in out and "stop" in out
     assert main(["vehicle", "--car", "tank"]) == 2
     assert main(["vehicle", "--cycle", str(tmp_path / "missing.csv")]) == 2
+
+
+# ------------------------------------------------------------------------------------------ closed-loop vehicle simulation
+def test_driver_follows_the_cycle_and_a_weak_vehicle_falls_behind():
+    from openpe.ev import vehiclesim as vs
+    car = powertrain.EV.preset("sedan")
+    r = vs.drive(car, drivecycle.urban())
+    assert r.tracking_rms_kmh < 3.0 and abs(r.lost_distance_km) < 0.1 * r.distance_target_km
+    assert r.trip.wh_per_km == pytest.approx(car.simulate(drivecycle.urban()).wh_per_km, rel=0.15)           # agrees with the prescribed-speed model
+    weak = vs.drive(powertrain.EV.preset("sedan", motor="pmsm-50kW", mass_kg=2600), drivecycle.constant(150, 200))
+    assert weak.tracking_rms_kmh > 5 and weak.lost_distance_km > 0.1
+    lazy = vs.drive(car, drivecycle.urban(), driver=vs.Driver(aggressiveness=0.4))
+    assert lazy.tracking_rms_kmh > r.tracking_rms_kmh
+
+
+def test_wind_altitude_and_cooling():
+    from openpe.ev import vehiclesim as vs
+    car = powertrain.EV.preset("sedan")
+    base = vs.drive(car, drivecycle.constant(110, 600))
+    assert vs.drive(car, drivecycle.constant(110, 600), headwind=8.0).trip.wh_per_km > 1.1 * base.trip.wh_per_km
+    assert vs.drive(car, drivecycle.constant(110, 600), headwind=-8.0).trip.wh_per_km < 0.9 * base.trip.wh_per_km
+    assert powertrain.air_density(20, 2500) < 0.8 * powertrain.air_density(20, 0) and powertrain.air_density(20, 0) == pytest.approx(1.204, abs=0.02)
+    assert vs.drive(car, drivecycle.constant(110, 600), altitude_m=2500).trip.wh_per_km < base.trip.wh_per_km
+    hot = vs.drive(car, drivecycle.constant(120, 1500), t_amb=42.0)
+    nocool = vs.drive(car, drivecycle.constant(120, 1500), t_amb=42.0, cooling=False)
+    assert hot.cooling_kwh > 0 and hot.pack_temp[-1] < nocool.pack_temp[-1] and nocool.cooling_kwh == 0
+    assert vs.drive(car, drivecycle.constant(110, 600), t_amb=-10.0).trip.wh_per_km > 1.2 * base.trip.wh_per_km
+
+
+def test_monte_carlo_and_station_bridge():
+    from openpe import ev
+    from openpe.ev import vehiclesim as vs
+    car = powertrain.EV.preset("sedan")
+    a = vs.monte_carlo(car, drivecycle.urban(2), n=24, seed=5)
+    b = vs.monte_carlo(car, drivecycle.urban(2), n=24, seed=5)
+    assert np.allclose(a.samples["wh_per_km"], b.samples["wh_per_km"])                           # reproducible
+    assert a.percentile("range_km", 10) < a.percentile("range_km", 50) < a.percentile("range_km", 90)
+    assert np.corrcoef(a.samples["mass_kg"], a.samples["wh_per_km"])[0, 1] > 0.2 and "P50" in a.to_text()
+    veh = vs.vehicle_for_station(car, trip_km=180.0, speed_kmh=110.0, soc_depart=0.9)
+    assert 0.2 < veh.soc_arrival < 0.7 and veh.soc_target >= veh.soc_arrival
+    with pytest.raises(ValueError):
+        vs.vehicle_for_station(car, trip_km=900.0)
+    assert hasattr(ev, "vehiclesim")

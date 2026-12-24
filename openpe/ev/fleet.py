@@ -12,6 +12,9 @@ Every vehicle drives its route each day (energy from the powertrain model at ``r
 
 * ``asap``    charge at full power as soon as plugged in (limited by chargers, the site limit and the pack);
 * ``valley``  spread the energy each vehicle still needs over the hours before its departure, charging in the cheapest tariff hours first, so the site peak and the bill fall;
+* ``optimal`` a receding-horizon linear program (scipy HiGHS) over all plugged vehicles: it minimises the energy cost plus the peak-demand charge while delivering every vehicle's energy before its
+              departure within the site limit and each charger's rating; it is re-solved every 30 minutes and whenever a vehicle plugs in or leaves, and falls back to charging as soon as possible
+              if a vehicle's need cannot be met (the unmet energy is penalised, not forbidden);
 * ``v2g``     as ``valley``, and during the evening peak (tariff peak hours) vehicles with spare energy beyond the next day's route plus a reserve discharge to the site, up to
               ``v2g_kw`` each, which cuts the grid peak; the discharge costs battery throughput (ageing is reported as equivalent full cycles).
 
@@ -97,8 +100,8 @@ class Depot:
         self.eff = float(charger_eff)
 
     def simulate(self, days=2, policy="asap", dt_min=5.0):
-        if policy not in ("asap", "valley", "v2g"):
-            raise ValueError("policy must be 'asap', 'valley' or 'v2g'")
+        if policy not in ("asap", "valley", "v2g", "optimal"):
+            raise ValueError("policy must be 'asap', 'valley', 'v2g' or 'optimal'")
         dt = dt_min / 60.0
         n = int(days * 24 / dt)
         packs = {v.name: v.car.new_pack(v.soc0) for v in self.vehicles}
@@ -111,6 +114,7 @@ class Depot:
         throughput = v2g_export = 0.0
         stored0 = sum(p.energy_kwh() for p in packs.values())
         t_axis = np.arange(n) * dt
+        plan_state = {"key": None, "k0": 0, "plan": {}}
         for k in range(n):
             t = k * dt
             day, h = int(t // 24), t % 24
@@ -140,6 +144,8 @@ class Depot:
             price_now = self.tariff.price(h)
             waiting = any(not away[x.name] and x.name not in plugged and x.name not in done and (h >= x.return_h or h < x.depart_h) for x in self.vehicles)
             requests = {}
+            if policy == "optimal":
+                plan_state = self._replan(plan_state, k, t, h, plugged, packs, dt)
             for name, v in plugged.items():
                 pk = packs[name]
                 target_kwh = min(v.route_energy_kwh() + v.soc_reserve * pk.capacity_kwh + 0.05 * pk.capacity_kwh, 0.95 * pk.capacity_kwh)
@@ -152,6 +158,10 @@ class Depot:
                 p_max = min(self.charger_kw, pk.max_charge_power() / self.eff)
                 if policy == "asap":
                     p = p_max if need > 1e-6 else 0.0
+                elif policy == "optimal":
+                    row = plan_state["plan"].get(name)
+                    j = k - plan_state["k0"]
+                    p = min(p_max, float(row[j])) if row is not None and j < len(row) and need > 1e-6 else 0.0
                 else:
                     # cheapest hours first: charge now only if this hour is among the cheapest enough to deliver the energy before departure
                     slots = int(math.ceil(hours_left / dt))
@@ -199,7 +209,67 @@ class Depot:
         return DepotResult(t_axis, load, ev_kw, float(np.sum(np.maximum(load, 0.0)) * dt), cost, peak, not_ready, throughput, v2g_export, policy, days, soc_dep,
                            sum(p.energy_kwh() for p in packs.values()) - stored0)
 
-    def compare(self, days=2, policies=("asap", "valley", "v2g")):
+    def _replan(self, st, k, t, h, plugged, packs, dt):
+        """Receding-horizon LP: cheapest schedule (energy + peak charge) that delivers every plugged vehicle's remaining need before departure."""
+        from scipy.optimize import linprog
+        key = (tuple(sorted(plugged)), k // 6)               # event (set of plugged vehicles) or every 30 minutes
+        if key == st["key"]:
+            return st
+        st = {"key": key, "k0": k, "plan": {}}
+        names = sorted(plugged)
+        if not names:
+            return st
+        step = 3                                              # 15-minute planning slots
+        slot_h = dt * step
+        info = []
+        for name in names:
+            v = plugged[name]
+            pk = packs[name]
+            target = min(v.route_energy_kwh() + v.soc_reserve * pk.capacity_kwh + 0.05 * pk.capacity_kwh, 0.95 * pk.capacity_kwh)
+            need = max(target - pk.energy_kwh(), 0.0) / self.eff
+            hours = (v.depart_h - h) % 24 or 24.0
+            info.append((name, need, int(math.ceil(hours / slot_h)), min(self.charger_kw, pk.max_charge_power() / self.eff)))
+        horizon = max(i[2] for i in info)
+        nv = len(info)
+        # variables: p[v, s] (nv*horizon), peak (1), unmet[v] (nv)
+        n_p = nv * horizon
+        c = np.zeros(n_p + 1 + nv)
+        for vi in range(nv):
+            for s_ in range(horizon):
+                c[vi * horizon + s_] = self.tariff.price((h + s_ * slot_h) % 24) * slot_h
+        c[n_p] = self.tariff.demand_per_kw_month / 30.0
+        c[n_p + 1:] = 10.0                                    # unmet energy costs far more than any tariff
+        a_ub, b_ub = [], []
+        for s_ in range(horizon):                             # site limit and peak definition: base + sum p <= peak
+            row = np.zeros(len(c))
+            for vi in range(nv):
+                row[vi * horizon + s_] = 1.0
+            r2 = row.copy()
+            r2[n_p] = -1.0
+            a_ub.append(r2)
+            b_ub.append(-self.base_load)
+            if self.site_limit is not None:
+                a_ub.append(row)
+                b_ub.append(max(self.site_limit - self.base_load, 0.0))
+        a_eq, b_eq = [], []
+        bounds = []
+        for vi, (name, need, slots, pmax) in enumerate(info):
+            row = np.zeros(len(c))
+            row[vi * horizon:vi * horizon + horizon] = slot_h
+            row[n_p + 1 + vi] = 1.0                           # delivered + unmet = need
+            a_eq.append(row)
+            b_eq.append(need)
+            for s_ in range(horizon):
+                bounds.append((0.0, pmax if s_ < slots else 0.0))
+        bounds += [(0.0, None)] + [(0.0, None)] * nv
+        res = linprog(c, A_ub=np.array(a_ub), b_ub=b_ub, A_eq=np.array(a_eq), b_eq=b_eq, bounds=bounds, method="highs")
+        if res.status == 0:
+            for vi, (name, *_rest) in enumerate(info):
+                row = res.x[vi * horizon:(vi + 1) * horizon]
+                st["plan"][name] = np.repeat(row, step)
+        return st
+
+    def compare(self, days=2, policies=("asap", "valley", "v2g", "optimal")):
         return {p: self.simulate(days, p) for p in policies}
 
 

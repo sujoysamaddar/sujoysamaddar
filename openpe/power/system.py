@@ -32,8 +32,8 @@ class Bus:
     kind: str = "pq"                 # "pq", "pv" or "slack"
     vm: float = 1.0                  # voltage magnitude set-point / initial value (pu)
     va: float = 0.0                  # angle (deg)
-    x: float = None                  # optional diagram coordinates
-    y: float = None
+    x: float | None = None                  # optional diagram coordinates
+    y: float | None = None
 
 
 @dataclass
@@ -47,9 +47,9 @@ class Branch:
     b: float = 0.0                   # total line charging susceptance (pu)
     tap: float = 1.0                 # off-nominal tap ratio on the "from" side
     shift: float = 0.0               # phase shift (deg)
-    rating_mva: float = None
-    r0: float = None                 # zero-sequence series impedance (pu)
-    x0: float = None
+    rating_mva: float | None = None
+    r0: float | None = None                 # zero-sequence series impedance (pu)
+    x0: float | None = None
     conn_from: str = "YG"            # transformer winding connection: "YG", "Y" or "D"
     conn_to: str = "YG"
     zn_from: float = 0.0             # neutral grounding impedance (pu) on each side
@@ -63,17 +63,17 @@ class Generator:
     bus: str
     p_mw: float
     q_mvar: float = 0.0
-    vset: float = None
+    vset: float | None = None
     mva: float = 10.0
     xd2: float = 0.2                 # subtransient reactance (pu on own MVA)
     xd1: float = 0.3                 # transient reactance (pu on own MVA), used by stability
-    x2: float = None
+    x2: float | None = None
     x0: float = 0.05
     ra: float = 0.0
     H: float = 3.0                   # inertia constant (s on own MVA)
     D: float = 0.0                   # damping (pu)
-    qmin: float = None
-    qmax: float = None
+    qmin: float | None = None
+    qmax: float | None = None
     zn: float = 0.0                  # neutral grounding impedance (pu on own MVA); None = ungrounded
     grounded: bool = True
     in_service: bool = True
@@ -99,7 +99,7 @@ class Load:
     q_mvar: float = 0.0
     zfrac: float = 0.0               # fraction modelled as constant impedance (rest constant power)
     in_service: bool = True
-    phases: tuple = None             # share of the load on phases a, b, c (sums to 1); None = balanced.  Used by the unbalanced load flow
+    phases: tuple | None = None             # share of the load on phases a, b, c (sums to 1); None = balanced.  Used by the unbalanced load flow
 
 
 @dataclass
@@ -142,7 +142,7 @@ class Filter:
     bus: str
     mvar: float                      # net fundamental Mvar delivered
     tuned_h: float                   # series-resonant harmonic order
-    q_factor: float = None           # R = X_L(h_tuned) / Q; None: lossless
+    q_factor: float | None = None           # R = X_L(h_tuned) / Q; None: lossless
     in_service: bool = True
 
 

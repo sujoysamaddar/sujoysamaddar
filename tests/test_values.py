@@ -137,7 +137,7 @@ def test_dc_motor_load_torque_change():
     c.add(pe.DCMotor("M1", "a", "0", ra=Ra, la=5e-3, ke=ke, j=0.01, bf=bf, t_load=2.0))
     c.at(0.3, "M1", t_load=4.0)
     r = c.simulate(50e-6, 0.6, record_every=20)
-    w = lambda tl: (ke * V - Ra * tl) / (ke ** 2 + Ra * bf)   # noqa: E731
+    w = lambda tl: (ke * V - Ra * tl) / (ke ** 2 + Ra * bf)
     assert r.window(0.25, 0.3).mean("speed(M1)") == pytest.approx(w(2.0), rel=2e-3)
     assert r.final("speed(M1)") == pytest.approx(w(4.0), rel=2e-3)
 

@@ -26,7 +26,7 @@ class Technology:
     wire_r: float              # local-metal resistance (ohm per um)
     wire_c: float              # local-metal capacitance (fF per um)
     cell_height_tracks: int = 9
-    pitch_um: float = None     # contacted poly pitch
+    pitch_um: float | None = None     # contacted poly pitch
     lambda_clm: float = 0.1    # channel-length modulation (1/V)
     ioff_na_um: float = 1.0    # off-state leakage per um of width at Vgs = 0, Vds = Vdd, 25 C (nA/um), high-performance flavour
 

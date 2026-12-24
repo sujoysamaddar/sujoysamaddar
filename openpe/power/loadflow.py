@@ -47,7 +47,7 @@ class BranchResult:
     p_to: float
     q_to: float
     i_ka: float
-    loading_pct: float = None
+    loading_pct: float | None = None
 
     @property
     def loss_mw(self):
@@ -73,7 +73,7 @@ class LoadFlowResult:
     branches: list = field(default_factory=list)
     generation: dict = field(default_factory=dict)     # source name -> (MW, Mvar)
     q_limited: list = field(default_factory=list)      # generator buses switched PV -> PQ
-    V: np.ndarray = None                                # complex bus voltages (pu), in bus order
+    V: np.ndarray | None = None                                # complex bus voltages (pu), in bus order
 
     def bus(self, name):
         for b in self.buses:

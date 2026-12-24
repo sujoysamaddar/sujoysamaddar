@@ -205,7 +205,7 @@ n.onoise, n.inoise, n.rms(), n.contrib, n.dominant(1e3)
 ```
 
 Thermal noise of resistors and shot noise of PN diodes through the AC small-signal matrix; an RC network returns the
-textbook kT/C. BJT, MOSFET, op-amp and flicker noise are not modelled.
+textbook kT/C. BJT shot noise and MOSFET channel thermal noise are included, plus 1/f flicker noise when a device sets `kf` (and `af`); op-amp input noise is not modelled.
 
 ### Adaptive time stepping and event location
 

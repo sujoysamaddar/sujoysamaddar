@@ -429,7 +429,7 @@ def test_cell_library_consistency():
 
 
 # ------------------------------------------------------------------------------------------ generators, scale and CLI
-from openpe.vlsi import generators  # noqa: E402
+from openpe.vlsi import generators
 
 
 @pytest.mark.parametrize("n", [4, 8, 12])

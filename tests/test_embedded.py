@@ -161,7 +161,7 @@ def test_digital_pwm_shadow_register_updates_only_at_period_start():
     c.add(pe.StepSignal("d", 52e-6, 0.2, 0.8), per.DigitalPWM("g", "d", 100e3, 50e6))
     c.add(per.DigitalPWM("g2", "d", 100e3, 50e6, update="immediate"))
     r = c.simulate(0.25e-6, 140e-6)
-    on = lambda sig, a, b: sig[(r.t >= a) & (r.t < b)].mean()          # noqa: E731
+    on = lambda sig, a, b: sig[(r.t >= a) & (r.t < b)].mean()
     assert on(r["g"], 40e-6, 50e-6) == pytest.approx(0.2, abs=0.03)
     assert on(r["g"], 50e-6, 60e-6) == pytest.approx(0.2, abs=0.05)      # step at 52 us falls inside this period: old value kept
     assert on(r["g"], 60e-6, 70e-6) == pytest.approx(0.8, abs=0.03)      # new value from the next period

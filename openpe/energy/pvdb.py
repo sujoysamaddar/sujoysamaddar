@@ -28,9 +28,9 @@ class ModuleData:
     kv: float = -0.0028
     ki: float = 0.0005
     noct: float = 44.0
-    area: float = None               # m2
-    length: float = None             # m (long side)
-    width: float = None              # m
+    area: float | None = None               # m2
+    length: float | None = None             # m (long side)
+    width: float | None = None              # m
     bifaciality: float = 0.0         # rear / front efficiency ratio (0 = monofacial)
     substrings: int = 3
     vmax_system: float = 1500.0      # maximum system voltage (V)
@@ -65,11 +65,11 @@ class InverterData:
     inputs_per_mppt: int = 2         # string inputs on each tracker
     eff_max: float = 0.985
     eff_euro: float = 0.978
-    vstart: float = None             # start-up voltage
+    vstart: float | None = None             # start-up voltage
     pnight_w: float = 3.0
     phases: int = 3
     vac: float = 400.0
-    losses: tuple = field(default=None)   # (no-load, linear, quadratic) as fractions of the rating; derived from the efficiencies
+    losses: tuple | None = field(default=None)   # (no-load, linear, quadratic) as fractions of the rating; derived from the efficiencies
 
     def __post_init__(self):
         if self.losses is None:
@@ -97,7 +97,7 @@ class InverterData:
         return np.clip(ac, 0.0, pn)
 
 
-_FIT_CACHE = {}
+_FIT_CACHE: dict = {}
 
 
 def fit_loss_curve(eff_euro, eff_max):

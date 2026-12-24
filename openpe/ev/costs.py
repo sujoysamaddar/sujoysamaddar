@@ -117,7 +117,7 @@ def npv(cashflows, rate):
 
 def irr(cashflows, lo=-0.9, hi=5.0):
     """Internal rate of return by bisection; None when the cash flows never change sign."""
-    f = lambda r: npv(cashflows, r)       # noqa: E731
+    f = lambda r: npv(cashflows, r)
     if f(lo) * f(hi) > 0:
         return None
     for _ in range(200):

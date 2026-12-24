@@ -19,7 +19,6 @@ import math
 
 import numpy as np
 
-from .fixedpoint import QFormat
 
 
 # ------------------------------------------------------------------------------------------ design

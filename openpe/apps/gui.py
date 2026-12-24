@@ -33,9 +33,9 @@ except ImportError as exc:  # pragma: no cover - depends on the Python build
 import matplotlib
 
 matplotlib.use("TkAgg")
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk  # noqa: E402
-from matplotlib.figure import Figure  # noqa: E402
-from matplotlib.ticker import EngFormatter  # noqa: E402
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.figure import Figure
+from matplotlib.ticker import EngFormatter
 
 from . import theme as _theme
 
@@ -857,7 +857,7 @@ class Studio:
         if not names:
             names = list(res["tran"]["signals"])[:1]
         sigs = res["tran"]["signals"]
-        unit = lambda n: "A" if n.startswith("I") else "V" if n.startswith("V(") else ""  # noqa: E731
+        unit = lambda n: "A" if n.startswith("I") else "V" if n.startswith("V(") else ""
         if self.overlay.get():
             ax = fig.add_subplot(111)
             for i, n in enumerate(names):

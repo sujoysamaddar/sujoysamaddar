@@ -15,7 +15,7 @@ event by event with execution times drawn between ``bcet`` and ``wcet``, so you 
 """
 import heapq
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -26,8 +26,8 @@ class Task:
     period: float
     wcet: float
     priority: int = 1
-    deadline: float = None
-    bcet: float = None               # best-case execution time (default 0.6 x wcet)
+    deadline: float | None = None
+    bcet: float | None = None               # best-case execution time (default 0.6 x wcet)
     offset: float = 0.0
     blocking: float = 0.0            # longest time a lower-priority task can hold something this task needs
     release_jitter: float = 0.0

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-_JOB = {}
+_JOB: dict = {}
 
 
 def _parse_spec(spec):
@@ -79,7 +79,7 @@ class MonteCarlo:
     values: np.ndarray
     nominal: float
     samples: list = field(default_factory=list)
-    limits: tuple = None
+    limits: tuple | None = None
 
     @property
     def yield_fraction(self):

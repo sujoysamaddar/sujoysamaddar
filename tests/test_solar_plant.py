@@ -148,7 +148,7 @@ def test_loss_tree_is_consistent(wx):
 
 
 def test_design_choices_move_the_yield_the_right_way(wx):
-    y = lambda **kw: plant(**kw).run(wx).annual_kwh                                                 # noqa: E731
+    y = lambda **kw: plant(**kw).run(wx).annual_kwh
     base = y(gcr=0.45)
     assert y() > base                                                                                   # row shading costs energy
     assert y(gcr=0.7) < y(gcr=0.45) < y(gcr=0.3)

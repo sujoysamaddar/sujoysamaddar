@@ -12,7 +12,7 @@ Energy per segment is the steady-speed consumption of the vehicle model (:meth:`
 destination) with a ``margin``, never above ``soc_charge_max``; charging follows the pack's own charge curve and the charger's power (:class:`openpe.ev.battery.BatteryPack`, with the
 C-rate, voltage and taper limits), so a 350 kW charger does not charge a 150 kW car faster.  If a leg cannot be covered even from a full charge the plan raises ``ValueError``.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass

@@ -17,6 +17,12 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Power systems: N-1 contingency, PV-curve voltage stability, unbalanced load flow, optimal power flow with LMPs.
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
+### Quality and gaps closed
+* Tooling: ruff and mypy configuration (both clean), coverage gate (93 %, floor 80 %), lint / type / package-metadata CI job, pre-commit, editorconfig, `py.typed`, PR and issue templates, dependabot.
+* Noise analysis now includes BJT shot noise, MOSFET channel thermal noise and 1/f flicker noise (`kf`, `af`).
+* Depot charging: `optimal` policy (receding-horizon LP, scipy HiGHS) that minimises energy cost and peak charge.
+* Ageing: resistance growth, power fade and lithium plating.
+
 ### Electric vehicles
 * `openpe.ev` vehicle side: drive cycles, traction-motor torque / efficiency maps, powertrain energy and range with regeneration, BMS (EKF state of charge, balancing, derating), ageing, on-board charger and EVSE signalling, trip planner, `openpe vehicle`; closed-loop driver model, wind / altitude, pack cooling and Monte-Carlo range studies (`vehiclesim`); depot / fleet charging simulation with valley-filling and vehicle-to-grid (`fleet`); cell-level pack simulation (`packsim`).
 

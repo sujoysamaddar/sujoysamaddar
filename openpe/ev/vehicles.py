@@ -47,7 +47,7 @@ class Vehicle:
     soc_target: float
     fast: bool                 # wants a DC fast charger (short stay) rather than an AC post
     patience_min: float
-    pack: BatteryPack = field(default=None, repr=False)
+    pack: BatteryPack | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if self.pack is None:

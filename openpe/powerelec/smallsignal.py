@@ -237,7 +237,7 @@ def averaged_model(topology, vin, vout, L, C, R, rl=0.0, rc=0.0, **parts):
         Cy = d * C1 + (1 - d) * C2
         return A, B, Cy, X
 
-    f = lambda d: (lambda A, B, Cy, X: float(Cy @ X))(*solve(d)) - vout      # noqa: E731
+    f = lambda d: (lambda A, B, Cy, X: float(Cy @ X))(*solve(d)) - vout
     grid = np.linspace(1e-3, 1 - 1e-3, 500)                           # the voltage-against-duty curve of a lossy boost has a peak: take the first crossing
     vals = [f(d) for d in grid]
     cross = [k for k in range(len(grid) - 1) if vals[k] * vals[k + 1] <= 0]
@@ -504,11 +504,11 @@ class Compensator:
     kind: str                  # "pi", "type2", "type3" or "type3c" (integrator, complex zeros on the output filter's resonance, two poles)
     tf: TF
     gain: float
-    wz: float = None           # zero (rad/s)
-    wp: float = None           # pole (rad/s)
-    kp: float = None           # PI form (kind "pi")
-    ki: float = None
-    k_factor: float = None
+    wz: float | None = None           # zero (rad/s)
+    wp: float | None = None           # pole (rad/s)
+    kp: float | None = None           # PI form (kind "pi")
+    ki: float | None = None
+    k_factor: float | None = None
 
     def to_text(self):
         if self.kind == "type3c":

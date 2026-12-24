@@ -47,10 +47,10 @@ class Targets:
 
 @dataclass
 class Site:
-    import_limit_kw: float = None       # contracted / available grid import (None: sized freely)
+    import_limit_kw: float | None = None       # contracted / available grid import (None: sized freely)
     max_outlets: int = 40
     max_clusters: int = 4
-    budget: float = None                # capital budget (currency units)
+    budget: float | None = None                # capital budget (currency units)
     pv_kwp: float = 0.0
     allow_storage: bool = True
     max_ess_kwh: float = 2000.0
@@ -61,7 +61,7 @@ class Brief:
     name: str = "EV charging station"
     vehicles_per_day: float = 150.0
     dc_share: float = 0.5               # share of vehicles that want a fast charger
-    mix: dict = None
+    mix: dict | None = None
     shape: str = "commuter"
     park_hours: float = 4.0
     targets: Targets = field(default_factory=Targets)
@@ -70,9 +70,9 @@ class Brief:
     tariff: Tariff = field(default_factory=Tariff)
     policy: str = "urgency"
     ess_mode: str = "peak_shave"
-    dc_type: str = None                 # None: chosen from the vehicles and the dwell
-    ac_type: str = None
-    clusters: int = None
+    dc_type: str | None = None                 # None: chosen from the vehicles and the dwell
+    ac_type: str | None = None
+    clusters: int | None = None
     fast_target: float = 0.80           # state of charge wanted when leaving
     park_target: float = 0.95
     seeds: tuple = (1, 2, 3)
@@ -91,7 +91,7 @@ class Spec:
     ess_kw: float = 0.0
     pv_kwp: float = 0.0
     tx_diversity: float = 0.65          # transformer sized for this fraction of the installed charger power
-    vehicles_per_day: float = None
+    vehicles_per_day: float | None = None
 
 
 # ------------------------------------------------------------------------------------ queueing
@@ -497,7 +497,7 @@ class Plan:
                                 ("payback", "payback (years)", "{:.1f}"), ("capex", f"total capital cost ({cur})", "{:,.0f}"),
                                 ("lcoc", f"levelised cost of charging ({cur}/kWh)", "{:.3f}")):
             a, b = s["staged"][key], s["upfront"][key]
-            f = lambda v: "n/a" if v is None else fmt.format(100 * v if key == "irr" else v)      # noqa: E731
+            f = lambda v: "n/a" if v is None else fmt.format(100 * v if key == "irr" else v)
             rows.append(f"{label:<28}{f(a):>14}{f(b):>14}")
         rows += ["", s["recommendation"]]
         return "\n".join(rows)

@@ -4,7 +4,6 @@ import importlib
 import os
 import pkgutil
 
-import pytest
 
 import openpe
 from openpe import _compat
@@ -114,7 +113,7 @@ def test_every_module_imports_cleanly():
             continue
         try:
             importlib.import_module(info.name)
-        except Exception as exc:                            # noqa: BLE001
+        except Exception as exc:
             failed.append(f"{info.name}: {type(exc).__name__}: {exc}")
     assert not failed, "\n".join(failed)
 

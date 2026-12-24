@@ -38,7 +38,7 @@ class ValueChange:
         return {"t": self.t, "target": self.target, "attr": self.attr, "value": self.value}
 
 
-_REGISTERED = []          # (class, attribute): defaults contributed by domain packages (photonics, ...)
+_REGISTERED: list = []          # (class, attribute): defaults contributed by domain packages (photonics, ...)
 
 
 def register_default_attr(cls, attr):

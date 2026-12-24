@@ -28,7 +28,7 @@ from .system import PowerSystemError
 class Fault:
     bus: str
     t_on: float = 0.1
-    t_clear: float = None                 # s; None = never cleared
+    t_clear: float | None = None                 # s; None = never cleared
     zf: complex = 1e-6j                   # fault impedance (pu on the system base)
     trip: tuple = ()                      # branch names opened when the fault is cleared
 

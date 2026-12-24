@@ -286,3 +286,43 @@ def test_monte_carlo_and_station_bridge():
     with pytest.raises(ValueError):
         vs.vehicle_for_station(car, trip_km=900.0)
     assert hasattr(ev, "vehiclesim")
+
+
+# ------------------------------------------------------------------------------------------ depot / fleet and cell-level pack
+def _vans(n=12):
+    from openpe.ev import fleet
+    car = powertrain.EV.preset("van")
+    return [fleet.FleetVehicle(f"van{i}", car, 120 + 8 * i, 6.0 + 0.25 * i, 17.0) for i in range(n)]
+
+
+def test_depot_policies_cost_peak_and_readiness():
+    from openpe.ev import fleet
+    d = fleet.Depot(_vans(), chargers=12, charger_kw=11.0, site_limit_kw=80.0)
+    res = d.compare(3)
+    a, v, g = res["asap"], res["valley"], res["v2g"]
+    assert not a.not_ready and not v.not_ready and not g.not_ready
+    assert v.cost < 0.7 * a.cost                                              # cheap hours
+    assert g.v2g_kwh > 20 and g.cost < v.cost and g.throughput_kwh > v.throughput_kwh      # exporting at the peak pays and wears the packs
+    assert a.peak_kw <= 80.0 + 1e-6 and (a.load_kw >= -1e-9).all() and (g.load_kw.min() < 0)
+    assert v.load_kw[int(18 * 12):int(20 * 12)].max() < 1.0                      # nothing is drawn during the evening peak (valley policy)
+    assert "policy valley" in v.to_text()
+    tight = fleet.Depot(_vans(), chargers=2, charger_kw=3.7, site_limit_kw=7.0).simulate(3, "asap")
+    assert tight.not_ready and tight.peak_kw <= 7.0 + 1e-6                       # too little charging for the routes
+    with pytest.raises(ValueError):
+        d.simulate(1, "random")
+    t = fleet.Tariff()
+    assert t.price(18) == t.peak and t.price(3) == t.offpeak and t.price(10) == t.midpeak
+
+
+def test_pack_spread_costs_capacity_and_balancing_recovers_it():
+    from openpe.ev import packsim
+    ideal = packsim.PackSim(cap_sd=0.0, r_sd=0.0, soc_sd=0.0, soc0=0.5)
+    assert ideal.usable_fraction() == pytest.approx(1.0, abs=0.03)
+    spread = packsim.PackSim(cap_sd=0.03, r_sd=0.1, soc_sd=0.03, soc0=0.5, seed=2)
+    f = spread.usable_fraction()
+    assert f < ideal.usable_fraction() - 0.05
+    first = spread.cycle(-30.0)
+    assert 0 <= first["cell"] < spread.n and first["ah"] > 0
+    p = packsim.PackSim(soc_sd=0.05, cap_sd=0.0, soc0=0.9, seed=4)
+    before, bled = p.spread_mv(), p.rest_and_balance(hours=12.0, threshold_v=0.002)
+    assert bled > 0 and p.spread_mv() < before

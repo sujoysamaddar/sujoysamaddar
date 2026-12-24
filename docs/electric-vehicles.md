@@ -11,6 +11,8 @@ Two sides, one package (`openpe.ev`): the **charging station** (chargers, smart-
 | Ageing | `aging` | Calendar and cycling capacity fade (temperature, depth of discharge, SOC), years to 80 %, range after ageing |
 | On-board charger | `obc` | Single- or three-phase PFC + isolated DC-DC sizing with an efficiency estimate; EVSE pilot-duty current and state signalling |
 | Closed-loop simulation | `vehiclesim` | Driver model (PI speed follower with motor, battery and comfort acceleration limits), wind, altitude, coolant-loop thermal management, Monte-Carlo range spread (P10/P50/P90), bridge to the station simulator |
+| Depot / fleet | `fleet` | Scheduled routes, chargers under a site power limit, time-of-use tariff and demand charge; as-soon-as-possible, valley-filling and vehicle-to-grid policies with cost, peak, readiness and battery throughput |
+| Cell-level pack | `packsim` | String of cells with capacity, resistance and SOC spread: usable capacity set by the weakest cell, passive balancing |
 | Trip planner | `trip` | Route energy per leg, charging stops chosen along the route, charge times from the pack's own taper (a 350 kW charger does not speed up a 150 kW car) |
 
 ```python

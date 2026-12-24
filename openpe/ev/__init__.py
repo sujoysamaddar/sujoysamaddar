@@ -9,7 +9,7 @@ stationary storage, and the power distribution module analysed with the standard
 Circuit-level charger design (the power stage, control loops and the battery's SOC) uses the same simulator as
 every other circuit: see ``circuits/ev_dc_fast_charger.net`` and the ``Y`` battery element.
 """
-from . import aging, bms, drivecycle, motormap, obc, powertrain, trip, vehiclesim
+from . import aging, bms, drivecycle, fleet, motormap, obc, packsim, powertrain, trip, vehiclesim
 from .battery import BatteryPack
 from .components import BREAKERS, CABLES, CHARGERS, TRANSFORMERS, ChargerType, TransformerSpec, cable_by_area, select_breaker, select_busbar, select_feeder, select_transformer
 from .costs import CostModel, irr, lcoc, npv, payback_years

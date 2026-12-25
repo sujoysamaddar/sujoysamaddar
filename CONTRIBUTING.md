@@ -5,7 +5,7 @@
 ```bash
 git clone https://github.com/sujoysamaddar/sujoysamaddar && cd sujoysamaddar
 pip install -e ".[dev]"
-pytest -q                               # about 5-6 minutes; add -x to stop at the first failure
+pytest -q -n auto                       # parallel, about 2 minutes on 4 cores (about 6 minutes serial: drop -n); add -x to stop at the first failure
 python -m openpe validate               # closed-form checks
 sudo apt install ngspice && python -m openpe validate --ngspice    # cross-simulator checks (optional)
 ```

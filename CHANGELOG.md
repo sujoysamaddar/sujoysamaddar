@@ -21,7 +21,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Design for test (fault simulation, ATPG, compaction, scan), clock-tree estimation, IR drop and electromigration, NBTI/HCI ageing, annealing placement with timing feedback, voltage scaling; `openpe vlsi atpg|place|age`.
 
 ### Quality and gaps closed
-* Tooling: ruff and mypy configuration (both clean), coverage gate (93 %, floor 80 %), lint / type / package-metadata CI job, pre-commit, editorconfig, `py.typed`, PR and issue templates, dependabot.
+* Tooling: parallel test runs (pytest-xdist, 6 min to under 2), CI concurrency cancel and pip cache; ruff and mypy configuration (both clean), coverage gate (93 %, floor 80 %), lint / type / package-metadata CI job, pre-commit, editorconfig, `py.typed`, PR and issue templates, dependabot.
 * Noise analysis now includes BJT shot noise, MOSFET channel thermal noise and 1/f flicker noise (`kf`, `af`).
 * Depot charging: `optimal` policy (receding-horizon LP, scipy HiGHS) that minimises energy cost and peak charge.
 * Ageing: resistance growth, power fade and lithium plating.

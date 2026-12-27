@@ -679,3 +679,49 @@ def test_poles_and_zeros_reject_a_transmission_line():
     with pytest.raises(ValueError, match="not rational"):
         c.pz("c", "V1")
     assert abs(c.op()["V(c)"] - 0.5) < 1e-3                              # the operating point and the transient are unaffected
+
+
+# ------------------------------------------------------------------------------------------ netlist diagnostics
+def test_check_names_the_cause_of_a_singular_matrix():
+    cases = {
+        "V1 a 0 5\nV2 a 0 3\nR1 a 0 1k\n": ("vloop", {"V1", "V2"}),
+        "V1 a b 1\nV2 b c 1\nV3 c a 1\nR1 a 0 1\n": ("vloop", {"V1", "V2", "V3"}),
+        "V1 a 0 1\nL1 a b 1m\nL2 b 0 1m\n": ("vloop", {"L1", "L2", "V1"}),
+        "V1 a 0 1\nC1 a b 1u\nC2 b 0 1u\n": ("floating", {"b"}),
+        "I1 0 a 1m\nC1 a 0 1u\n": ("isource-cut", {"a"}),
+    }
+    for body, (kind, items) in cases.items():
+        issues = parse("* x\n" + body + ".end\n").circuit.check()
+        assert [i.kind for i in issues] == [kind] and items <= set(issues[0].items) | set(issues[0].message.replace(",", " ").split())
+    good = parse("* g\nV1 a 0 1\nE1 o 0 a 0 10\nRL o 0 1k\nQ1 c b 0 NPN\nRC c a 1k\nRB a b 100k\n.end\n")
+    assert good.circuit.check() == []
+    with pytest.raises(RuntimeError, match=r"Found: \[vloop\] loop of voltage-defined branches: V1 , V2"):
+        parse("* x\nV1 a 0 5\nV2 a 0 3\nR1 a 0 1k\n.op\n.end\n").op()                              # the solver's own error now names the elements
+    ng = pe.Circuit()
+    ng.add(pe.Resistor("R1", "a", "b", 1.0))
+    assert [i.kind for i in ng.check()] == ["no-ground"]
+    sh = pe.Circuit()
+    sh.add(pe.VoltageSource("V1", "a", "a", 1.0), pe.Resistor("R", "a", "0", 1.0))
+    assert "short-circuited" in sh.check()[0].message
+
+
+def test_bundled_circuits_have_no_false_alarms_and_check_cli(tmp_path, capsys):
+    import glob
+    import os
+
+    from openpe.cli import main
+    from openpe.formats.netlist import load
+    root = os.path.join(os.path.dirname(__file__), "..", "circuits")
+    nets = sorted(glob.glob(os.path.join(root, "*.net")))
+    assert len(nets) > 20
+    assert [os.path.basename(n) for n in nets if load(n).circuit.check()] == []
+    ok = tmp_path / "ok.net"
+    ok.write_text("* ok\nV1 a 0 1\nR1 a 0 1k\n.tran 1u 10u\n.measure max V(a)\n.end\n")
+    assert main(["check", str(ok)]) == 0 and "no problems found" in capsys.readouterr().out
+    bad = tmp_path / "bad.net"
+    bad.write_text("* bad\nV1 a 0 1\nV2 a 0 2\nR1 a b 1k\nR2 b 0 1k\n.tran 1u 10u\n.measure max V(zz)\n.measure min I(RX)\n.stop V(out) > 3\n.end\n")
+    assert main(["check", str(bad)]) == 1
+    out = capsys.readouterr().out
+    assert "[vloop]" in out and "[unknown-node] .measure refers to node 'zz'" in out and "[unknown-element] .measure refers to element 'RX'" in out
+    assert "[unknown-node] .stop refers to node 'out'" in out and "4 problem(s)" in out
+    assert main(["check", str(tmp_path / "missing.net")]) == 2

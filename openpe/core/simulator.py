@@ -243,6 +243,13 @@ class Simulator:
             msg += (". In DC analysis inductors are short circuits and capacitors open circuits: "
                     "check for a voltage source shorted by an inductor or transformer winding, or a "
                     "node connected only through capacitors")
+        try:
+            from .diagnose import diagnose
+            found = diagnose(ctx._sim.elements)
+        except Exception:                                  # the explanation must never hide the original error
+            found = []
+        if found:
+            msg += ". Found: " + "; ".join(str(i) for i in found)
         return msg
 
     def _newton(self, A_lin, rhs_lin, ctx):

@@ -181,6 +181,40 @@ class Netlist:
         a = next(a for a in self.analyses if a[0] == "ac")
         return self.circuit.ac(a[1], **self.sim_opts)
 
+    def check(self):
+        """Structural circuit checks (:mod:`openpe.core.diagnose`) plus the signals that '.measure', '.plot', '.stop', '.four' and '.tf' name: returns a list of ``Issue``."""
+        from ..core.diagnose import Issue
+        from ..core.simulator import Simulator
+        issues = list(self.circuit.check())
+        if any(i.kind == "no-ground" for i in issues):
+            return issues
+        sim = Simulator(self.circuit, 1e-6, 0.0)
+        nodes = set(sim.node_index) | set(el.GROUND_NAMES)
+        names = {e.name for e in sim.elements} | {e.name for e in self.circuit.elements}
+        used = []
+        for m in self.measures:
+            used += [(".measure", t) for t in m[1:]]
+        for grp in self.plots:
+            used += [(".plot", t) for t in ([grp] if isinstance(grp, str) else grp)]
+        used += [(".stop", t) for spec in self.tran.get("stop_when", []) for t in spec.replace(">", " ").replace("<", " ").split()]
+        used += [(".four", s) for _, s, _ in self.tran.get("_four", [])]
+        for a in self.analyses:
+            if a[0] in ("tf", "pz", "sens"):
+                used.append((f".{a[0]}", f"V({a[1]})"))
+        seen = set()
+        for where, tok in used:
+            mt = re.fullmatch(r"V\(([^,()]+)(?:,([^,()]+))?\)", tok)
+            if mt:
+                for n in (g for g in mt.groups() if g):
+                    if n not in nodes and (where, n) not in seen:
+                        seen.add((where, n))
+                        issues.append(Issue("unknown-node", f"{where} refers to node {n!r}, which is not in the circuit", (n,)))
+            mi = re.fullmatch(r"I\(([^()]+)\)", tok)
+            if mi and mi.group(1) not in names and (where, mi.group(1)) not in seen:
+                seen.add((where, mi.group(1)))
+                issues.append(Issue("unknown-element", f"{where} refers to element {mi.group(1)!r}, which is not in the circuit", (mi.group(1),)))
+        return issues
+
     def _metric(self, words):
         from ..analysis.measures import measure
         w = self.window

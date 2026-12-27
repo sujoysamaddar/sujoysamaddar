@@ -272,6 +272,17 @@ class Circuit:
         from .simulator import Simulator
         return linear.network_params(Simulator(self, 1e-6, 0.0, **kw), ports, freqs, z0)
 
+    def check(self):
+        """Structural checks that explain a singular matrix: floating nodes, loops of voltage sources, current-source cut-sets.  Returns a list of :class:`~openpe.core.diagnose.Issue`."""
+        from .diagnose import Issue, diagnose
+        from .simulator import Simulator
+        try:
+            return diagnose(Simulator(self, 1e-6, 0.0).elements)
+        except ValueError as exc:
+            if "ground" in str(exc):
+                return [Issue("no-ground", "no element is connected to ground (node 0): the circuit has no reference")]
+            raise
+
     def sens(self, out, **kw):
         """DC sensitivity (.sens) of V(out) to every resistor and independent source."""
         from . import linear

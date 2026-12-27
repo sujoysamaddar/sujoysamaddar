@@ -593,6 +593,27 @@ class Simulator:
                 "element_nodes": {e.name: e.nodes for e in self.elements}, "stats": dict(self.stats)}
         return Results(np.asarray(values, float), data, meta)
 
+    def dc_sweep2(self, source1, values1, source2, values2):
+        """Nested DC sweep: ``source1`` is the outer variable, ``source2`` the inner one. Returns :class:`Sweep2D`."""
+        from .results import Sweep2D
+        rows = []
+        for v1 in values1:
+            r = self.dc_sweep2_inner(source1, v1, source2, values2)
+            rows.append(r)
+        names = list(rows[0].names)
+        data = {n: np.array([r[n] for r in rows]) for n in names}
+        return Sweep2D(source1, np.asarray(values1, float), source2, np.asarray(values2, float), data)
+
+    def dc_sweep2_inner(self, source1, value1, source2, values2):
+        from .waveforms import DC
+        src = next((e for e in self.elements if e.name == source1), None)
+        if src is None or not hasattr(src, "wave"):
+            raise ValueError(f"{source1!r} is not an independent source")
+        src.wave = DC(value1)
+        if getattr(src, "dc", None) is not None:
+            src.dc = float(value1)
+        return self.dc_sweep(source2, values2)
+
     def ac_analysis(self, freqs, source=None):
         """Small-signal AC analysis (.ac) about the DC operating point.
 

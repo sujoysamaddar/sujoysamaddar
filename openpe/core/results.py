@@ -341,3 +341,22 @@ def _time_scale(t):
     if span < 2:
         return t * 1e3, "ms"
     return t, "s"
+
+
+class Sweep2D:
+    """Result of a nested DC sweep: ``data[name]`` is an array of shape (len(x), len(y)), x the outer source's values, y the inner's."""
+
+    def __init__(self, xname, x, yname, y, data):
+        self.xname, self.x, self.yname, self.y, self.data = xname, x, yname, y, data
+
+    @property
+    def names(self):
+        return list(self.data)
+
+    def __getitem__(self, name):
+        key = name if name in self.data else f"V({name})"
+        return self.data[key]
+
+    def curve(self, name, x_value):
+        """The inner-sweep curve of a signal at the outer value nearest to ``x_value``."""
+        return self[name][int(np.argmin(np.abs(self.x - x_value)))]

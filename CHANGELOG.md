@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Diode charge storage: transit time `TT` (reverse recovery, diffusion capacitance) and voltage-dependent depletion capacitance `CJO / VJ / M / FC`, in transient and AC. Diode `CJO` is now voltage dependent (it was a fixed capacitance).
 * `.step` sweeps from the command line: a measure table per step value, CSV, overlay plot and parallel runs (`--workers`, `run_steps(workers=)`, `step_table`).
 * `.options` (reltol, abstol, vntol, gmin, itl4, method, temp, tnom) now take effect in every analysis instead of being ignored.
 * Circuit temperature: `.temp` / `set_temperature` with resistor tempcos, diode and BJT saturation current and thermal voltage, MOSFET mobility and threshold; `.step` over temperature.

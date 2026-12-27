@@ -488,3 +488,45 @@ def test_two_step_lines_make_a_cartesian_product():
     assert rows[0][1] < rows[1][1] or rows[0][1] > rows[1][1]
     no_measure = parse("* n\n.param RV=1k\nV1 in 0 5\nR1 in out {RV}\nC1 out 0 1u\n.step param RV list 1k 2k\n.tran 10u 1m\n.end\n").step_table()
     assert no_measure[0] == ["RV"]
+
+
+# ------------------------------------------------------------------------------------------ diode charge storage
+_RR = ("* reverse recovery\nV1 in 0 PULSE(10 -10 20u 5n 5n 40u 100u)\nR1 in d 100\nD1 d 0 DM\n.model DM D(IS=1e-14 N=1 TT={tt})\n.tran 2n 30u\n.end\n")
+
+
+def test_diode_reverse_recovery_storage_time():
+    from openpe.analysis.measures import measure
+
+    def storage(tt):
+        r = parse(_RR.format(tt=tt)).run()
+        return measure(r, "cross V(d) 0 fall") - 20.0025e-6, r
+    t0, r0 = storage("0")
+    t1, r1 = storage("200n")
+    t2, _ = storage("50n")
+    i_f, i_r = (10 - 0.65) / 100, (10 + 0.65) / 100
+    assert t0 < 5e-9 and r0["I(D1)"].min() > -1e-6                                                   # no stored charge: the current stops at once
+    assert t1 == pytest.approx(200e-9 * math.log(1 + i_f / i_r), rel=0.12)                           # ts = tt ln(1 + If / Ir)
+    assert t1 > 3.5 * t2 > 0 and r1["I(D1)"].min() == pytest.approx(-i_r, rel=0.1)                   # the reverse current flows until the charge is gone
+    assert r1["I(D1)"][0] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_depletion_capacitance_charge_and_small_signal():
+    d = dv.PNDiode("D1", "a", "0", cjo=2e-12, vj=0.7, m=0.5, fc=0.5)
+    for v in (-10.0, -1.0, 0.0, 0.3, 0.349, 0.351, 0.6):                                            # capacitance is the derivative of the charge, continuous at fc * vj
+        h = 1e-6
+        assert (d._depletion(v + h)[0] - d._depletion(v - h)[0]) / (2 * h) == pytest.approx(d._depletion(v)[1], rel=1e-4)
+    assert d._depletion(0.0)[1] == pytest.approx(2e-12) and d._depletion(-10.0)[1] < 0.3 * 2e-12 and d._depletion(0.349)[1] == pytest.approx(d._depletion(0.351)[1], rel=0.02)
+    c = pe.Circuit()                                                                                  # reverse-biased varactor: cutoff of an RC with the bias-dependent C
+    c.add(pe.VoltageSource("VS", "s", "0", -4.0, ac=1.0), pe.Resistor("RS", "s", "d", 1e3))               # -4 V of reverse bias through the source resistor
+    c.add(dv.PNDiode("D1", "d", "0", cjo=2e-12, vj=0.7, m=0.5))
+    a = c.ac(np.logspace(5, 9, 80), source="VS")
+    f3 = a.bandwidth("V(d)")
+    expect_c = 2e-12 / math.sqrt(1 + 4.0 / 0.7)
+    assert f3 == pytest.approx(1 / (2 * math.pi * 1e3 * expect_c), rel=0.15)
+    td = pe.Circuit()                                                                                 # diffusion capacitance tt * g adds to the small-signal admittance
+    td.add(pe.VoltageSource("VS", "s", "0", 0.7, ac=1.0), dv.PNDiode("D1", "s", "0", tt=1e-9))
+    y = td.ac([1e6], source="VS")["I(VS)"][0]
+    assert abs(y.imag) == pytest.approx(2 * math.pi * 1e6 * 1e-9 * abs(y.real), rel=0.01)
+    nl = parse("* m\nV1 a 0 1\nR1 a d 1k\nD1 d 0 DM\n.model DM D(IS=1e-14 TT=5n CJO=3p VJ=0.8 M=0.4 FC=0.6)\n.op\n.end\n")
+    dd = nl.circuit.elements[-1]
+    assert (dd.tt, dd.cjo, dd.vj, dd.m, dd.fc) == (5e-9, 3e-12, 0.8, 0.4, 0.6)

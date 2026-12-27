@@ -233,6 +233,18 @@ voltage injection and a shunt current injection and combines them with Middlebro
 (a single voltage injection is not: the test suite shows it off by 15 % at low frequency and compares the two-injection result with Bode's return ratio to 1e-6). Use `reverse=True` if the source is written the other way round.
 T is positive at low frequency for negative feedback; the phase margin is 180 degrees plus the phase of T at the first unity-gain crossing.
 
+### Diode charge storage: reverse recovery and varactors
+
+A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT` (transit time), `CJO`, `VJ`, `M` and `FC`:
+
+```
+.model DM D(IS=1e-14 N=1 TT=200n CJO=3p VJ=0.8 M=0.4 FC=0.5)
+```
+
+`TT` stores a diffusion charge `tt * Id` that must be removed before the diode blocks, which gives the storage time `ts = tt ln(1 + If / Ir)` and the reverse-recovery current spike of real rectifiers
+(the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
+model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
+
 ### Parameter sweeps (`.step`) from the command line
 
 ```

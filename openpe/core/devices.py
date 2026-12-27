@@ -56,11 +56,18 @@ class PNDiode(Element):
     resistance rs, junction capacitance cj and reverse breakdown bv (Zener).
 
     anode a, cathode k.  Probes: I(D), Vd(D).
+
+    Charge storage (what makes a real diode recover slowly when it is switched off): ``tt`` is the transit time, the diffusion charge is ``tt * Id`` and
+    its change is a current; ``cjo`` with ``vj``, ``m`` and ``fc`` is the SPICE voltage-dependent depletion capacitance ``cjo / (1 - v/vj)^m`` (linearised above
+    ``fc * vj``), integrated as a charge.  Both use a backward-Euler companion model (also in trapezoidal runs).  ``cj`` remains a plain linear capacitance.
     """
     is_nonlinear = True
 
-    def __init__(self, name, a, k, is_=1e-14, n=1.0, rs=0.0, bv=None, ibv=1e-3, cj=0.0, temp=27.0):
+    def __init__(self, name, a, k, is_=1e-14, n=1.0, rs=0.0, bv=None, ibv=1e-3, cj=0.0, temp=27.0, tt=0.0, cjo=0.0, vj=0.7, m=0.5, fc=0.5):
         super().__init__(name, a, k)
+        self.tt, self.cjo, self.vj, self.m, self.fc = float(tt), float(cjo), float(vj), float(m), float(fc)
+        self._q_prev = 0.0
+        self._i_cap = 0.0
         self.is_, self.n, self.rs, self.cj = float(is_), float(n), float(rs), float(cj)
         self.bv = None if bv is None else float(bv)
         self.ibv = float(ibv)
@@ -96,6 +103,25 @@ class PNDiode(Element):
             g += self.ibv / self.vt * ez
         return i, g
 
+    def _depletion(self, v):
+        """(charge, capacitance) of the depletion capacitance at junction voltage v."""
+        c0, vj, m, fc = self.cjo, self.vj, self.m, self.fc
+        if v < fc * vj:
+            u = 1.0 - v / vj
+            return c0 * vj / (1.0 - m) * (1.0 - u ** (1.0 - m)), c0 * u ** -m
+        f1 = vj / (1.0 - m) * (1.0 - (1.0 - fc) ** (1.0 - m))
+        f2 = (1.0 - fc) ** (1.0 + m)
+        f3 = 1.0 - fc * (1.0 + m)
+        q = c0 * (f1 + (f3 * (v - fc * vj) + m / (2.0 * vj) * (v * v - (fc * vj) ** 2)) / f2)
+        return q, c0 / f2 * (f3 + m * v / vj)
+
+    def _charge(self, v, i):
+        """(stored charge, d charge / d v) of the diode at junction voltage v and current i: diffusion plus depletion."""
+        q, c = 0.0, 0.0
+        if self.cjo:
+            q, c = self._depletion(v)
+        return q + self.tt * i, c
+
     def stamp_nl(self, A, rhs, x, ctx):
         vd, lim = pnjlim(self.voltage(x), self.vd_it, self.vt, self.vcrit)
         if self.bv is not None and not lim:
@@ -104,20 +130,38 @@ class PNDiode(Element):
                 vd = -vz - self.bv
         self.vd_it, self.limited = vd, lim
         i, g = self.iv(vd)
+        if (self.tt or self.cjo) and ctx.method != "dc" and ctx.dt > 0:
+            q, dq = self._charge(vd, i)
+            i += (q - self._q_prev) / ctx.dt
+            g += (self.tt * g + dq) / ctx.dt
         a, k = self.idx
         stamp_g(A, a, k, g)
         stamp_i(rhs, a, k, i - g * vd)
 
+    def stamp_ac(self, Y, rhs, w, ctx):
+        """Small-signal conductance at the operating point plus the capacitance of the stored charge, ``tt g + C_depletion(v)``."""
+        super().stamp_ac(Y, rhs, w, ctx)
+        if self.tt or self.cjo:
+            vd = self.voltage(ctx.x)
+            g = self.iv(vd)[1]
+            c = self.tt * g + (self._depletion(vd)[1] if self.cjo else 0.0)
+            a, k = self.idx
+            stamp_g(Y, a, k, 1j * w * c)
+
     def update(self, x, ctx):
         self._vd = self.voltage(x)
         self._i = self.iv(self._vd)[0]
+        if self.tt or self.cjo:
+            q = self._charge(self._vd, self._i)[0]
+            self._i_cap = (q - self._q_prev) / ctx.dt if ctx.method != "dc" and ctx.dt > 0 else 0.0     # displacement current of the stored charge
+            self._q_prev = q
         self.vd_it = self._vd
 
     def current(self, x):
-        return self._i
+        return self._i + self._i_cap
 
     def probes(self, x):
-        return {f"I({self.name})": self._i, f"Vd({self.name})": self._vd}
+        return {f"I({self.name})": self._i + self._i_cap, f"Vd({self.name})": self._vd}
 
 
 def Zener(name, a, k, bv, ibv=1e-3, **kw):

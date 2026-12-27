@@ -765,3 +765,45 @@ def test_electrothermal_runaway_and_errors():
         electrothermal(_et_circuit(), {"X9": {"rth": 1.0}}, 1e-6, 1e-4)
     with pytest.raises(ValueError):
         electrothermal(_et_circuit(), {"RL": {"rth": 1.0}}, 1e-6, 1e-4)
+
+
+# ------------------------------------------------------------------------------------------ real inductor and capacitor
+def test_real_inductor_self_resonance_and_losses():
+    f = np.logspace(4, 9, 600)
+    c = pe.Circuit()
+    c.add(dv.RealInductor("L1", "a", "0", 10e-6, dcr=0.05, cp=5e-12, rp=20e3))
+    z = c.zin("a", f)
+    peak = [r for r in z.resonances() if r[2] == "parallel"]
+    srf = 1 / (2 * math.pi * math.sqrt(10e-6 * 5e-12))
+    assert len(peak) == 1 and peak[0][0] == pytest.approx(srf, rel=0.03) and peak[0][1] == pytest.approx(20e3, rel=0.15)        # the parallel loss resistance caps the peak
+    assert z.mag[0] == pytest.approx(abs(complex(0.05, 2 * math.pi * f[0] * 10e-6)), rel=0.02)                                   # series DCR plus L at low frequency
+    assert z.phase_deg[-1] < -60                                                                                                   # above the SRF the part is a capacitor
+    dc = pe.Circuit()
+    dc.add(pe.VoltageSource("V1", "in", "0", 1.0), pe.Resistor("R1", "in", "a", 0.95), dv.RealInductor("L1", "a", "0", 1e-3, dcr=0.05))
+    assert dc.op()["V(a)"] == pytest.approx(0.05, rel=1e-6)                                                                        # a DC inductor is its winding resistance
+    with pytest.raises(ValueError):
+        dv.RealInductor("L1", "a", "0", -1.0)
+
+
+def test_real_capacitor_esr_esl_and_leakage():
+    f = np.logspace(4, 9, 600)
+    c = pe.Circuit()
+    c.add(dv.RealCapacitor("C1", "a", "0", 100e-6, esr=0.02, esl=10e-9, rleak=1e6))
+    z = c.zin("a", f)
+    series = [r for r in z.resonances() if r[2] == "series"]
+    assert len(series) == 1 and series[0][0] == pytest.approx(1 / (2 * math.pi * math.sqrt(10e-9 * 100e-6)), rel=0.03) and series[0][1] == pytest.approx(0.02, rel=0.1)
+    assert z.phase_deg[-1] > 60                                                                                                    # inductive above the resonance
+    leak = pe.Circuit()
+    leak.add(pe.VoltageSource("V1", "in", "0", 10.0), pe.Resistor("R1", "in", "a", 1e6), dv.RealCapacitor("C1", "a", "0", 1e-6, rleak=1e6))
+    assert leak.op()["V(a)"] == pytest.approx(5.0, rel=1e-3)                                                                        # leakage forms a divider at DC
+    ripple = pe.Circuit()                                                                                                           # a current step through an ESR makes an instant voltage step of I * ESR
+    from openpe.core.waveforms import Pulse
+    ripple.add(pe.CurrentSource("I1", "0", "a", Pulse(0.0, 2.0, 1e-6, 1e-9, 1e-9, 1.0, 2.0)), dv.RealCapacitor("C1", "a", "0", 1e-3, esr=0.05))
+    r = ripple.simulate(10e-9, 2e-6)
+    assert float(np.interp(1.02e-6, r.t, r["V(a)"])) == pytest.approx(2.0 * 0.05, rel=0.05)
+    nl = parse("* p\nV1 in 0 1\nL1 in a 10u dcr=20m cp=5p rp=10k\nC1 a 0 100u esr=10m esl=5n rleak=1meg\n.op\n.end\n")
+    li, ca = nl.circuit.elements[1], nl.circuit.elements[2]
+    assert isinstance(li, dv.RealInductor) and (li.dcr, li.cp, li.rp) == (0.02, 5e-12, 1e4) and isinstance(ca, dv.RealCapacitor) and (ca.esr, ca.esl, ca.rleak) == (0.01, 5e-9, 1e6)
+    assert nl.op()["V(a)"] == pytest.approx(1.0 * 1e6 / (1e6 + 0.02), rel=1e-3)
+    plain = parse("* p\nV1 in 0 1\nL1 in a 10u\nC1 a 0 100u\n.end\n")
+    assert type(plain.circuit.elements[1]).__name__ == "Inductor" and type(plain.circuit.elements[2]).__name__ == "Capacitor"

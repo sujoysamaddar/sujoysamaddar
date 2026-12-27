@@ -245,6 +245,17 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Real inductors and capacitors
+
+```
+L1 in sw 10u dcr=20m cp=5p rp=10k          # winding resistance, winding capacitance (self-resonance), parallel loss resistance
+C1 out 0 100u esr=10m esl=5n rleak=1meg   # equivalent series resistance and inductance, leakage
+```
+
+An `L` line with `dcr`, `cp` or `rp`, or a `C` line with `esr`, `esl` or `rleak`, becomes a macromodel of ordinary primitives (`RealInductor`, `RealCapacitor` in `openpe.core.devices`; plain `L` and `C`
+lines are unchanged). The inductor self-resonates at `1 / (2 pi sqrt(L cp))` with its peak impedance limited by `rp`; the capacitor has its series resonance at `1 / (2 pi sqrt(esl C))` with `|Z| = esr` there,
+which is what sets switching-ripple voltage and the high-frequency attenuation of a filter. The inductor or capacitor keeps the element's name, so `I(L1)` and `V` across `C1` are those of the ideal part rather than the terminals.
+
 ### Electro-thermal coupling
 
 ```python

@@ -48,6 +48,12 @@ class Circuit:
                 return b
         raise KeyError(signal)
 
+    def set_temperature(self, temp_c, tnom=27.0, **kw):
+        """Set the circuit temperature (degC): resistor tempcos, diode / BJT saturation current and thermal voltage, MOSFET mobility and threshold.  See :mod:`openpe.core.thermal`."""
+        from . import thermal
+        thermal.apply_temperature(self, temp_c, tnom, **kw)
+        return self
+
     def copy(self):
         import copy
         return copy.deepcopy(self)

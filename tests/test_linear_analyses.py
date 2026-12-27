@@ -386,3 +386,52 @@ def test_stop_conditions_end_the_run_at_the_trip_point(capsys, tmp_path):
     f.write_text("* trip\nV1 in 0 10\nR1 in out 1k\nC1 out 0 1u\n.tran 10u 20m\n.stop V(out) > 6.0\n.end\n")
     assert parse(f.read_text()).run().stopped["step"] == 92
     assert main(["run", str(f)]) == 0 and "stopped at t = 0.00092" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------------------------------ temperature
+def test_temperature_dependence_of_devices():
+    def vf(temp):
+        c = pe.Circuit()
+        c.add(pe.VoltageSource("V1", "in", "0", 5.0), pe.Resistor("R1", "in", "d", 1e3), pe.PNDiode("D1", "d", "0", is_=1e-14))
+        return c.set_temperature(temp).op()["V(d)"]
+    slope = (vf(85.0) - vf(-15.0)) / 100.0
+    assert vf(27.0) == pytest.approx(0.693, abs=0.005) and -2.4e-3 < slope < -1.6e-3                  # the familiar -2 mV/K
+    r = pe.Circuit()
+    r.add(pe.VoltageSource("V1", "a", "0", 1.0), pe.Resistor("R1", "a", "0", 100.0, tc1=4e-3, tc2=1e-6))
+    r.set_temperature(127.0)
+    assert r.elements[1].r == pytest.approx(100.0 * (1 + 4e-3 * 100 + 1e-6 * 100 ** 2))
+    r.set_temperature(27.0)
+    assert r.elements[1].r == pytest.approx(100.0)                                                       # re-derived from the nominal value: no drift
+    r.set_temperature(-20.0)
+    r.set_temperature(27.0)
+    assert r.elements[1].r == pytest.approx(100.0)
+    q = pe.Circuit()
+    q.add(pe.VoltageSource("VCC", "vcc", "0", 5.0), pe.CurrentSource("IB", "0", "b", 10e-6), pe.Resistor("RC", "vcc", "c", 100.0))
+    q.add(dv.BJT("Q1", "c", "b", "0", "npn", is_=1e-14, bf=100))
+    vbe = lambda t: q.copy().set_temperature(t).op()["V(b)"]
+    assert -2.6e-3 < (vbe(85.0) - vbe(25.0)) / 60.0 < -1.4e-3
+    m = pe.Circuit()
+    m.add(pe.VoltageSource("VDD", "d", "0", 5.0), pe.VoltageSource("VG", "g", "0", 3.0))
+    m.add(dv.MOSFET("M1", "d", "g", "0", "nmos", vto=1.0, kp=2e-4))
+    i_hot, i_cold = (m.copy().set_temperature(t).op()["I(M1)"] for t in (125.0, -40.0))
+    assert i_hot < i_cold * 1.2 and i_hot > 0                                                            # strong inversion: mobility loss beats the threshold drop
+    low = pe.Circuit()
+    low.add(pe.VoltageSource("VDD", "d", "0", 5.0), pe.VoltageSource("VG", "g", "0", 1.05))
+    low.add(dv.MOSFET("M1", "d", "g", "0", "nmos", vto=1.0, kp=2e-4))
+    assert low.copy().set_temperature(125.0).op()["I(M1)"] > 1e4 * low.copy().set_temperature(-40.0).op()["I(M1)"]    # near threshold the falling Vth wins: the cold device is cut off
+    bad = pe.Circuit()
+    bad.add(pe.Resistor("R", "a", "0", 1.0, tc1=-0.02))
+    with pytest.raises(ValueError):
+        bad.set_temperature(127.0)
+
+
+def test_temp_directive_and_step_over_temperature():
+    base = "* d\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(IS=1e-14 N=1)\n{extra}\n.op\n.end\n"
+    cold = parse(base.format(extra=".temp -20")).op()["V(d)"]
+    hot = parse(base.format(extra=".temp 100")).op()["V(d)"]
+    assert cold > parse(base.format(extra=".temp 27")).op()["V(d)"] > hot
+    assert parse(base.format(extra="")).op()["V(d)"] == pytest.approx(parse(base.format(extra=".temp 27")).op()["V(d)"])
+    text = "* d\n.param T=27\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(IS=1e-14 N=1)\n.temp {T}\n.step param T list -20 27 100\n.tran 1u 10u\n.end\n"
+    runs = parse(text).run_steps()
+    v = {k: r["V(d)"][-1] for k, r in runs.items()}
+    assert v[-20.0] > v[27.0] > v[100.0]

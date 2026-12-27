@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Circuit temperature: `.temp` / `set_temperature` with resistor tempcos, diode and BJT saturation current and thermal voltage, MOSFET mobility and threshold; `.step` over temperature.
 * `.stop` conditions end a transient when a signal crosses a level (`stop_when`, `Results.stopped`).
 * N-port Z / Y / S parameters (`.sp`, `circuit.sparams`) with Touchstone export; plots and CSV export for loop gain, impedance and sweep families.
 * Netlist directives `.mc` (Monte Carlo), `.worst` (worst-case corners) and `.ic` (initial node voltages).

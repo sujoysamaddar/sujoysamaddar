@@ -106,9 +106,13 @@ class Element:
 # Passive elements
 # ---------------------------------------------------------------------------
 class Resistor(Element):
-    def __init__(self, name, a, b, r):
+    tc1 = 0.0                   # temperature coefficients (1/K, 1/K^2) used by Circuit.set_temperature
+    tc2 = 0.0
+
+    def __init__(self, name, a, b, r, tc1=0.0, tc2=0.0):
         super().__init__(name, a, b)
         self.r = float(r)
+        self.tc1, self.tc2 = float(tc1), float(tc2)
         if self.r <= 0:
             raise ValueError(f"{name}: resistance must be > 0")
 

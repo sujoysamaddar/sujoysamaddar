@@ -371,7 +371,7 @@ def _freqs(kind, n, f1, f2):
     return np.logspace(np.log10(f1), np.log10(f2), count)
 
 
-_IGNORED_DIRECTIVES = {".options", ".option", ".opt", ".save", ".probe", ".global", ".width", ".temp", ".nodeset", ".print",
+_IGNORED_DIRECTIVES = {".options", ".option", ".opt", ".save", ".probe", ".global", ".width", ".nodeset", ".print",
                        ".backanno", ".plotwin", ".wave", ".lib_section"}
 
 
@@ -505,6 +505,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
     c = Circuit(title or "netlist")
     tran, plots, measures, analyses, meters = {}, [], [], [], []
     ic_nodes = {}
+    temp_c = None
     milli = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?M(?!EG)[a-zA-Z]*$")
 
     numparams, funcs = {}, {}
@@ -634,6 +635,9 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 elif d == ".stop":
                     # .stop V(out) > 15   (end the transient the first step the condition holds; several .stop lines combine with OR)
                     tran.setdefault("stop_when", []).append(" ".join(tok[1:]))
+                elif d == ".temp":
+                    # .temp 85   (global circuit temperature in degC; nominal 27)
+                    temp_c = float(parse_value(tok[1]))
                 elif d == ".ic":
                     # .ic V(n)=1.2 V(m)=0   (initial node voltages for the transient: applied to capacitors from the node to ground)
                     for item in tok[1:]:
@@ -691,7 +695,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
             elif kind == "M" and len(pos) == 5 and pos[4].upper() in ("NMOS", "PMOS"):
                 pos = pos[:3] + pos[4:]
             if kind == "R":
-                c.add(el.Resistor(head, pos[0], pos[1], parse_value(pos[2])))
+                c.add(el.Resistor(head, pos[0], pos[1], parse_value(pos[2]), tc1=_num(kw.get("tc1", 0)), tc2=_num(kw.get("tc2", 0))))
             elif kind == "L" and "isat" in kw:
                 c.add(dv.SaturableInductor(head, pos[0], pos[1], parse_value(pos[2]), _num(kw["isat"]),
                                            lsat=_num(kw["lsat"]) if "lsat" in kw else None, ic=_num(kw.get("ic", 0))))
@@ -820,6 +824,8 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 raise ValueError(f"unknown element type {head!r}")
         except (IndexError, KeyError, ValueError, TypeError) as exc:
             raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
+    if temp_c is not None:
+        c.set_temperature(temp_c)
     for e in c.elements:                       # '.ic V(n)=v': capacitors between the node and ground start charged to v
         if type(e).__name__ == "Capacitor":
             a, b = e.nodes

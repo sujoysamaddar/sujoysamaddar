@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Loop gain and stability margins by the Middlebrook / Tian two-injection method (`circuit.loop_gain`, `.stab`).
 * Measurements `freq`, `period`, `duty`, `integ`, `cross`, `at`, `maxat`, `minat`; nested two-source DC sweep (`.dc V1 ... V2 ...`, `circuit.dc2`).
 * New analyses: transfer function (`.tf`), poles and zeros (`.pz`), DC sensitivity (`.sens`) and a Fourier table (`.four`, `Results.fourier`), also from the Python API (`circuit.tf / pz / sens`).
 

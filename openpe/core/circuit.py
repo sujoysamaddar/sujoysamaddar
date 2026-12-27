@@ -243,6 +243,12 @@ class Circuit:
         from .simulator import Simulator
         return linear.pole_zero(Simulator(self, 1e-6, 0.0, **kw), out, source, ref)
 
+    def loop_gain(self, source, freqs, reverse=False, **kw):
+        """Loop gain (.stab) through a zero-volt source placed in the feedback loop; see :func:`openpe.core.linear.loop_gain`."""
+        from . import linear
+        from .simulator import Simulator
+        return linear.loop_gain(Simulator(self, 1e-6, 0.0, **kw), source, freqs, reverse)
+
     def sens(self, out, **kw):
         """DC sensitivity (.sens) of V(out) to every resistor and independent source."""
         from . import linear

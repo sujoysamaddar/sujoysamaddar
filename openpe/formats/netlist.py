@@ -183,6 +183,10 @@ class Netlist:
         a = next(a for a in self.analyses if a[0] == "pz")
         return self.circuit.pz(a[1], a[2])
 
+    def stab(self):
+        a = next(a for a in self.analyses if a[0] == "stab")
+        return self.circuit.loop_gain(a[1], a[2])
+
     def sens(self):
         a = next(a for a in self.analyses if a[0] == "sens")
         return self.circuit.sens(a[1])
@@ -562,6 +566,9 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 elif d == ".pz":
                     # .pz V(out) V1
                     analyses.append(("pz", tok[1][2:-1].split(",")[0], tok[2]))
+                elif d == ".stab":
+                    # .stab VZ dec 20 10 1meg
+                    analyses.append(("stab", tok[1], _freqs(*tok[2:6])))
                 elif d == ".sens":
                     # .sens V(out)
                     analyses.append(("sens", tok[1][2:-1].split(",")[0]))

@@ -1,8 +1,9 @@
-"""Linear small-signal analyses about the DC operating point: transfer function (.tf), poles and zeros (.pz) and DC sensitivity (.sens).
+"""Linear small-signal analyses about the DC operating point: transfer function (.tf), poles and zeros (.pz), DC sensitivity (.sens) and loop gain (.stab).
 
     circuit.tf("out", source="V1")         # DC gain, input resistance seen by the source, output resistance at the node
     circuit.pz("out", source="V1")         # poles and zeros (rad/s, complex) of V(out)/source; .poles_hz, .zeros_hz, .stable, .dc_gain
     circuit.sens("out")                    # d V(out) / d parameter for every resistor and independent source, plus the normalised form
+    lg = circuit.loop_gain("VZ", freqs)    # Middlebrook / Tian loop gain through a zero-volt source VZ placed in the loop; lg.phase_margin(), lg.gain_margin()
 
 The small-signal system is ``(G + s C) x = b u`` assembled from each element's AC stamp (``G`` at w = 0, ``C`` from the term linear in jw); nonlinear devices contribute their
 conductances and capacitances at the operating point.  Poles are the finite roots of ``det(G + sC) = 0``; zeros are those of the system augmented with the input and output vectors
@@ -193,3 +194,99 @@ def sensitivity(circuit, out, rel=0.01, **sim_kw):
         d = (vals[0] - vals[1]) / (2 * rel * p)
         rows[e.name] = (p, d, d * p / base if base else float("nan"))
     return Sensitivity(out, base, rows)
+
+
+@dataclass
+class LoopGain:
+    freq: np.ndarray
+    T: np.ndarray                  # loop gain, positive for negative feedback at low frequency
+    Tv: np.ndarray                 # voltage-injection ratio
+    Ti: np.ndarray                 # current-injection ratio
+
+    @property
+    def mag_db(self):
+        return 20 * np.log10(np.maximum(np.abs(self.T), 1e-300))
+
+    @property
+    def phase_deg(self):
+        return np.degrees(np.unwrap(np.angle(self.T)))
+
+    def _cross(self, y, level):
+        d = y - level
+        i = np.nonzero(d[:-1] * d[1:] <= 0)[0]
+        if not len(i):
+            return None
+        i = i[0]
+        f = 0.0 if d[i + 1] == d[i] else -d[i] / (d[i + 1] - d[i])
+        return i, f
+
+    def crossover(self):
+        """Lowest frequency (Hz) at which |T| = 1 (log-interpolated), or None."""
+        c = self._cross(self.mag_db, 0.0)
+        if c is None:
+            return None
+        i, f = c
+        return float(10 ** (np.log10(self.freq[i]) + f * (np.log10(self.freq[i + 1]) - np.log10(self.freq[i]))))
+
+    def phase_margin(self):
+        """Degrees: 180 + phase(T) at the crossover; None if |T| never crosses unity."""
+        c = self._cross(self.mag_db, 0.0)
+        if c is None:
+            return None
+        i, f = c
+        ph = self.phase_deg
+        return float(180.0 + ph[i] + f * (ph[i + 1] - ph[i]))
+
+    def gain_margin(self):
+        """dB: -|T| where the phase first crosses -180 degrees; None if it does not."""
+        c = self._cross(self.phase_deg, -180.0)
+        if c is None:
+            return None
+        i, f = c
+        m = self.mag_db
+        return float(-(m[i] + f * (m[i + 1] - m[i])))
+
+    def to_text(self):
+        pm, gm, fc = self.phase_margin(), self.gain_margin(), self.crossover()
+        return (f"loop gain: DC {self.mag_db[0]:.1f} dB, crossover " + (f"{fc:.4g} Hz" if fc else "none in range") + ", phase margin "
+                + (f"{pm:.1f} deg" if pm is not None else "n/a") + ", gain margin " + (f"{gm:.1f} dB" if gm is not None else "n/a"))
+
+
+def loop_gain(sim, source, freqs, reverse=False):
+    """Loop gain by the Middlebrook / Tian two-injection method (exact for any impedance at the break).
+
+    ``source`` names a zero-volt independent voltage source inserted in the loop with its + node on the side that drives the forward path (``VoltageSource("VZ", q, p)``: q enters the
+    loop, p is where the signal comes back out).  A voltage injection in series gives ``Tv = -V(p)/V(q)``; a current injection into q with the source shorted gives ``Ti = Iz / (1 - Iz)``
+    from the current Iz through the source; ``T = (Tv Ti - 1) / (Tv + Ti + 2)``.  ``reverse=True`` swaps the roles of the two nodes.
+    """
+    vz = next((e for e in sim.elements if e.name == source), None)
+    if vz is None or not vz.br or not hasattr(vz, "wave"):
+        raise ValueError(f"{source!r} is not an independent voltage source")
+    ctx = sim._prepare()
+    sim._operating_point(ctx)
+    ctx.method = "dc"
+    q, p = vz.idx if not reverse else vz.idx[::-1]
+    if q < 0 or p < 0:
+        raise ValueError("both nodes of the injection source must be non-ground nodes")
+    k = vz.br[0]
+    freqs = np.asarray(freqs, float)
+    tv, ti = np.zeros(len(freqs), complex), np.zeros(len(freqs), complex)
+    for n, f in enumerate(freqs):
+        w = 2 * np.pi * f
+        Y = np.zeros((sim.size, sim.size), complex)
+        scratch = np.zeros(sim.size, complex)
+        for e in sim.elements:
+            e.stamp_ac(Y, scratch, w, ctx)
+        for i in range(len(sim.nodes)):
+            Y[i, i] += sim.gmin
+        rv = np.zeros(sim.size, complex)
+        rv[k] = 1.0 if not reverse else -1.0
+        xv = np.linalg.solve(Y, rv)
+        tv[n] = -xv[p] / xv[q]
+        ri = np.zeros(sim.size, complex)
+        ri[q] = 1.0
+        iz = np.linalg.solve(Y, ri)[k]
+        if reverse:
+            iz = -iz
+        ti[n] = iz / (1.0 - iz)
+    return LoopGain(freqs, (tv * ti - 1.0) / (tv + ti + 2.0), tv, ti)

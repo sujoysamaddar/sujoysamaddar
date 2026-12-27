@@ -142,3 +142,62 @@ def test_nested_dc_sweep_of_a_mosfet_family():
     assert "V(g)" in s.names and s["g"].shape == (3, 4)
     nl = parse("* family\nVDD d 0 5\nVG g 0 2\nM1 d g 0 nmos vto=1 kp=2e-4\n.dc VG 1 3 1 VDD 0 5 1\n.end\n")
     assert nl.dc()["I(M1)"].shape == (3, 6)
+
+
+# ------------------------------------------------------------------------------------------ loop gain (Middlebrook / Tian)
+def _loop(open_loop_probe=True):
+    """Amplifier with 2 kohm output resistance driving a loaded feedback divider with a speed-up capacitor: mismatched impedances at any break."""
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VIN", "in", "0", 0.0), pe.VCVS("E1", "ei", "0", "in", "fb", 100.0), pe.Resistor("RO", "ei", "o", 2e3), pe.Resistor("RL", "o", "0", 5e3))
+    c.add(pe.VoltageSource("VZ", "x", "o", 0.0), pe.Resistor("R1", "x", "fb", 10e3), pe.Capacitor("CF", "x", "fb", 100e-12), pe.Resistor("R2", "fb", "0", 1e3))
+    return c
+
+
+def _return_ratio(f):
+    """Bode's return ratio of the controlled source, the exact reference: replace it by a test source and read the control voltage."""
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VT", "ei", "0", 0.0, ac=1.0), pe.Resistor("RO", "ei", "o", 2e3), pe.Resistor("RL", "o", "0", 5e3), pe.Resistor("R1", "o", "fb", 10e3),
+          pe.Capacitor("CF", "o", "fb", 100e-12), pe.Resistor("R2", "fb", "0", 1e3))
+    v = c.ac([f], source="VT")["V(fb)"][0]
+    return -100.0 * (0.0 - v)
+
+
+def test_loop_gain_matches_the_return_ratio_despite_mismatched_impedances():
+    freqs = [1e2, 1e4, 1e5, 1e6]
+    lg = _loop().loop_gain("VZ", freqs)
+    for f, t in zip(freqs, lg.T):
+        assert t == pytest.approx(_return_ratio(f), rel=1e-6)
+    assert abs(lg.Tv[0] - lg.T[0]) > 0.5                                            # the single voltage injection alone is wrong here: that is why two are needed
+    assert lg.T[0].real > 0                                                           # negative feedback: positive loop gain at low frequency
+    rev = pe.Circuit()                                                               # same loop with the source written the other way round
+    rev.add(*[e for e in _loop().elements if e.name != "VZ"])
+    rev.add(pe.VoltageSource("VZ", "o", "x", 0.0))
+    assert rev.loop_gain("VZ", freqs, reverse=True).T == pytest.approx(lg.T, rel=1e-6)
+
+
+def test_loop_gain_margins_of_a_two_pole_loop():
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VIN", "in", "0", 0.0), pe.VCVS("E1", "e1", "0", "in", "fb", 1e4), pe.Resistor("R1", "e1", "a", 1e3), pe.Capacitor("C1", "a", "0", 1.59e-6),
+          pe.VCVS("E2", "e2", "0", "a", "0", 1.0), pe.Resistor("R2", "e2", "b", 1e3), pe.Capacitor("C2", "b", "0", 1.59e-9), pe.VoltageSource("VZ", "fb", "b", 0.0))
+    lg = c.loop_gain("VZ", np.logspace(0, 7, 400))
+    f1, f2, a0 = 100.0, 1e5, 1e4
+    fc = lg.crossover()
+    expect = np.sqrt(a0 ** 2 / ((1 + (fc / f1) ** 2) * (1 + (fc / f2) ** 2)))
+    assert expect == pytest.approx(1.0, rel=0.02)                                    # the reported crossover is where the analytic |T| is 1
+    assert lg.phase_margin() == pytest.approx(180 - np.degrees(np.arctan(fc / f1) + np.arctan(fc / f2)), abs=0.5)
+    assert 10 < lg.phase_margin() < 25 and lg.mag_db[0] == pytest.approx(80.0, abs=0.1)
+    assert lg.gain_margin() is None or lg.gain_margin() > 0
+    assert "phase margin" in lg.to_text()
+
+
+def test_loop_gain_errors_and_netlist_directive(capsys, tmp_path):
+    from openpe.cli import main
+    with pytest.raises(ValueError):
+        _loop().loop_gain("R1", [1e3])
+    text = ("* loop\nVIN in 0 0\nE1 ei 0 in fb 100\nRO ei o 2k\nRL o 0 5k\nVZ x o 0\nR1 x fb 10k\nC1 x fb 100p\nR2 fb 0 1k\n.stab VZ dec 10 10 1meg\n.end\n")
+    nl = parse(text)
+    assert nl.stab().T[0].real == pytest.approx(5.747, rel=1e-3)
+    f = tmp_path / "loop.net"
+    f.write_text(text)
+    assert main(["run", str(f)]) == 0
+    assert "loop gain" in capsys.readouterr().out

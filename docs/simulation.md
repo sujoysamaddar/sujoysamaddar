@@ -245,6 +245,19 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Electro-thermal coupling
+
+```python
+from openpe.analysis.electrothermal import electrothermal
+r = electrothermal(circuit, {"S1": {"rth": 1.2, "tc_ron": 0.006}, "D1": {"rth": 2.0}}, dt=1e-7, t_end=2e-3, window=0.5e-3, ta=60.0)
+r.tj, r.loss, r.ron, r.converged, r.runaway, r.history, r.results
+```
+
+A silicon MOSFET's on-resistance rises about 0.6 % per kelvin, which raises its loss, which raises its temperature. The loop runs the transient, takes the mean power of each listed switch or diode over the window
+(`v i` plus switching energy), sets `Tj = Ta + Rth P` (or the sum of `stages=[(r, c), ...]`), updates `Ron = Ron25 (1 + tc_ron (Tj - 25))` and repeats until Tj moves less than 0.05 K. A loop whose temperature keeps
+rising or passes `tj_max` is reported as thermal runaway. It finds the steady state (the thermal time constants are not simulated in the loop); the Foster waveform of the final run comes from `Results.junction_temperature`.
+The result matches the analytic fixed point of a resistive test circuit to within 0.6 K.
+
 ### Checking a netlist: `openpe check`
 
 ```

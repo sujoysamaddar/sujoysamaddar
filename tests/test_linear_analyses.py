@@ -725,3 +725,43 @@ def test_bundled_circuits_have_no_false_alarms_and_check_cli(tmp_path, capsys):
     assert "[vloop]" in out and "[unknown-node] .measure refers to node 'zz'" in out and "[unknown-element] .measure refers to element 'RX'" in out
     assert "[unknown-node] .stop refers to node 'out'" in out and "4 problem(s)" in out
     assert main(["check", str(tmp_path / "missing.net")]) == 2
+
+
+# ------------------------------------------------------------------------------------------ electro-thermal loop
+def _et_circuit(rl=0.09, ron=10e-3):
+    c = pe.Circuit()
+    c.add(pe.Constant("g", 1.0))
+    c.add(pe.VoltageSource("V1", "a", "0", 1.0), pe.Switch("S1", "a", "b", "g", ron=ron), pe.Resistor("RL", "b", "0", rl))
+    return c
+
+
+def test_electrothermal_loop_matches_the_fixed_point():
+    pytest.importorskip("scipy")
+    from scipy.optimize import brentq
+
+    from openpe.analysis.electrothermal import electrothermal
+    r = electrothermal(_et_circuit(), {"S1": {"rth": 20.0, "tc_ron": 0.006}}, 1e-6, 2e-4, window=1e-4, ta=25.0)
+    ron = lambda t: 0.01 * (1 + 0.006 * (t - 25))
+    exact = brentq(lambda t: 25 + 20 * ron(t) / (0.09 + ron(t)) ** 2 - t, 25, 200)
+    assert r.converged and not r.runaway and r.iterations <= 8
+    assert r.tj["S1"] == pytest.approx(exact, abs=0.6) and r.tj["S1"] > 25 + 20 * 0.99
+    assert r.ron["S1"] == pytest.approx(ron(r.tj["S1"]), rel=1e-6) and r.loss["S1"] == pytest.approx((r.tj["S1"] - 25) / 20.0, rel=1e-6)
+    assert len(r.history) == r.iterations and "converged" in r.to_text() and r.results is not None
+    flat = electrothermal(_et_circuit(), {"S1": {"rth": 20.0}}, 1e-6, 2e-4, window=1e-4, ta=25.0)           # no temperature coefficient: one pass to the answer
+    assert flat.converged and flat.iterations <= 3 and flat.tj["S1"] == pytest.approx(25 + 20 * 1.0, abs=0.6)
+    hot = electrothermal(_et_circuit(), {"S1": {"rth": 20.0, "tc_ron": 0.006}}, 1e-6, 2e-4, window=1e-4, ta=80.0)
+    assert hot.tj["S1"] > r.tj["S1"] + 50 and hot.loss["S1"] > r.loss["S1"]                          # a hotter ambient raises both the temperature and the loss
+    foster = electrothermal(_et_circuit(), {"S1": {"stages": [(5.0, 0.01), (15.0, 1.0)], "tc_ron": 0.006}}, 1e-6, 2e-4, window=1e-4)
+    assert foster.tj["S1"] == pytest.approx(r.tj["S1"], abs=0.2)                                      # stages add up in the steady state
+
+
+def test_electrothermal_runaway_and_errors():
+    from openpe.analysis.electrothermal import electrothermal
+    run = electrothermal(_et_circuit(rl=0.0002, ron=0.1), {"S1": {"rth": 50.0, "tc_ron": 0.2}}, 1e-6, 2e-4, window=1e-4)     # constant voltage across a falling-resistance path: it runs away
+    assert run.runaway and not run.converged
+    with pytest.raises(ValueError):
+        electrothermal(_et_circuit(), {"S1": {}}, 1e-6, 1e-4)
+    with pytest.raises(ValueError):
+        electrothermal(_et_circuit(), {"X9": {"rth": 1.0}}, 1e-6, 1e-4)
+    with pytest.raises(ValueError):
+        electrothermal(_et_circuit(), {"RL": {"rth": 1.0}}, 1e-6, 1e-4)

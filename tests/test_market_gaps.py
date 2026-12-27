@@ -643,7 +643,7 @@ def test_vendor_style_library_sections_models_and_params(tmp_path):
                "V1 in 0 5\nR1 in a 1k\nD1 a 0 DX\nX1 in f RCF r=2k c=0.5u\n.tran 10u 1m\n", base_dir=str(tmp_path))
     d = next(e for e in nl.circuit.elements if e.name == "D1")
     assert d.is_ == pytest.approx(2e-12 * 2.89, rel=0.02) and d.n == 1.8 and d.rs == 0.3     # .temp 40: saturation current scaled from its 27 C value
-    assert any(".options" in w for w in nl.warnings) and not any(".temp" in w for w in nl.warnings)       # .options is ignored with a warning, .temp is applied
+    assert nl.sim_opts == {"reltol": 1e-4} and not nl.warnings          # .options reltol is applied, .temp is applied: nothing to warn about
     r = nl.run()
     assert 0.5 < r["V(a)"][-1] < 1.2 and r["V(f)"][-1] == pytest.approx(5 * (1 - math.exp(-1)), rel=0.01)       # RC = 2k * 0.5u = 1 ms
 

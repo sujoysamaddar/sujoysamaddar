@@ -233,6 +233,16 @@ voltage injection and a shunt current injection and combines them with Middlebro
 (a single voltage injection is not: the test suite shows it off by 15 % at low frequency and compares the two-injection result with Bode's return ratio to 1e-6). Use `reverse=True` if the source is written the other way round.
 T is positive at low frequency for negative feedback; the phase margin is 180 degrees plus the phase of T at the first unity-gain crossing.
 
+### Solver options
+
+```
+.options reltol=1e-4 abstol=1n vntol=1u gmin=1e-12 itl4=100 method=trap temp=85 tnom=27
+```
+
+`reltol`, `abstol` and `vntol` set the Newton convergence tolerances, `gmin` the conductance added from every node to ground, `itl4` the Newton iteration limit, `method` the integration rule
+(`trap`, or `euler` / `be`; `gear` is approximated by backward Euler with a warning) and `temp` / `tnom` the circuit and nominal temperatures. The options apply to every analysis
+(operating point, DC, AC, noise, transfer function, poles and zeros, and so on) and to the transient, where an explicit setting on the `.tran` line wins. Other options are reported once as ignored.
+
 ### Temperature
 
 ```

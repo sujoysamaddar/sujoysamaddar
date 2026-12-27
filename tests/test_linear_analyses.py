@@ -435,3 +435,25 @@ def test_temp_directive_and_step_over_temperature():
     runs = parse(text).run_steps()
     v = {k: r["V(d)"][-1] for k, r in runs.items()}
     assert v[-20.0] > v[27.0] > v[100.0]
+
+
+# ------------------------------------------------------------------------------------------ .options
+def test_options_are_applied_to_every_analysis():
+    float_node = "* float\nV1 a 0 1\nR1 a b 1k\n{opt}\n.op\n.tran 1u 5u\n.end\n"
+    assert parse(float_node.format(opt="")).op()["V(b)"] == pytest.approx(1.0, abs=1e-6)
+    nl = parse(float_node.format(opt=".options gmin=1e-3"))
+    assert nl.sim_opts == {"gmin": 1e-3} and nl.op()["V(b)"] == pytest.approx(0.5, abs=1e-3)               # the conductance to ground now matters
+    assert nl.run()["V(b)"][-1] == pytest.approx(0.5, abs=1e-3)
+    nl = parse("* o\nV1 a 0 1\nR1 a 0 1k\n.options reltol=1e-6 abstol=1n vntol=1u itl4=200 method=gear tnom=25 temp=60 foo=1 bar\n.tran 1u 5u method=trap\n.end\n")
+    assert nl.sim_opts == {"reltol": 1e-6, "abstol": 1e-9, "vntol": 1e-6, "nr_max": 200, "method": "be"}
+    assert any("gear" in w for w in nl.warnings) and any("foo=1 bar" in w for w in nl.warnings)
+    assert nl.circuit.temp_c == 60.0
+    assert nl.tran["method"] == "trap"                                                                      # an explicit .tran setting beats .options
+    assert nl.run() is not None
+    nl2 = parse("* tnom\nV1 a 0 1\nR1 a 0 100 tc1=0.01\n.options tnom=50 temp=60\n.op\n.end\n")
+    assert nl2.circuit.elements[1].r == pytest.approx(100.0 * (1 + 0.01 * 10))                              # tnom shifts the reference temperature
+    # the other analyses accept the options too
+    full = parse("* lead\nV1 in 0 DC 1 AC 1\nR1 in out 1k\nC1 in out 1u\nR2 out 0 1k\n.options reltol=1e-5 gmin=1e-13\n.tf V(out) V1\n.pz V(out) V1\n.sens V(out)\n.zin V(out) dec 5 10 1k\n.end\n")
+    assert full.tf().gain == pytest.approx(0.5) and len(full.pz().poles) == 1 and "R1" in full.sens().rows and len(full.zin().freq) > 5
+    with pytest.raises(ValueError):
+        parse("* bad\nR1 a 0 1\n.options reltol=abc\n.end\n")

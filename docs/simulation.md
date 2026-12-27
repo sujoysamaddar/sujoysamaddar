@@ -233,6 +233,20 @@ voltage injection and a shunt current injection and combines them with Middlebro
 (a single voltage injection is not: the test suite shows it off by 15 % at low frequency and compares the two-injection result with Bode's return ratio to 1e-6). Use `reverse=True` if the source is written the other way round.
 T is positive at low frequency for negative feedback; the phase margin is 180 degrees plus the phase of T at the first unity-gain crossing.
 
+### Monte Carlo, worst case and initial conditions from a netlist
+
+```
+.tran 10u 20m
+.window 5m
+.ic V(out)=2                                         # capacitors from the node to ground start at 2 V (warns if there is none)
+.mc 100 mean V(out) R1=1% R2=1% C1=20% seed=3 limits=7.4,7.6 workers=4
+.worst mean V(out) R1=1% R2=1% C1=20%
+```
+
+`.mc` draws every listed part within its tolerance (Gaussian, sigma = tolerance / 3; `NAME:attr=tol` selects a parameter of a multi-parameter part), runs the transient for each and
+reports mean, sigma, extremes, percentiles and the yield inside `limits`; `.worst` finds the corners that push the same metric each way (one-at-a-time sensitivities, then the extreme
+corners, assuming the metric is monotonic in each part). The metric is any `.measure` kind, evaluated over the `.window`. The Python API is `openpe.analysis.tolerance`.
+
 ### Impedance, root locus and group delay
 
 ```python

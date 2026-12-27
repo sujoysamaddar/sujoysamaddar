@@ -175,6 +175,31 @@ class Netlist:
         a = next(a for a in self.analyses if a[0] == "ac")
         return self.circuit.ac(a[1])
 
+    def _metric(self, words):
+        from ..analysis.measures import measure
+        w = self.window
+
+        def metric(res):
+            return measure(res.last(w) if w else res, list(words))
+        return metric
+
+    def _sim_kwargs(self):
+        return {k: v for k, v in self.tran.items() if not k.startswith("_")}
+
+    def mc(self):
+        """Monte Carlo of the '.mc' directive: returns :class:`openpe.analysis.tolerance.MonteCarlo`."""
+        from ..analysis import tolerance
+        a = next(a for a in self.analyses if a[0] == "mc")
+        lim = tuple(parse_value(x) for x in a[4]["limits"].split(",")) if "limits" in a[4] else None
+        return tolerance.monte_carlo(self.circuit, a[3], self._metric(a[2]), self._sim_kwargs(), n=a[1], seed=int(a[4].get("seed", 1)),
+                                     workers=int(a[4].get("workers", 1)), limits=lim)
+
+    def worst(self):
+        """Worst-case corners of the '.worst' directive."""
+        from ..analysis import tolerance
+        a = next(a for a in self.analyses if a[0] == "worst")
+        return tolerance.worst_case(self.circuit, a[3], self._metric(a[2]), self._sim_kwargs(), workers=int(a[4].get("workers", 1)))
+
     def tf(self):
         a = next(a for a in self.analyses if a[0] == "tf")
         return self.circuit.tf(a[1], a[2])
@@ -227,6 +252,31 @@ def _run_steps(self, **overrides):
 
 
 Netlist.run_steps = _run_steps  # type: ignore[attr-defined]
+
+
+def _tolerance_directive(d, tokens):
+    """Parse the arguments of '.mc' / '.worst': positional metric words, 'NAME[:attr]=tol' tolerances (a trailing % means percent) and the options seed, workers, limits."""
+    words, spec, opts = [], {}, {}
+    for t in tokens:
+        if "=" in t:
+            k, v = t.split("=", 1)
+            if k.lower() in ("seed", "workers", "limits"):
+                opts[k.lower()] = v
+            else:
+                spec[k] = float(v[:-1]) / 100.0 if v.endswith("%") else float(parse_value(v))
+        else:
+            words.append(t)
+    if d == ".mc":
+        if not words:
+            raise ValueError(".mc needs the number of runs: '.mc 100 mean V(out) R1=1%'")
+        n, words = int(words[0]), words[1:]
+    else:
+        n = 0
+    if len(words) < 2:
+        raise ValueError(f"{d} needs a measurement, e.g. 'mean V(out)'")
+    if not spec:
+        raise ValueError(f"{d} needs at least one tolerance, e.g. R1=1%")
+    return ("mc" if d == ".mc" else "worst", n, words, spec, opts)
 
 
 def _kv(tokens):
@@ -447,6 +497,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
     losses = None
     c = Circuit(title or "netlist")
     tran, plots, measures, analyses, meters = {}, [], [], [], []
+    ic_nodes = {}
     milli = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?M(?!EG)[a-zA-Z]*$")
 
     numparams, funcs = {}, {}
@@ -570,6 +621,14 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 elif d == ".pz":
                     # .pz V(out) V1
                     analyses.append(("pz", tok[1][2:-1].split(",")[0], tok[2]))
+                elif d in (".mc", ".worst"):
+                    # .mc 100 mean V(out) R1=1% C1=20% [seed=1] [workers=2] [limits=lo,hi]    .worst mean V(out) R1=1% C1=20%
+                    analyses.append(_tolerance_directive(d, tok[1:]))
+                elif d == ".ic":
+                    # .ic V(n)=1.2 V(m)=0   (initial node voltages for the transient: applied to capacitors from the node to ground)
+                    for item in tok[1:]:
+                        key, val = item.split("=", 1)
+                        ic_nodes[key[2:-1] if key.upper().startswith("V(") else key] = parse_value(val)
                 elif d == ".zin":
                     # .zin V(p[,n]) dec 20 10 1meg
                     nodes = tok[1][2:-1].split(",")
@@ -744,6 +803,16 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 raise ValueError(f"unknown element type {head!r}")
         except (IndexError, KeyError, ValueError, TypeError) as exc:
             raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
+    for e in c.elements:                       # '.ic V(n)=v': capacitors between the node and ground start charged to v
+        if type(e).__name__ == "Capacitor":
+            a, b = e.nodes
+            if a in ic_nodes and b in ("0", "gnd", "GND"):
+                e.ic = ic_nodes[a]
+            elif b in ic_nodes and a in ("0", "gnd", "GND"):
+                e.ic = -ic_nodes[b]
+    for node in ic_nodes:
+        if not any(type(e).__name__ == "Capacitor" and node in e.nodes and ("0" in e.nodes or "gnd" in e.nodes) for e in c.elements):
+            warnings.append(f".ic V({node}): no capacitor from {node} to ground, the initial condition is ignored")
     return Netlist(c, tran, plots, measures, analyses, warnings, losses, meters=meters,
                    steps=[] if _nostep else steps, source=(source_text, title, base_dir))
 

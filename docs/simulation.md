@@ -233,6 +233,17 @@ voltage injection and a shunt current injection and combines them with Middlebro
 (a single voltage injection is not: the test suite shows it off by 15 % at low frequency and compares the two-injection result with Bode's return ratio to 1e-6). Use `reverse=True` if the source is written the other way round.
 T is positive at low frequency for negative feedback; the phase margin is 180 degrees plus the phase of T at the first unity-gain crossing.
 
+### Temperature
+
+```
+.temp 85                              # circuit temperature in degC (nominal 27); R1 a b 1k tc1=3.9e-3 tc2=0 sets a resistor's coefficients
+.param T=27   /   .temp {T}   /   .step param T list -40 27 125
+```
+
+`circuit.set_temperature(85.0)` does the same from Python. Resistors follow `R(1 + tc1 dT + tc2 dT^2)`; diodes and BJTs get the thermal voltage `kT/q` and the SPICE saturation-current law
+`Is (T/Tn)^(xti/n) exp((T/Tn - 1) Eg / (n Vt))` (a silicon diode drops about 2 mV/K); MOSFETs lose mobility as `T^-1.5` and their threshold magnitude falls 2 mV/K. Capacitors, inductors, sources, Zener
+breakdown and magnetic saturation keep their values. Values are always derived from the nominal ones, so repeated calls do not drift. See `openpe/core/thermal.py` for the equations.
+
 ### Stop conditions
 
 ```

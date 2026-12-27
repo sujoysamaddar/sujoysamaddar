@@ -221,6 +221,15 @@ conductances and capacitances); poles and zeros are the finite roots of `det(G +
 eigenproblem that tolerates a singular `C`. Circuits whose elements are not rational in `s` (delays) are rejected. Sensitivity perturbs each value by 1 %
 (central differences), so it works for nonlinear circuits as well. The Fourier table gives amplitude, normalised amplitude and phase per harmonic and the THD.
 
+### Waveform measurements and nested sweeps
+
+`.measure` (and `openpe.analysis.measures.measure`) also reads `freq`, `period`, `duty`, `integ`, `cross SIG LEVEL [rise|fall] [N]`, `at SIG TIME`, `maxat` and `minat`, for example
+`.measure duty V(sw) 2.5` or `.measure cross V(out) 11.4 rise` (settling instant of a converter). Frequency and period come from the rising crossings of a level (default: the mid-level between the
+extremes), edges are linearly interpolated between stored samples, so accuracy is limited by the record step.
+
+A nested DC sweep takes two sources: `.dc VG 1 3 1 VDD 0 5 0.1` (netlist) or `circuit.dc2("VG", [1, 2, 3], "VDD", values)`; the first source is the outer variable and
+the result is a `Sweep2D` whose arrays have shape (outer, inner): device characteristic families such as `Id(Vds)` for several `Vgs`.
+
 ### Adaptive time stepping and event location
 
 ```python

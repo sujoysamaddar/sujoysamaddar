@@ -779,6 +779,9 @@ def main(argv=None):
     for a in nl.analyses:
         if a[0] == "op":
             print(nl.op().table())
+        elif a[0] == "dc2":
+            r = nl.dc()
+            print(f"DC sweep of {r.xname} ({len(r.x)} values) x {r.yname} ({len(r.y)} values): {', '.join(r.names[:6])}")
         elif a[0] == "dc":
             r = nl.dc()
             print(f"DC sweep of {a[1]}: {len(r.t)} points")

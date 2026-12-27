@@ -95,3 +95,50 @@ def test_netlist_directives_and_cli(capsys, tmp_path):
     assert main(["run", str(f)]) == 0
     out = capsys.readouterr().out
     assert "transfer function" in out and "poles" in out and "DC sensitivity" in out
+
+
+# ------------------------------------------------------------------------------------------ waveform measurements and nested sweeps
+def _wave():
+    from openpe.core.waveforms import Pulse
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "a", "0", Pulse(0.0, 5.0, 0.0, 1e-7, 1e-7, 3e-4, 1e-3)), pe.Resistor("R", "a", "0", 1e3))
+    return c.simulate(1e-6, 5e-3)
+
+
+def test_waveform_measurements():
+    from openpe.analysis.measures import measure
+    res = _wave()
+    assert measure(res, "freq V(a)") == pytest.approx(1000.0, rel=2e-3)
+    assert measure(res, "period V(a)") == pytest.approx(1e-3, rel=2e-3)
+    assert measure(res, "duty V(a)") == pytest.approx(0.3, abs=0.01)
+    assert measure(res, "duty V(a) 4.9") == pytest.approx(0.3, abs=0.01)
+    assert measure(res, "integ V(a)") == pytest.approx(5.0 * 3e-4 * 5, rel=0.02)
+    assert measure(res, "cross V(a) 2.5 rise") == pytest.approx(5e-7, abs=1.1e-6)       # sampled every 1 us: the edge is interpolated within one step
+    assert measure(res, "cross V(a) 2.5 fall") == pytest.approx(3.005e-4, abs=3e-6)
+    assert measure(res, "cross V(a) 2.5 rise 3") == pytest.approx(2e-3, abs=3e-6)
+    assert measure(res, "at V(a) 150u") == pytest.approx(5.0) and measure(res, "at V(a) 600u") == pytest.approx(0.0)
+    assert 0.0 <= measure(res, "maxat V(a)") <= 3.1e-4
+    with pytest.raises(ValueError):
+        measure(res, "cross V(a) 7 rise")
+    with pytest.raises(ValueError):
+        measure(res, "cross V(a)")
+    from openpe.core.waveforms import DC
+    flat = pe.Circuit()
+    flat.add(pe.VoltageSource("V1", "a", "0", DC(1.0)), pe.Resistor("R", "a", "0", 1.0))
+    with pytest.raises(ValueError):
+        measure(flat.simulate(1e-5, 1e-3), "freq V(a) 0.5")
+
+
+def test_nested_dc_sweep_of_a_mosfet_family():
+    from openpe.core.results import Sweep2D
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VDD", "d", "0", 5.0), pe.VoltageSource("VG", "g", "0", 2.0))
+    c.add(dv.MOSFET("M1", "d", "g", "0", "nmos", vto=1.0, kp=2e-4))
+    s = c.dc2("VG", [1.0, 2.0, 3.0], "VDD", [0.0, 1.0, 2.0, 5.0])
+    assert isinstance(s, Sweep2D) and s["I(M1)"].shape == (3, 4) and s.xname == "VG" and s.yname == "VDD"
+    assert s["I(M1)"][2, 3] == pytest.approx(0.5 * 2e-4 * 4.0, rel=1e-3)                    # saturation: 0.5 beta (Vgs - Vth)^2
+    assert s["I(M1)"][0].max() == pytest.approx(0.0, abs=1e-9)                              # Vgs = Vth: cut-off
+    assert s.curve("I(M1)", 2.0)[1] == pytest.approx(2e-4 * (1.0 * 1.0 - 0.5), rel=1e-3)    # triode at Vds = 1, Vov = 1
+    assert "V(g)" in s.names and s["g"].shape == (3, 4)
+    nl = parse("* family\nVDD d 0 5\nVG g 0 2\nM1 d g 0 nmos vto=1 kp=2e-4\n.dc VG 1 3 1 VDD 0 5 1\n.end\n")
+    assert nl.dc()["I(M1)"].shape == (3, 6)

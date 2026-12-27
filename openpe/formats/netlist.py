@@ -166,7 +166,9 @@ class Netlist:
         return self.circuit.op()
 
     def dc(self):
-        a = next(a for a in self.analyses if a[0] == "dc")
+        a = next(a for a in self.analyses if a[0] in ("dc", "dc2"))
+        if a[0] == "dc2":
+            return self.circuit.dc2(a[1], a[2], a[3], a[4])
         return self.circuit.dc(a[1], a[2])
 
     def ac(self):
@@ -539,7 +541,12 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 elif d == ".dc":
                     start, stop, step = (parse_value(v) for v in tok[2:5])
                     nstep = int(round((stop - start) / step))
-                    analyses.append(("dc", tok[1], start + step * np.arange(nstep + 1)))
+                    first = start + step * np.arange(nstep + 1)
+                    if len(tok) >= 9:                       # nested sweep: .dc V1 a b s V2 c d s (V1 is the outer variable)
+                        s2, e2, d2 = (parse_value(v) for v in tok[6:9])
+                        analyses.append(("dc2", tok[1], first, tok[5], s2 + d2 * np.arange(int(round((e2 - s2) / d2)) + 1)))
+                    else:
+                        analyses.append(("dc", tok[1], first))
                 elif d == ".noise":
                     # .noise V(out) [ref] dec 20 10 1meg [source=V1]
                     tk = [t for t in tok[1:] if "=" not in t]

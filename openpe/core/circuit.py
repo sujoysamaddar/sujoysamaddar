@@ -216,6 +216,11 @@ class Circuit:
         from .simulator import Simulator
         return Simulator(self, 1e-6, 0.0, **kw).dc_sweep(source, values)
 
+    def dc2(self, source1, values1, source2, values2, **kw):
+        """Nested DC sweep (``.dc V1 ... V2 ...``): returns a :class:`~openpe.core.results.Sweep2D`."""
+        from .simulator import Simulator
+        return Simulator(self, 1e-6, 0.0, **kw).dc_sweep2(source1, values1, source2, values2)
+
     def ac(self, freqs, source=None, **kw):
         """AC small-signal analysis (.ac)."""
         from .simulator import Simulator

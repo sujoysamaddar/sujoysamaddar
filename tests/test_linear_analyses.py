@@ -576,3 +576,45 @@ def test_bjt_charge_parameters_from_a_model():
     nl = parse("* q\nVC c 0 5\nIB 0 b 10u AC 1\nQ1 c b 0 QM\n.model QM NPN(IS=1e-14 BF=100 TF=1n TR=10n CJE=2p VJE=0.75 MJE=0.33 CJC=1p VJC=0.7 MJC=0.4 FC=0.5)\n.op\n.end\n")
     q = nl.circuit.elements[-1]
     assert (q.tf, q.tr, q.cje, q.vje, q.mje, q.cjc, q.vjc, q.mjc, q.fc) == (1e-9, 1e-8, 2e-12, 0.75, 0.33, 1e-12, 0.7, 0.4, 0.5)
+
+
+# ------------------------------------------------------------------------------------------ MOSFET weak inversion
+def _id(vg, nsub=None, vd=2.0, lam=0.0):
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VD", "d", "0", vd), pe.VoltageSource("VG", "g", "0", vg))
+    c.add(dv.MOSFET("M1", "d", "g", "0", "nmos", vto=1.0, kp=2e-4, w=100.0, nsub=nsub, lam=lam))      # wide device: the weak-inversion current stays above the GMIN floor
+    return c.op()["I(M1)"]
+
+
+def test_mosfet_subthreshold_slope_and_strong_inversion_match():
+    assert _id(0.9) < 1e-11 and _id(0.9, 1.5) > 1e-7                                                    # level 1 cuts off sharply; the smooth model leaks
+    slope = 1000 * 0.1 / math.log10(_id(0.8, 1.5) / _id(0.7, 1.5))
+    assert slope == pytest.approx(1.5 * 59.5, rel=0.05)                                                  # n * 60 mV per decade
+    assert 1000 * 0.1 / math.log10(_id(0.75, 1.0) / _id(0.65, 1.0)) == pytest.approx(59.5, rel=0.05)
+    for vg in (2.0, 2.5, 3.0):                                                                           # well above threshold the square law is recovered
+        assert _id(vg, 1.5) == pytest.approx(_id(vg), rel=0.03)
+    assert _id(1.0, 1.5) < 5e-5 and _id(1.0, 1.5) > _id(0.9, 1.5)                                       # monotonic through threshold
+    vals = [_id(v, 1.5) for v in np.linspace(0.4, 2.0, 30)]
+    assert all(b > a for a, b in zip(vals, vals[1:]))
+    assert _id(0.9, 1.5, vd=0.01) == pytest.approx(-math.expm1(-0.01 / (1.5 * 0.02585)) * _id(0.9, 1.5, vd=2.0), rel=0.1)       # small Vds: the current vanishes as 1 - exp(-Vds / n Vt)
+
+
+def test_mosfet_smooth_model_derivatives_are_consistent():
+    m = dv.MOSFET("M", "d", "g", "s", "nmos", vto=1.0, kp=2e-4, nsub=1.5, lam=0.05)
+    h = 1e-7
+    for vgs, vds in ((0.5, 1.0), (0.98, 0.05), (1.0, 0.3), (1.3, 0.2), (1.6, 2.0), (0.7, 0.01), (1.2, -0.4)):
+        i, gm, gds, _ = m.model(vgs, vds)
+        assert gm == pytest.approx((m.model(vgs + h, vds)[0] - m.model(vgs - h, vds)[0]) / (2 * h), rel=1e-3, abs=1e-12)
+        assert gds == pytest.approx((m.model(vgs, vds + h)[0] - m.model(vgs, vds - h)[0]) / (2 * h), rel=1e-3, abs=1e-12)
+
+
+def test_mosfet_nsub_from_a_model_and_in_a_cmos_inverter():
+    nl = parse("* m\nVDD d 0 2\nVG g 0 0.9\nM1 d g 0 NM\n.model NM NMOS(VTO=1 KP=2e-4 NSUB=1.4)\n.op\n.end\n")
+    assert nl.circuit.elements[-1].nsub == 1.4 and nl.op()["I(M1)"] > 1e-9
+    inv = pe.Circuit()
+    inv.add(pe.VoltageSource("VDD", "vdd", "0", 1.8), pe.VoltageSource("VIN", "in", "0", 0.0))
+    inv.add(dv.MOSFET("MN", "out", "in", "0", "nmos", vto=0.5, kp=4e-4, nsub=1.3), dv.MOSFET("MP", "out", "in", "vdd", "pmos", vto=-0.5, kp=2e-4, nsub=1.3))
+    lo = inv.op()["V(out)"]
+    assert lo == pytest.approx(1.8, abs=1e-3)                                                              # input low: the PMOS pulls the output to the supply
+    leak = abs(inv.op()["I(VDD)"])
+    assert 0 < leak < 1e-6                                                                                 # static leakage current of the off NMOS

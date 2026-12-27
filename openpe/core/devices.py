@@ -327,8 +327,9 @@ class MOSFET(Element):
     is_nonlinear = True
 
     def __init__(self, name, d, g, s, polarity="nmos", vto=None, kp=2e-5, w=1.0, l=1.0, lam=0.0,
-                 cgs=0.0, cgd=0.0, kf=0.0, af=1.0, gamma=2.0 / 3.0):
+                 cgs=0.0, cgd=0.0, kf=0.0, af=1.0, gamma=2.0 / 3.0, nsub=None):
         super().__init__(name, d, g, s)
+        self.nsub = None if nsub in (None, 0) else float(nsub)          # weak-inversion slope factor: None keeps the sharp square-law cut-off
         pol = polarity.lower()
         if pol not in ("nmos", "pmos"):
             raise ValueError(f"{name}: polarity must be 'nmos' or 'pmos'")
@@ -357,6 +358,8 @@ class MOSFET(Element):
 
     def _fwd(self, vgs, vds):
         vov = vgs - self.vth
+        if self.nsub is not None:
+            return self._fwd_smooth(vov, vds)
         if vov <= 0:
             return 0.0, 0.0, 0.0, 0
         cl = 1 + self.lam * vds
@@ -366,6 +369,26 @@ class MOSFET(Element):
                     self.beta * (vov - vds) * cl + self.beta * core * self.lam, 1)
         return (0.5 * self.beta * vov * vov * cl, self.beta * vov * cl,
                 0.5 * self.beta * vov * vov * self.lam, 2)
+
+    def _veff(self, vov):
+        """Smooth overdrive ``2 n Vt ln(1 + exp(vov / (2 n Vt)))`` and its derivative (a sigmoid): equal to ``vov`` well above threshold, exponentially small below."""
+        nvt = 2.0 * self.nsub * 0.02585              # veff ~ exp(vov / (2 n Vt)) and the current goes with veff^2: one decade per n Vt ln 10
+        x = vov / nvt
+        if x > 40.0:
+            return vov, 1.0
+        if x < -40.0:
+            e = math.exp(x)
+            return nvt * e, e
+        return nvt * math.log1p(math.exp(x)), 1.0 / (1.0 + math.exp(-x))
+
+    def _fwd_smooth(self, vov, vds):
+        """Weak inversion: ``Id = beta / 2 (veff(vov)^2 - veff(vov - vds)^2)``, which is the square law in strong inversion (triode and saturation) and an exponential in weak inversion, one decade per
+        ``nsub * 60 mV`` at room temperature and vanishing with ``1 - exp(-vds / n Vt)`` at small drain voltage; smooth in both voltages."""
+        v1, s1 = self._veff(vov)
+        v2, s2 = self._veff(vov - vds)
+        cl = 1 + self.lam * vds
+        core = 0.5 * self.beta * (v1 * v1 - v2 * v2)
+        return (core * cl, self.beta * (v1 * s1 - v2 * s2) * cl, self.beta * v2 * s2 * cl + core * self.lam, 1 if vds < vov else 2)
 
     def model(self, vgs, vds):
         """Drain current (d->s, NMOS orientation) and its derivatives."""

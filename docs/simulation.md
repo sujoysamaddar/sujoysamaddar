@@ -245,6 +245,13 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### MOSFET weak inversion
+
+The level-1 MOSFET cuts off sharply at its threshold. `nsub` (a `MOSFET(...)` argument or `NSUB=` in a `.model NMOS/PMOS`) switches on a smooth weak-inversion model,
+`Id = beta/2 (veff(Vgs - Vth)^2 - veff(Vgs - Vth - Vds)^2)` with `veff(v) = 2 n Vt ln(1 + exp(v / (2 n Vt)))`: the usual triode and saturation square law above threshold, an exponential below it with one decade
+per `nsub * 60 mV` (`nsub = 1` is the ideal slope, 1.2 to 1.6 is typical), and `1 - exp(-Vds / n Vt)` at small drain voltage. It gives the off-state leakage of CMOS gates, a continuous gm through
+threshold (good for convergence) and the analytic derivatives used by the Newton solver. The default (`nsub` not given) is unchanged.
+
 ### BJT charge storage
 
 `BJT` (and `.model NPN/PNP(...)`) takes `TF` and `TR` (forward and reverse transit times: diffusion charges `tf i_f` and `tr i_r` on the base-emitter and base-collector junctions) and, with `VJE` / `VJC`

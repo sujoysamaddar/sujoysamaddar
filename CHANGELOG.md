@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* MOSFET weak inversion (`nsub`): smooth subthreshold conduction with an exponential tail, off-state leakage and a continuous gm.
 * BJT charge storage: `TF`, `TR` and voltage-dependent `CJE / CJC` (`VJE`, `MJE`, `VJC`, `MJC`, `FC`) in transient and AC.
 * Diode charge storage: transit time `TT` (reverse recovery, diffusion capacitance) and voltage-dependent depletion capacitance `CJO / VJ / M / FC`, in transient and AC. Diode `CJO` is now voltage dependent (it was a fixed capacitance).
 * `.step` sweeps from the command line: a measure table per step value, CSV, overlay plot and parallel runs (`--workers`, `run_steps(workers=)`, `step_table`).

@@ -466,6 +466,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
     ex = sub.add_parser("examples", help="copy the bundled example circuits, power systems, charging stations and scripts into a folder")
     ex.add_argument("folder", nargs="?", default="openpe-examples")
+    ck = sub.add_parser("check", help="find floating nodes, loops of voltage sources and unknown signal names in a netlist before simulating (exit status 1 if any)")
+    ck.add_argument("netlist")
     r = sub.add_parser("run", help="simulate a netlist")
     r.add_argument("netlist")
     r.add_argument("--plot", help="save waveform plot (PNG)")
@@ -771,6 +773,17 @@ def main(argv=None):
 
     if args.cmd == "power":
         return _power(args)
+    if args.cmd == "check":
+        from .formats.netlist import load
+        try:
+            issues = load(args.netlist).check()
+        except (OSError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        for i in issues:
+            print(i)
+        print(f"{args.netlist}: " + (f"{len(issues)} problem(s) found" if issues else "no problems found"))
+        return 1 if issues else 0
     if args.cmd == "ev":
         return _ev(args)
     if args.cmd == "vehicle":

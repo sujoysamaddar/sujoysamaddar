@@ -245,6 +245,24 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Checking a netlist: `openpe check`
+
+```
+openpe check net.cir          # exit status 1 if anything is found
+```
+
+```
+[vloop] loop of voltage-defined branches: V1 , V2 (voltage sources, inductors and controlled voltage sources fix the voltage between their nodes)
+[floating] node(s) b have no DC path to ground (elements: C1, C2): add a large resistor to ground or an initial condition
+[isource-cut] node(s) a are driven only by current sources (elements: C1, I1): the DC voltage is undefined, add a resistor to ground
+[unknown-node] .measure refers to node 'zz', which is not in the circuit
+```
+
+The structural checks (`circuit.check()` / `netlist.check()`) look for floating nodes, loops of voltage sources, inductors and controlled voltage sources, current-source cut-sets and a missing ground; the
+netlist check also reports signals named by `.measure`, `.plot`, `.stop`, `.four`, `.tf`, `.pz` and `.sens` that do not exist. The same explanation is appended to the solver's "singular circuit matrix" error. The checks
+are conservative (semiconductors and switches count as conducting), so they never flag a valid circuit (the bundled example circuits are a regression test for that), but they cannot see a problem that only appears
+for one particular on / off state.
+
 ### Transmission line
 
 ```

@@ -1,0 +1,195 @@
+"""Linear small-signal analyses about the DC operating point: transfer function (.tf), poles and zeros (.pz) and DC sensitivity (.sens).
+
+    circuit.tf("out", source="V1")         # DC gain, input resistance seen by the source, output resistance at the node
+    circuit.pz("out", source="V1")         # poles and zeros (rad/s, complex) of V(out)/source; .poles_hz, .zeros_hz, .stable, .dc_gain
+    circuit.sens("out")                    # d V(out) / d parameter for every resistor and independent source, plus the normalised form
+
+The small-signal system is ``(G + s C) x = b u`` assembled from each element's AC stamp (``G`` at w = 0, ``C`` from the term linear in jw); nonlinear devices contribute their
+conductances and capacitances at the operating point.  Poles are the finite roots of ``det(G + sC) = 0``; zeros are those of the system augmented with the input and output vectors
+(Cramer's rule).  Both are computed with numpy only, from a shifted eigenproblem ``(G + s0 C)^-1 C`` that copes with a singular C (algebraic nodes) by dropping the infinite roots.
+Distributed or delayed elements (transmission lines, pure delays) are not rational in s and are rejected.  Sensitivity re-solves the operating point with a 1 % relative
+perturbation of each parameter (central differences), so it also works for nonlinear circuits.
+"""
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import elements as el
+
+
+def _node_index(sim, n):
+    return -1 if n in el.GROUND_NAMES else sim.node_index[n]
+
+
+def _assemble(sim, source=None):
+    """(G, C, b, ctx): real matrices of the s-domain model and the input vector for ``source`` (unit excitation)."""
+    if source is not None:
+        found = False
+        for e in sim.elements:
+            if hasattr(e, "ac"):
+                e.ac = 1.0 if e.name == source else 0.0
+                found = found or e.name == source
+        if not found:
+            raise ValueError(f"no independent source named {source!r}")
+    ctx = sim._prepare()
+    sim._operating_point(ctx)
+    ctx.method = "dc"
+
+    def stamp(w):
+        Y = np.zeros((sim.size, sim.size), complex)
+        rhs = np.zeros(sim.size, complex)
+        for e in sim.elements:
+            e.stamp_ac(Y, rhs, w, ctx)
+        for i in range(len(sim.nodes)):
+            Y[i, i] += sim.gmin
+        return Y, rhs
+    y0, b0 = stamp(0.0)
+    y1, _ = stamp(1.0)
+    y2, _ = stamp(2.0)
+    if np.abs(y0.imag).max() > 1e-12 * max(np.abs(y0).max(), 1.0):
+        raise ValueError("an element has a frequency-independent imaginary stamp: not a rational small-signal model")
+    c = y1.imag
+    if not np.allclose(y2.imag, 2.0 * c, rtol=1e-6, atol=1e-18) or not np.allclose(y2.real, y0.real, rtol=1e-6, atol=1e-18):
+        raise ValueError("the circuit contains elements that are not rational in s (delays, transmission lines): poles and zeros are not defined")
+    return y0.real, c, b0.real, ctx
+
+
+@dataclass
+class TransferFunction:
+    gain: float                    # V(out)/source at DC
+    input_resistance: float        # seen by the source (ohm); inf for a current source with no loading path
+    output_resistance: float       # Thevenin resistance at the output node with all sources zeroed (ohm)
+    out: str
+    source: str
+
+    def to_text(self):
+        return (f"transfer function V({self.out}) / {self.source}: gain {self.gain:.6g}, input resistance {self.input_resistance:.6g} ohm, "
+                f"output resistance {self.output_resistance:.6g} ohm")
+
+
+def transfer_function(sim, out, source, ref="0"):
+    G, C, b, ctx = _assemble(sim, source)
+    o, r = _node_index(sim, out), _node_index(sim, ref)
+    n = sim.size
+    x = np.linalg.solve(G, b)
+    pick = np.zeros(n)
+    if o >= 0:
+        pick[o] += 1.0
+    if r >= 0:
+        pick[r] -= 1.0
+    gain = float(pick @ x)
+    src = next(e for e in sim.elements if e.name == source)
+    if src.br:
+        i_in = float(x[src.br[0]])
+        rin = float("inf") if abs(i_in) < 1e-30 else abs(1.0 / i_in)
+    else:                                                    # current source: the voltage across it for the 1 A excitation
+        a, bb = src.idx
+        v = (x[a] if a >= 0 else 0.0) - (x[bb] if bb >= 0 else 0.0)
+        rin = abs(float(v))
+    drive = pick.copy()                                      # 1 A into the output node (relative to ref), sources zeroed
+    zout = float(pick @ np.linalg.solve(G, drive))
+    return TransferFunction(gain, rin, abs(zout), out, source)
+
+
+@dataclass
+class PoleZero:
+    poles: np.ndarray              # rad/s, complex
+    zeros: np.ndarray
+    dc_gain: float
+    out: str
+    source: str
+
+    @property
+    def poles_hz(self):
+        return self.poles / (2 * np.pi)
+
+    @property
+    def zeros_hz(self):
+        return self.zeros / (2 * np.pi)
+
+    @property
+    def stable(self):
+        return bool(np.all(self.poles.real < 1e-9 * max(np.abs(self.poles).max(initial=1.0), 1.0)))
+
+    def to_text(self):
+        def fmt(v):
+            return "  " + "\n  ".join(f"{s.real:+.5g} {s.imag:+.5g}j rad/s  ({abs(s) / (2 * np.pi):.5g} Hz)" for s in v) if len(v) else "  none"
+        return f"poles ({'stable' if self.stable else 'UNSTABLE'}):\n{fmt(self.poles)}\nzeros:\n{fmt(self.zeros)}\nDC gain {self.dc_gain:.6g}"
+
+
+def _finite_roots(G, C, rel=1e-9):
+    """Finite s with det(G + sC) = 0 from the shifted eigenproblem."""
+    gs, cs = np.abs(G).max(), np.abs(C).max()
+    if cs == 0.0:
+        return np.array([], complex)
+    s0 = gs / cs
+    try:
+        m = np.linalg.solve(G + s0 * C, C)
+    except np.linalg.LinAlgError:
+        s0 *= 1.7
+        m = np.linalg.solve(G + s0 * C, C)
+    mu = np.linalg.eigvals(m)
+    keep = np.abs(mu) > rel * max(np.abs(mu).max(), 1e-300)
+    roots = s0 - 1.0 / mu[keep]
+    return roots[np.abs(roots) < 1e18]
+
+
+def pole_zero(sim, out, source, ref="0"):
+    G, C, b, ctx = _assemble(sim, source)
+    o, r = _node_index(sim, out), _node_index(sim, ref)
+    n = sim.size
+    c = np.zeros(n)
+    if o >= 0:
+        c[o] += 1.0
+    if r >= 0:
+        c[r] -= 1.0
+    poles = _finite_roots(G, C)
+    Ga = np.zeros((n + 1, n + 1))
+    Ca = np.zeros((n + 1, n + 1))
+    Ga[:n, :n], Ga[:n, n], Ga[n, :n] = G, b, -c
+    Ca[:n, :n] = C
+    zeros = _finite_roots(Ga, Ca)
+    gain = float(c @ np.linalg.solve(G, b))
+    order = lambda v: v[np.argsort(np.abs(v) + 1e-12 * v.real)] if len(v) else v
+    return PoleZero(order(poles), order(zeros), gain, out, source)
+
+
+@dataclass
+class Sensitivity:
+    out: str
+    value: float                   # V(out) at the operating point
+    rows: dict                     # element -> (parameter value, dV/dp, normalised: dV/dp * p / V)
+
+    def to_text(self):
+        lines = [f"DC sensitivity of V({self.out}) = {self.value:.6g}", f"  {'element':<10}{'value':>14}{'dV/dp':>16}{'% per %':>12}"]
+        for k, (p, d, nrm) in sorted(self.rows.items(), key=lambda kv: -abs(kv[1][2])):
+            lines.append(f"  {k:<10}{p:14.6g}{d:16.6g}{nrm:12.4f}")
+        return "\n".join(lines)
+
+
+def sensitivity(circuit, out, rel=0.01, **sim_kw):
+    """Central-difference DC sensitivity of V(out) to every resistor and independent DC source."""
+    from .simulator import Simulator
+
+    def v_out(c):
+        return Simulator(c, 1e-6, 0.0, **sim_kw).operating_point()[out]
+    base = v_out(circuit)
+    rows = {}
+    for e in circuit.elements:
+        if isinstance(e, el.Resistor):
+            p = float(e.r)
+        elif isinstance(e, (el.VoltageSource, el.CurrentSource)) and getattr(e, "signal", None) is None:
+            dc = getattr(e, "dc", None)
+            p = float(dc if dc is not None else e.wave(0.0))
+        else:
+            continue
+        if p == 0.0:
+            continue
+        vals = []
+        for sign in (+1, -1):
+            c = circuit.copy()
+            c.set_value(e.name, p * (1 + sign * rel))
+            vals.append(v_out(c))
+        d = (vals[0] - vals[1]) / (2 * rel * p)
+        rows[e.name] = (p, d, d * p / base if base else float("nan"))
+    return Sensitivity(out, base, rows)

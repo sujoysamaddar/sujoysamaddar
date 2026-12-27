@@ -207,6 +207,20 @@ n.onoise, n.inoise, n.rms(), n.contrib, n.dominant(1e3)
 Thermal noise of resistors and shot noise of PN diodes through the AC small-signal matrix; an RC network returns the
 textbook kT/C. BJT shot noise and MOSFET channel thermal noise are included, plus 1/f flicker noise when a device sets `kf` (and `af`); op-amp input noise is not modelled.
 
+### Transfer function, poles and zeros, sensitivity, Fourier
+
+```python
+circuit.tf("out", source="V1")      # DC gain, input and output resistance           netlist: .tf V(out) V1
+pz = circuit.pz("out", source="V1") # poles / zeros in rad/s, stability, DC gain      netlist: .pz V(out) V1
+circuit.sens("out")                 # dV(out)/dp for every resistor and source        netlist: .sens V(out)
+dc, rows, thd = res.fourier("V(out)", 1e3, n_harmonics=9)                              # netlist: .four 1k V(out) 9
+```
+
+The small-signal model `(G + sC)x = bu` is built from every element's AC stamp at the operating point (nonlinear devices contribute their
+conductances and capacitances); poles and zeros are the finite roots of `det(G + sC)` and of the input/output-augmented system, found with a shifted
+eigenproblem that tolerates a singular `C`. Circuits whose elements are not rational in `s` (delays) are rejected. Sensitivity perturbs each value by 1 %
+(central differences), so it works for nonlinear circuits as well. The Fourier table gives amplitude, normalised amplitude and phase per harmonic and the THD.
+
 ### Adaptive time stepping and event location
 
 ```python

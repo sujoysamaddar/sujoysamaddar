@@ -198,6 +198,24 @@ class Results:
         b = 2 * np.mean(y * np.cos(w * tt))
         return float(math.hypot(a, b)), float(math.degrees(math.atan2(b, a)))
 
+    def fourier(self, name, f0, n_harmonics=9, cycles=1):
+        """SPICE-style Fourier table (.four): DC component and, for harmonics 1..n, amplitude, normalised amplitude and phase (deg, cosine reference);
+        returns ``(dc, rows, thd)`` with rows ``(harmonic, frequency, amplitude, normalised, phase)`` and the THD ratio from the listed harmonics."""
+        y, dt = self[name], self._dt()
+        n = int(round(cycles / (f0 * dt)))
+        y, tt = y[-n:], self.t[-n:]
+        dc = float(np.mean(y))
+        rows = []
+        for h in range(1, n_harmonics + 1):
+            w = 2 * math.pi * f0 * h
+            a = 2 * np.mean(y * np.cos(w * tt))
+            b = 2 * np.mean(y * np.sin(w * tt))
+            rows.append((h, f0 * h, float(math.hypot(a, b)), 0.0, float(math.degrees(math.atan2(-b, a)))))
+        a1 = rows[0][2] or float("nan")
+        rows = [(h, f, amp, amp / a1, ph) for h, f, amp, _, ph in rows]
+        thd = math.sqrt(sum(r[2] ** 2 for r in rows[1:])) / a1 if a1 == a1 and a1 > 0 else float("nan")
+        return dc, rows, float(thd)
+
     def thd(self, name, f0, cycles=1, n_harmonics=50):
         """Total harmonic distortion (ratio, not %) relative to the
         fundamental f0, using harmonics 2..n_harmonics."""

@@ -794,6 +794,14 @@ def main(argv=None):
             print(nl.pz().to_text())
         elif a[0] == "sens":
             print(nl.sens().to_text())
+        elif a[0] == "mc":
+            mc = nl.mc()
+            print(f".mc {a[1]} runs of {' '.join(a[2])}: ")
+            print(mc.summary())
+        elif a[0] == "worst":
+            wc = nl.worst()
+            print(f".worst {' '.join(a[2])}:")
+            print(wc.summary() if hasattr(wc, "summary") else wc)
         elif a[0] == "zin":
             print(nl.zin().to_text())
         elif a[0] == "stab":

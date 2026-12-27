@@ -263,3 +263,36 @@ def test_zin_netlist_directive(capsys, tmp_path):
     f = tmp_path / "tank.net"
     f.write_text(text)
     assert main(["run", str(f)]) == 0 and "impedance between a and 0" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------------------------------ .mc, .worst and .ic directives
+_MC = ("* divider\nV1 in 0 10\nR1 in out 1k\nR2 out 0 3k\nC1 out 0 1u\n.tran 10u 20m\n.window 5m\n"
+       ".mc 40 mean V(out) R1=1% R2=1% seed=3 limits=7.4,7.6\n.worst mean V(out) R1=1% R2=1%\n.end\n")
+
+
+def test_monte_carlo_and_worst_case_directives(capsys, tmp_path):
+    from openpe.cli import main
+    nl = parse(_MC)
+    mc = nl.mc()
+    assert len(mc.values) == 40 and mc.nominal == pytest.approx(7.5, abs=1e-3) and mc.yield_fraction == 1.0
+    assert 0.003 < mc.values.std() < 0.03 and mc.values.mean() == pytest.approx(7.5, abs=0.01)
+    assert np.allclose(parse(_MC).mc().values, mc.values)                                 # seeded: reproducible
+    wc = nl.worst()
+    assert wc.nominal == pytest.approx(7.5, abs=1e-3) and wc.low == pytest.approx(7.5 * (1 - 0.0053), abs=0.01) and wc.high == pytest.approx(7.5 * (1 + 0.0053), abs=0.01)
+    f = tmp_path / "mc.net"
+    f.write_text(_MC)
+    assert main(["run", str(f)]) == 0
+    out = capsys.readouterr().out
+    assert "Monte Carlo, 40 runs" in out and "worst case" in out
+    for bad in (".mc mean V(out) R1=1%", ".mc 10 mean V(out)", ".worst mean R1=1%"):
+        with pytest.raises(ValueError):
+            parse("V1 a 0 1\nR1 a 0 1\n.tran 1u 1m\n" + bad + "\n")
+
+
+def test_initial_condition_directive():
+    nl = parse("* rc decay\nR1 out 0 1k\nC1 out 0 1u\n.ic V(out)=2\n.tran 10u 5m init=ic\n.end\n")
+    res = nl.run()
+    assert res["V(out)"][1] == pytest.approx(2.0 * math.exp(-10e-6 / 1e-3), abs=0.05) and res["V(out)"][-1] < 0.02
+    assert not nl.warnings
+    bad = parse("* nothing to charge\nR1 out 0 1k\nR2 out 0 1k\n.ic V(out)=2\n.tran 10u 1m\n.end\n")
+    assert any(".ic" in w for w in bad.warnings)

@@ -785,6 +785,12 @@ def main(argv=None):
             if args.plot or args.show:
                 names = [n for n in plot_names if n in r] or [f"V({n})" for n in r.names[:1]]
                 r.plot(*[[n] for n in names], save=f"{stem}_dc.png" if stem else None, show=args.show)
+        elif a[0] == "tf":
+            print(nl.tf().to_text())
+        elif a[0] == "pz":
+            print(nl.pz().to_text())
+        elif a[0] == "sens":
+            print(nl.sens().to_text())
         elif a[0] == "noise":
             r = nl.noise()
             print(f"Noise at V({a[1]}): {r.onoise[0]:.4g} V/rtHz at {r.freq[0]:.4g} Hz, integrated {r.rms():.4g} V rms")
@@ -817,6 +823,15 @@ def main(argv=None):
             print(f"warning: .losses: {exc}", file=sys.stderr)
     for m in nl.measures:
         print(f"  {' '.join(m):<30} = {_measure(mres, m):.6g}")
+    for f0, sig, nh in nl.tran.get("_four", []):
+        try:
+            dc, rows, thd = mres.fourier(sig, f0, nh)
+            print(f"Fourier analysis of {sig} at {f0:.6g} Hz: DC {dc:.6g}, THD {100 * thd:.4g} %")
+            print(f"  {'harm':>4}{'freq Hz':>12}{'amplitude':>14}{'normalised':>12}{'phase deg':>11}")
+            for h, f, a, nrm, ph in rows:
+                print(f"  {h:4d}{f:12.6g}{a:14.6g}{nrm:12.5f}{ph:11.2f}")
+        except Exception as exc:
+            print(f"warning: .four {sig}: {exc}", file=sys.stderr)
     if nl.meters:
         from .analysis.instruments import read_all, report
         readings, meter_warns = read_all(mres, nl.meters)

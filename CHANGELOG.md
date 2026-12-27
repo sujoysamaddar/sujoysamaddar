@@ -17,6 +17,9 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Power systems: N-1 contingency, PV-curve voltage stability, unbalanced load flow, optimal power flow with LMPs.
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
+### Simulator
+* New analyses: transfer function (`.tf`), poles and zeros (`.pz`), DC sensitivity (`.sens`) and a Fourier table (`.four`, `Results.fourier`), also from the Python API (`circuit.tf / pz / sens`).
+
 ### VLSI
 * Design for test (fault simulation, ATPG, compaction, scan), clock-tree estimation, IR drop and electromigration, NBTI/HCI ageing, annealing placement with timing feedback, voltage scaling; `openpe vlsi atpg|place|age`.
 

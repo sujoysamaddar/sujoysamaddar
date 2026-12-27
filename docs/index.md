@@ -3,7 +3,7 @@
 | Page | Contents |
 |---|---|
 | [Getting started](getting-started.md) | Installation, running from PyCharm, the bundled examples |
-| [Circuit simulation](simulation.md) | Netlist format, analyses (`.tran`, `.op`, `.dc`, `.ac`, `.noise`, `.step`), changing values at run time, instruments, adaptive stepping, steady state, tolerance analysis, behavioural sources and model libraries, losses and thermal tools |
+| [Circuit simulation](simulation.md) | Netlist format, analyses (`.tran`, `.op`, `.dc`, `.ac`, `.noise`, `.tf`, `.pz`, `.sens`, `.four`, `.step`), changing values at run time, instruments, adaptive stepping, steady state, tolerance analysis, behavioural sources and model libraries, losses and thermal tools |
 | [Schematic editor and Studio](editor-and-studio.md) | The browser editor, the Tk desktop application, HTML reports |
 | [Power electronics](power-electronics.md) | Converter design and small-signal models, machines and drives, device losses, EMI, reliability, code generation, magnetics |
 | [Power-system studies](power-systems.md) | Load flow, short circuit, harmonics, protection, stability, contingency, unbalanced load flow, optimal power flow |

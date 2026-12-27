@@ -226,5 +226,22 @@ class Circuit:
         from .simulator import Simulator
         return Simulator(self, 1e-6, 0.0, **kw).noise_analysis(out, freqs, ref, temp, source)
 
+    def tf(self, out, source, ref="0", **kw):
+        """Transfer function (.tf): DC gain, input and output resistance; see :mod:`openpe.core.linear`."""
+        from . import linear
+        from .simulator import Simulator
+        return linear.transfer_function(Simulator(self, 1e-6, 0.0, **kw), out, source, ref)
+
+    def pz(self, out, source, ref="0", **kw):
+        """Poles and zeros (.pz) of V(out)/source about the operating point."""
+        from . import linear
+        from .simulator import Simulator
+        return linear.pole_zero(Simulator(self, 1e-6, 0.0, **kw), out, source, ref)
+
+    def sens(self, out, **kw):
+        """DC sensitivity (.sens) of V(out) to every resistor and independent source."""
+        from . import linear
+        return linear.sensitivity(self, out, **kw)
+
     def __repr__(self):
         return f"Circuit({self.title!r}, {len(self.elements)} elements, {len(self.blocks)} blocks)"

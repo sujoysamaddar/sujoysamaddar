@@ -173,6 +173,18 @@ class Netlist:
         a = next(a for a in self.analyses if a[0] == "ac")
         return self.circuit.ac(a[1])
 
+    def tf(self):
+        a = next(a for a in self.analyses if a[0] == "tf")
+        return self.circuit.tf(a[1], a[2])
+
+    def pz(self):
+        a = next(a for a in self.analyses if a[0] == "pz")
+        return self.circuit.pz(a[1], a[2])
+
+    def sens(self):
+        a = next(a for a in self.analyses if a[0] == "sens")
+        return self.circuit.sens(a[1])
+
     def noise(self):
         a = next(a for a in self.analyses if a[0] == "noise")
         return self.circuit.noise(a[1], a[3], ref=a[2], source=a[4])
@@ -537,8 +549,20 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                                      kwn.get("source")))
                 elif d == ".ac":
                     analyses.append(("ac", _freqs(*tok[1:5])))
+                elif d == ".tf":
+                    # .tf V(out) V1
+                    analyses.append(("tf", tok[1][2:-1].split(",")[0], tok[2]))
+                elif d == ".pz":
+                    # .pz V(out) V1
+                    analyses.append(("pz", tok[1][2:-1].split(",")[0], tok[2]))
+                elif d == ".sens":
+                    # .sens V(out)
+                    analyses.append(("sens", tok[1][2:-1].split(",")[0]))
                 elif d == ".plot":
                     plots.extend([_split_overlay(g) for g in tok[1:]])
+                elif d == ".four":
+                    # .four 1k V(out) [harmonics]
+                    tran.setdefault("_four", []).append((parse_value(tok[1]), tok[2], int(tok[3]) if len(tok) > 3 else 9))
                 elif d == ".window":
                     tran["_window"] = parse_value(tok[1])
                 elif d in (".measure", ".meas"):

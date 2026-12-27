@@ -781,7 +781,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 if kind == "M" and len(pos) == 5:      # drop bulk node
                     pos = pos[:3] + pos[4:]
                 keep = {"D": ("is", "n", "rs", "bv", "ibv", "cj", "tt", "cjo", "vj", "m", "fc"),
-                        "Q": ("is", "bf", "br", "vaf"),
+                        "Q": ("is", "bf", "br", "vaf", "tf", "tr", "cje", "cjc", "vje", "mje", "vjc", "mjc", "fc"),
                         "M": ("vto", "kp", "w", "l", "lam", "lambda")}[kind]
                 kw = {**{k: v for k, v in mparams.items() if k in keep}, **kw}
             elif kind == "M" and len(pos) == 5 and pos[4].upper() in ("NMOS", "PMOS"):

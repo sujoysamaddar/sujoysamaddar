@@ -856,6 +856,8 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 c.add(el.Switch(head, pos[0], pos[1], pos[2], **opts))
             elif kind == "Q":
                 c.add(el.Thyristor(head, pos[0], pos[1], pos[2], **{k: _num(v) for k, v in kw.items()}))
+            elif head.upper().startswith("TL"):     # lossless transmission line: TL1 p1 p2 z0=50 td=5n  (a plain 'T' is the transformer)
+                c.add(dv.TransmissionLine(head, pos[0], pos[1], **{k: _num(v) for k, v in kw.items()}))
             elif kind == "T":
                 c.add(el.Transformer(head, *pos[:4], parse_value(pos[4]), **{k: _num(v) for k, v in kw.items()}))
             elif kind == "K":

@@ -245,6 +245,17 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Transmission line
+
+```
+TL1 a b z0=50 td=5n         # lossless line (a plain T is the transformer): characteristic impedance 50 ohm, one-way delay 5 ns (python: devices.TransmissionLine("T1", "a", "b", 50.0, 5e-9))
+```
+
+A single-ended lossless line (both ports against ground) solved by the method of characteristics: every port is `1/Z0` in parallel with the wave that left the other end `td` ago, so delay, reflections from
+any termination and ringing are exact to the time step (the delay is interpolated linearly and must be at least one step). At DC it is a straight connection, and in AC the exact two-port gives
+quarter-wave transformers, half-wave repeaters and stubs (`openpe.core.devices.TransmissionLine` docstring has the formulas). Probes `I1(TL1)`, `I2(TL1)` are the currents into each port. Poles and zeros are not
+defined for it (it is not rational in `s`) and are rejected. Cable loss is not modelled: add series resistors at the ends.
+
 ### MOSFET weak inversion
 
 The level-1 MOSFET cuts off sharply at its threshold. `nsub` (a `MOSFET(...)` argument or `NSUB=` in a `.model NMOS/PMOS`) switches on a smooth weak-inversion model,

@@ -1,4 +1,4 @@
-"""Linear small-signal analyses about the DC operating point: transfer function (.tf), poles and zeros (.pz), DC sensitivity (.sens) and loop gain (.stab).
+"""Linear small-signal analyses about the DC operating point: transfer function (.tf), poles and zeros (.pz), DC sensitivity (.sens), loop gain (.stab), driving-point impedance (.zin) and root locus.
 
     circuit.tf("out", source="V1")         # DC gain, input resistance seen by the source, output resistance at the node
     circuit.pz("out", source="V1")         # poles and zeros (rad/s, complex) of V(out)/source; .poles_hz, .zeros_hz, .stable, .dc_gain
@@ -290,3 +290,117 @@ def loop_gain(sim, source, freqs, reverse=False):
             iz = -iz
         ti[n] = iz / (1.0 - iz)
     return LoopGain(freqs, (tv * ti - 1.0) / (tv + ti + 2.0), tv, ti)
+
+
+@dataclass
+class Impedance:
+    freq: np.ndarray
+    z: np.ndarray                  # complex driving-point impedance (ohm)
+    p: str
+    n: str
+
+    @property
+    def mag(self):
+        return np.abs(self.z)
+
+    @property
+    def phase_deg(self):
+        return np.degrees(np.unwrap(np.angle(self.z)))
+
+    def resonances(self):
+        """Frequencies (Hz) of impedance extrema: ``[(f, |Z|, 'series' | 'parallel')]`` (minima are series resonances, maxima parallel / anti-resonances)."""
+        m = np.log(np.maximum(self.mag, 1e-300))
+        out = []
+        for i in range(1, len(m) - 1):
+            if m[i] < m[i - 1] and m[i] < m[i + 1]:
+                out.append((float(self.freq[i]), float(self.mag[i]), "series"))
+            elif m[i] > m[i - 1] and m[i] > m[i + 1]:
+                out.append((float(self.freq[i]), float(self.mag[i]), "parallel"))
+        return out
+
+    def to_text(self):
+        r = self.resonances()
+        return (f"impedance between {self.p} and {self.n}: |Z| {self.mag[0]:.4g} ohm at {self.freq[0]:.4g} Hz to {self.mag[-1]:.4g} ohm at {self.freq[-1]:.4g} Hz"
+                + "".join(f"\n  {k} resonance at {f:.4g} Hz, |Z| = {z:.4g} ohm" for f, z, k in r))
+
+
+def impedance(sim, p, n, freqs):
+    """Driving-point impedance between nodes ``p`` and ``n`` (ground by default): a 1 A AC current into ``p`` out of ``n`` with every independent source zeroed, ``Z = V(p) - V(n)``."""
+    ip, inn = _node_index(sim, p), _node_index(sim, n)
+    if ip < 0 and inn < 0:
+        raise ValueError("both terminals are ground")
+    ctx = sim._prepare()
+    sim._operating_point(ctx)
+    ctx.method = "dc"
+    freqs = np.asarray(freqs, float)
+    z = np.zeros(len(freqs), complex)
+    drive = np.zeros(sim.size, complex)
+    if ip >= 0:
+        drive[ip] += 1.0
+    if inn >= 0:
+        drive[inn] -= 1.0
+    for k, f in enumerate(freqs):
+        Y = np.zeros((sim.size, sim.size), complex)
+        scratch = np.zeros(sim.size, complex)
+        for e in sim.elements:
+            e.stamp_ac(Y, scratch, 2 * np.pi * f, ctx)
+        for i in range(len(sim.nodes)):
+            Y[i, i] += sim.gmin
+        x = np.linalg.solve(Y, drive)
+        z[k] = (x[ip] if ip >= 0 else 0.0) - (x[inn] if inn >= 0 else 0.0)
+    return Impedance(freqs, z, p, n)
+
+
+@dataclass
+class RootLocus:
+    parameter: str
+    values: np.ndarray
+    poles: list                    # per value, array of complex poles (rad/s)
+    zeros: list
+
+    def stable_range(self):
+        """(first, last) parameter value with all poles in the left half plane, or None."""
+        ok = [v for v, p in zip(self.values, self.poles) if np.all(p.real < 0)]
+        return (float(min(ok)), float(max(ok))) if ok else None
+
+    def stability_boundary(self):
+        """Parameter value where the stability changes (linear interpolation of the largest real part), or None."""
+        mr = np.array([p.real.max() if len(p) else -np.inf for p in self.poles])
+        for i in range(len(mr) - 1):
+            if mr[i] * mr[i + 1] < 0:
+                f = mr[i] / (mr[i] - mr[i + 1])
+                return float(self.values[i] + f * (self.values[i + 1] - self.values[i]))
+        return None
+
+    def plot(self, save=None):                       # pragma: no cover - drawing
+        import matplotlib
+        matplotlib.use("Agg", force=False)
+        import matplotlib.pyplot as plt
+        fig, ax = plt.subplots(figsize=(6, 5))
+        for v, p in zip(self.values, self.poles):
+            ax.plot(p.real, p.imag, "x", ms=4, color="C0")
+        ax.axvline(0, color="grey", lw=0.8)
+        ax.set_xlabel("real (rad/s)")
+        ax.set_ylabel("imaginary (rad/s)")
+        ax.set_title(f"Root locus against {self.parameter}")
+        if save:
+            fig.savefig(save, dpi=120)
+        return fig
+
+
+def root_locus(circuit, out, source, parameter, values, ref="0", **sim_kw):
+    """Poles and zeros of V(out)/source for each value of a component ``parameter`` (a name accepted by ``Circuit.set_value``, or ``"name.attribute"`` such as ``"G1.gm"``)."""
+    from .simulator import Simulator
+    values = np.asarray(values, float)
+    poles, zeros = [], []
+    for v in values:
+        c = circuit.copy()
+        if "." in parameter:                                     # 'G1.gm': a named parameter of a multi-parameter component
+            name, attr = parameter.rsplit(".", 1)
+            c.set_value(name, **{attr: float(v)})
+        else:
+            c.set_value(parameter, float(v))
+        pz = pole_zero(Simulator(c, 1e-6, 0.0, **sim_kw), out, source, ref)
+        poles.append(pz.poles)
+        zeros.append(pz.zeros)
+    return RootLocus(parameter, values, poles, zeros)

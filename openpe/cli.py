@@ -794,6 +794,8 @@ def main(argv=None):
             print(nl.pz().to_text())
         elif a[0] == "sens":
             print(nl.sens().to_text())
+        elif a[0] == "zin":
+            print(nl.zin().to_text())
         elif a[0] == "stab":
             print(nl.stab().to_text())
         elif a[0] == "noise":

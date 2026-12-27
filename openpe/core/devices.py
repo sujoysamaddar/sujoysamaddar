@@ -176,6 +176,67 @@ def Zener(name, a, k, bv, ibv=1e-3, **kw):
 
 
 # ---------------------------------------------------------------------------
+# Real inductor and capacitor (parasitic macromodels)
+# ---------------------------------------------------------------------------
+class RealInductor(Element):
+    """Inductor with its parasitics: series winding resistance ``dcr``, parallel winding capacitance ``cp`` (which sets the self-resonance
+    ``1 / (2 pi sqrt(L cp))``) and a parallel loss resistance ``rp`` standing for core and proximity loss (a high-frequency damping of the resonance).
+
+    Built from ordinary primitives when the circuit is compiled; the inductor itself keeps the name, so ``I(L1)`` is the current in the ideal inductance, not the terminal current.
+    """
+
+    def __init__(self, name, a, b, l, dcr=0.0, cp=0.0, rp=0.0, ic=0.0):
+        super().__init__(name, a, b)
+        self.l, self.dcr, self.cp, self.rp, self.ic = float(l), float(dcr), float(cp), float(rp), float(ic)
+        if self.l <= 0:
+            raise ValueError(f"{name}: inductance must be > 0")
+
+    def expand(self):
+        from .elements import Inductor
+        a, b = self.nodes
+        n = self.name
+        out, x = [], a
+        if self.dcr > 0:
+            x = f"{n}#x"
+            out.append(Resistor(f"{n}_dcr", a, x, self.dcr))
+        out.append(Inductor(n, x, b, self.l, self.ic))
+        if self.rp > 0:
+            out.append(Resistor(f"{n}_rp", x, b, self.rp))
+        if self.cp > 0:
+            out.append(Capacitor(f"{n}_cp", a, b, self.cp))
+        return out
+
+
+class RealCapacitor(Element):
+    """Capacitor with its parasitics: equivalent series resistance ``esr``, series inductance ``esl`` (series resonance ``1 / (2 pi sqrt(esl C))``, impedance ``esr`` there) and a parallel leakage
+    resistance ``rleak``.  The capacitor keeps the name (``V`` across it is the ideal capacitor's voltage, not the terminal voltage); ``ic`` is its initial voltage."""
+
+    def __init__(self, name, a, b, c, esr=0.0, esl=0.0, rleak=0.0, ic=0.0):
+        super().__init__(name, a, b)
+        self.c, self.esr, self.esl, self.rleak, self.ic = float(c), float(esr), float(esl), float(rleak), float(ic)
+        if self.c <= 0:
+            raise ValueError(f"{name}: capacitance must be > 0")
+
+    def expand(self):
+        from .elements import Inductor
+        a, b = self.nodes
+        n = self.name
+        out, x = [], a
+        if self.esl > 0:
+            y = f"{n}#l"
+            out.append(Inductor(f"{n}_esl", x, y, self.esl))
+            x = y
+        if self.esr > 0:
+            y = f"{n}#r"
+            out.append(Resistor(f"{n}_esr", x, y, self.esr))
+            x = y
+        out.append(Capacitor(n, x, b, self.c, self.ic))
+        if self.rleak > 0:
+            out.append(Resistor(f"{n}_rleak", x, b, self.rleak))
+        return out
+
+
+# ---------------------------------------------------------------------------
 # Lossless transmission line
 # ---------------------------------------------------------------------------
 class TransmissionLine(Element):

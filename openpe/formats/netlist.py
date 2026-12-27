@@ -825,8 +825,12 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
             elif kind == "L" and "isat" in kw:
                 c.add(dv.SaturableInductor(head, pos[0], pos[1], parse_value(pos[2]), _num(kw["isat"]),
                                            lsat=_num(kw["lsat"]) if "lsat" in kw else None, ic=_num(kw.get("ic", 0))))
+            elif kind == "L" and ({"dcr", "cp", "rp"} & set(kw)):       # L1 a b 10u dcr=10m cp=5p rp=20k
+                c.add(dv.RealInductor(head, pos[0], pos[1], parse_value(pos[2]), dcr=_num(kw.get("dcr", 0)), cp=_num(kw.get("cp", 0)), rp=_num(kw.get("rp", 0)), ic=_num(kw.get("ic", 0))))
             elif kind == "L":
                 c.add(el.Inductor(head, pos[0], pos[1], parse_value(pos[2]), _num(kw.get("ic", 0))))
+            elif kind == "C" and ({"esr", "esl", "rleak"} & set(kw)):   # C1 a b 100u esr=20m esl=5n rleak=1meg
+                c.add(dv.RealCapacitor(head, pos[0], pos[1], parse_value(pos[2]), esr=_num(kw.get("esr", 0)), esl=_num(kw.get("esl", 0)), rleak=_num(kw.get("rleak", 0)), ic=_num(kw.get("ic", 0))))
             elif kind == "C":
                 c.add(el.Capacitor(head, pos[0], pos[1], parse_value(pos[2]), _num(kw.get("ic", 0))))
             elif kind in "VI":

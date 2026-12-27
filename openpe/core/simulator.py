@@ -64,7 +64,7 @@ class Simulator:
     def __init__(self, circuit, dt, t_end, method="trap", record_every=1,
                  t_record_start=0.0, max_iter=50, damp_switching=True,
                  cache_size=4096, record=None, gmin=1e-12, initial="ic",
-                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9, adaptive=False, event_tol=2.5e-3, min_seg=0.02, banks=True, bank_min=8, sparse_min=100):
+                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9, adaptive=False, event_tol=2.5e-3, min_seg=0.02, banks=True, bank_min=8, sparse_min=100, stop_when=None):
         if method not in ("trap", "be"):
             raise ValueError("method must be 'trap' or 'be'")
         self.circuit = circuit.copy()
@@ -83,6 +83,7 @@ class Simulator:
         self.adaptive, self.event_tol, self.min_seg = bool(adaptive), float(event_tol), float(min_seg)
         self.use_banks, self.bank_min = bool(banks), int(bank_min)
         self.sparse_min = int(sparse_min)
+        self.stop_when = _parse_stop(stop_when)    # [(signal, op, level)]: the run ends the first step any condition holds
         self._sparse_used = False
         import importlib.util
         self.sparse_ok = importlib.util.find_spec("scipy") is not None
@@ -765,6 +766,7 @@ class Simulator:
 
         n_steps = int(round(self.t_end / self.dt))
         rec_t, rec = [], []
+        stopped = None
         self._rec_names = None
 
         def record(t):
@@ -807,14 +809,18 @@ class Simulator:
                 self.hook(ctx, n)
             self._eval_control(ctx)
 
-            if ctx.t >= self.t_record_start - 1e-15 and n % self.record_every == 0:
+            stop = self._check_stop(ctx) if self.stop_when else None
+            if ctx.t >= self.t_record_start - 1e-15 and (n % self.record_every == 0 or stop):
                 record(ctx.t)
+            if stop:
+                stopped = {"time": ctx.t, "signal": stop[0], "op": stop[1], "level": stop[2], "value": stop[3], "step": n}
+                break
             if progress and n / n_steps >= next_report:
                 print(f"  {100 * n / n_steps:5.1f}%  t={ctx.t:.4g}s")
                 next_report += 0.1
         for b in self.banks:
             b.sync()
-        self.stats["steps"] = n_steps
+        self.stats["steps"] = stopped["step"] if stopped else n_steps
         self.stats["cpu_time"] = time.perf_counter() - t0
         if self.stats["nonconverged"]:
             warnings.warn(f"switch-state iteration did not converge in {self.stats['nonconverged']} steps")
@@ -831,6 +837,7 @@ class Simulator:
             "dt": self.dt,
             "element_nodes": {e.name: e.nodes for e in self.elements},
             "stats": dict(self.stats),
+            "stopped": stopped,                   # None, or {time, signal, op, level, value, step} of the '.stop' condition that ended the run
             "changes": [c.to_dict() for c in self.circuit.changes],
             "element_types": {e.name: type(e).__name__ for e in self.elements},
             "storage": [{"name": e.name, "kind": "C" if isinstance(e, el.Capacitor) else "L",
@@ -838,6 +845,28 @@ class Simulator:
                         for e in self.elements if isinstance(e, (el.Capacitor, el.Inductor))],
         }
         return Results(np.array(rec_t), data, meta)
+
+    def _check_stop(self, ctx):
+        for sig, op, level in self.stop_when:
+            if sig.startswith("V(") and sig.endswith(")"):
+                inner = sig[2:-1]
+                try:
+                    if "," in inner:
+                        a, b = (t.strip() for t in inner.split(","))
+                        v = ctx.node_voltage(a) - ctx.node_voltage(b)
+                    else:
+                        v = ctx.node_voltage(inner)
+                except KeyError:
+                    raise ValueError(f"stop condition: unknown signal {sig!r}") from None
+            elif sig in ctx._probes:
+                v = ctx._probes[sig]
+            elif sig in ctx.signals:
+                v = ctx.signals[sig]
+            else:
+                raise ValueError(f"stop condition: unknown signal {sig!r}")
+            if (op == ">" and v > level) or (op == "<" and v < level):
+                return sig, op, level, float(v)
+        return None
 
     def _record_names(self, ctx):
         f = self.record_filter
@@ -853,6 +882,27 @@ class Simulator:
             probes = [p for p in probes if p in keep]
             sigs = [s for s in sigs if s in keep]
         return nodes, probes, sigs
+
+
+def _parse_stop(spec):
+    """``stop_when`` as [(signal, '>' | '<', level)] from a tuple, a list of tuples or strings such as 'V(out) > 15'."""
+    if not spec:
+        return []
+    if isinstance(spec, (str, tuple)):
+        spec = [spec]
+    out = []
+    for item in spec:
+        if isinstance(item, str):
+            parts = item.replace(">", " > ").replace("<", " < ").split()
+            if len(parts) != 3:
+                raise ValueError(f"stop condition {item!r}: expected 'SIGNAL > LEVEL' or 'SIGNAL < LEVEL'")
+            item = tuple(parts)
+        sig, op, level = item
+        if op not in (">", "<"):
+            raise ValueError(f"stop condition operator must be '>' or '<', got {op!r}")
+        from .units import parse_value
+        out.append((str(sig), op, float(parse_value(level)) if isinstance(level, str) else float(level)))
+    return out
 
 
 class OPResult:

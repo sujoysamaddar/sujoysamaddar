@@ -198,6 +198,11 @@ class Results:
         b = 2 * np.mean(y * np.cos(w * tt))
         return float(math.hypot(a, b)), float(math.degrees(math.atan2(b, a)))
 
+    @property
+    def stopped(self):
+        """``None`` if the run reached its end time, else the ``.stop`` condition that ended it (time, signal, op, level, value)."""
+        return self.meta.get("stopped")
+
     def fourier(self, name, f0, n_harmonics=9, cycles=1):
         """SPICE-style Fourier table (.four): DC component and, for harmonics 1..n, amplitude, normalised amplitude and phase (deg, cosine reference);
         returns ``(dc, rows, thd)`` with rows ``(harmonic, frequency, amplitude, normalised, phase)`` and the THD ratio from the listed harmonics."""

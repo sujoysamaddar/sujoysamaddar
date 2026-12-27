@@ -233,6 +233,17 @@ voltage injection and a shunt current injection and combines them with Middlebro
 (a single voltage injection is not: the test suite shows it off by 15 % at low frequency and compares the two-injection result with Bode's return ratio to 1e-6). Use `reverse=True` if the source is written the other way round.
 T is positive at low frequency for negative feedback; the phase margin is 180 degrees plus the phase of T at the first unity-gain crossing.
 
+### Stop conditions
+
+```
+.tran 10u 20m
+.stop V(out) > 15            # or I(L1) > 30, Vce(Q1) < 0.2 ...: any node voltage, device probe or control signal; several lines combine with OR
+```
+
+`circuit.simulate(..., stop_when=["V(out) > 15", ("I(L1)", ">", 30)])` does the same from Python. The run ends at the first step a condition holds (that point is recorded), `res.stopped` holds
+`{time, signal, op, level, value, step}` (or `None` if the end time was reached), and `openpe run` prints it. Useful for overvoltage and overcurrent trips, start-up time measurements and
+shortening a long run once a result is known. The trip time is resolved to the time step.
+
 ### Network parameters and Touchstone export
 
 ```python

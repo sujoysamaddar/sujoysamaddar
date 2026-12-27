@@ -359,3 +359,30 @@ def test_csv_exports_and_plots_run(tmp_path):
     sp.add(pe.Resistor("R", "a", "0", 100.0))
     sp.sparams(["a"], [1e3, 1e4]).plot(save=str(tmp_path / "s.png"))
     assert all((tmp_path / n).stat().st_size > 1000 for n in ("z.png", "t.png", "f.png", "s.png"))
+
+
+# ------------------------------------------------------------------------------------------ stop conditions
+def test_stop_conditions_end_the_run_at_the_trip_point(capsys, tmp_path):
+    from openpe.cli import main
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "in", "0", 10.0), pe.Resistor("R1", "in", "out", 1e3), pe.Capacitor("C1", "out", "0", 1e-6))
+    full = c.simulate(10e-6, 20e-3)
+    assert full.stopped is None
+    r = c.simulate(10e-6, 20e-3, stop_when="V(out) > 6.0")
+    t_trip = -1e-3 * math.log(1 - 0.6)
+    assert r.stopped["signal"] == "V(out)" and r.stopped["time"] == pytest.approx(t_trip, abs=1.5e-5) and r.t[-1] == r.stopped["time"]
+    assert r["V(out)"][-1] > 6.0 > r["V(out)"][-2] and len(r.t) < len(full.t) // 10
+    assert c.simulate(10e-6, 20e-3, stop_when=[("V(out)", ">", 99.0)]).stopped is None            # never reached: runs to the end
+    low = c.simulate(10e-6, 20e-3, stop_when=("I(R1)", "<", 2e-3))                                 # a probe, falling through a level
+    assert low.stopped["signal"] == "I(R1)" and low.stopped["value"] < 2e-3
+    either = c.simulate(10e-6, 20e-3, stop_when=["V(out) > 9", "V(out) > 2"])                      # several conditions: the first to hold wins
+    assert either.stopped["level"] == 2.0
+    for bad in ("V(out) = 3", "V(out) >", ("V(out)", "~", 1.0)):
+        with pytest.raises(ValueError):
+            c.simulate(10e-6, 1e-3, stop_when=bad)
+    with pytest.raises(ValueError):
+        c.simulate(10e-6, 1e-3, stop_when="V(nowhere) > 1")
+    f = tmp_path / "trip.net"
+    f.write_text("* trip\nV1 in 0 10\nR1 in out 1k\nC1 out 0 1u\n.tran 10u 20m\n.stop V(out) > 6.0\n.end\n")
+    assert parse(f.read_text()).run().stopped["step"] == 92
+    assert main(["run", str(f)]) == 0 and "stopped at t = 0.00092" in capsys.readouterr().out

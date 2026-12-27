@@ -631,6 +631,9 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 elif d in (".mc", ".worst"):
                     # .mc 100 mean V(out) R1=1% C1=20% [seed=1] [workers=2] [limits=lo,hi]    .worst mean V(out) R1=1% C1=20%
                     analyses.append(_tolerance_directive(d, tok[1:]))
+                elif d == ".stop":
+                    # .stop V(out) > 15   (end the transient the first step the condition holds; several .stop lines combine with OR)
+                    tran.setdefault("stop_when", []).append(" ".join(tok[1:]))
                 elif d == ".ic":
                     # .ic V(n)=1.2 V(m)=0   (initial node voltages for the transient: applied to capacitors from the node to ground)
                     for item in tok[1:]:

@@ -834,6 +834,9 @@ def main(argv=None):
     st = res.meta["stats"]
     print(f"{nl.circuit.title}: {st['steps']} steps, {st['factorizations']} matrix factorisations, "
           f"{st['cpu_time']:.2f} s CPU")
+    if res.stopped:
+        sp = res.stopped
+        print(f"stopped at t = {sp['time']:.6g} s: {sp['signal']} {sp['op']} {sp['level']:g} (value {sp['value']:.6g})")
     window = args.window or nl.window
     mres = res.last(window) if window else res
     if nl.losses is not None:

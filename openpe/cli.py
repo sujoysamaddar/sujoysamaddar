@@ -11,6 +11,51 @@ def _measure(res, spec):
     return measure(res, spec)
 
 
+def _fmt_key(k):
+    return ", ".join(f"{x:.6g}" for x in k) if isinstance(k, tuple) else f"{k:.6g}" if isinstance(k, (int, float)) else str(k)
+
+
+def _run_steps_cli(nl, args, stem):
+    """Run a '.step' sweep: one transient per point, a table of every '.measure' against the step value(s), optional CSV and an overlay plot."""
+    header, rows, runs = nl.step_table(workers=getattr(args, "workers", 1), window=args.window or None)
+    print(f"{nl.circuit.title}: {len(rows)} .step points ({', '.join(n for n, _ in nl.steps)})")
+    cols = [header[0]] + header[1:]
+    width = [max(len(c), 12) for c in cols]
+    if len(header) == 1:
+        print("  (add .measure lines to tabulate results against the step values)")
+    else:
+        print("  " + "  ".join(c.rjust(w) for c, w in zip(cols, width)))
+        for r in rows:
+            print("  " + "  ".join(([_fmt_key(r[0])] + [f"{v:.6g}" for v in r[1:]])[i].rjust(w) for i, w in enumerate(width)))
+    if args.csv:
+        import csv
+        with open(args.csv, "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            w.writerow(header)
+            for r in rows:
+                w.writerow([_fmt_key(r[0])] + [f"{v:.9g}" for v in r[1:]])
+        print(f"table written to {args.csv}")
+    if args.plot or args.show:
+        import matplotlib
+        if not args.show:
+            matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        names = [n for grp in nl.plots for n in ([grp] if isinstance(grp, str) else grp)] or [next(iter(runs.values())).names[0]]
+        fig, ax = plt.subplots(figsize=(8, 4))
+        for key, res in runs.items():
+            ax.plot(res.t, res[names[0]], label=_fmt_key(key))
+        ax.set_xlabel("time (s)")
+        ax.set_ylabel(names[0])
+        ax.legend(fontsize=7)
+        ax.grid(True, alpha=0.3)
+        if args.plot:
+            fig.savefig(args.plot, dpi=120)
+            print(f"plot written to {args.plot}")
+        if args.show:
+            plt.show()
+    return 0
+
+
 def _solve(text, spec, target, save):
     """--solve LABEL=LO:HI[:log] --target "MEASURE=VALUE"."""
     from .analysis.tuning import solve_for
@@ -431,6 +476,7 @@ def main(argv=None):
     r.add_argument("--set", action="append", default=[], metavar="LABEL=VALUE",
                    help="override a value without editing the file, e.g. --set R1.value=4.7k --set vin=24 "
                         "(repeatable; see --list-params)")
+    r.add_argument("--workers", type=int, default=1, help="run the points of a .step sweep in this many processes")
     r.add_argument("--list-params", action="store_true", help="list the adjustable values and exit")
     r.add_argument("--solve", metavar="LABEL=LO:HI[:log]",
                    help="find the value of a parameter that reaches --target, searching between LO and HI "
@@ -830,6 +876,8 @@ def main(argv=None):
                 r.plot(*outs, save=f"{stem}_ac.png" if stem else None, show=args.show)
     if not nl.tran:
         return 0
+    if nl.steps:
+        return _run_steps_cli(nl, args, stem)
     res = nl.run()
     st = res.meta["stats"]
     print(f"{nl.circuit.title}: {st['steps']} steps, {st['factorizations']} matrix factorisations, "

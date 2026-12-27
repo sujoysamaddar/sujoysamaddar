@@ -250,23 +250,59 @@ class Netlist:
         return self.circuit.simulate(**kw)
 
 
-def _run_steps(self, **overrides):
-    """Run the transient once per '.step' value -> {value: Results} (several '.step' lines make a
-    Cartesian product with tuple keys)."""
+def _step_job(args):
+    """One '.step' point in a worker process: re-parse with the parameter values and run the transient."""
+    text, title, base, names, combo, overrides = args
+    return parse(text, title=title, _overrides=dict(zip(names, combo)), base_dir=base, _nostep=True).run(**overrides)
+
+
+def _run_steps(self, workers=1, **overrides):
+    """Run the transient once per '.step' value -> {value: Results} (several '.step' lines make a Cartesian product with tuple keys).
+    ``workers > 1`` runs the points in forked processes (Linux / macOS); the order of the result is that of the steps."""
     if not self.steps:
         return {None: self.run(**overrides)}
     if self.source is None:
         raise ValueError("netlist was not built from text, cannot re-parse for .step")
     import itertools
     text, title, base = self.source
-    out = {}
     names = [n for n, _ in self.steps]
-    for combo in itertools.product(*[v for _, v in self.steps]):
-        nl = parse(text, title=title, _overrides=dict(zip(names, combo)), base_dir=base, _nostep=True)
-        out[combo[0] if len(combo) == 1 else combo] = nl.run(**overrides)
-    return out
+    combos = list(itertools.product(*[v for _, v in self.steps]))
+    jobs = [(text, title, base, names, combo, overrides) for combo in combos]
+    results = None
+    if workers and workers > 1 and len(jobs) > 1:
+        import multiprocessing as mp
+        try:
+            ctx = mp.get_context("fork")
+        except ValueError:                                      # no fork on this platform: run serially
+            ctx = None
+        if ctx is not None:
+            with ctx.Pool(min(int(workers), len(jobs))) as pool:
+                results = pool.map(_step_job, jobs)
+    if results is None:
+        results = [_step_job(j) for j in jobs]
+    return {(c[0] if len(c) == 1 else c): r for c, r in zip(combos, results)}
 
 
+def _step_table(self, workers=1, window=None, **overrides):
+    """Run all '.step' points and evaluate every '.measure' on each: returns ``(header, rows)`` with the step value(s) first."""
+    from ..analysis.measures import measure
+    runs = self.run_steps(workers=workers, **overrides)
+    win = window or self.window
+    header = [" x ".join(n for n, _ in self.steps) if self.steps else "run"] + [" ".join(m) for m in self.measures]
+    rows = []
+    for key, res in runs.items():
+        r = res.last(win) if win else res
+        vals = []
+        for m in self.measures:
+            try:
+                vals.append(float(measure(r, m)))
+            except (ValueError, KeyError):
+                vals.append(float("nan"))
+        rows.append([key] + vals)
+    return header, rows, runs
+
+
+Netlist.step_table = _step_table  # type: ignore[attr-defined]
 Netlist.run_steps = _run_steps  # type: ignore[attr-defined]
 
 

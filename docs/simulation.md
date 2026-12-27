@@ -233,6 +233,20 @@ voltage injection and a shunt current injection and combines them with Middlebro
 (a single voltage injection is not: the test suite shows it off by 15 % at low frequency and compares the two-injection result with Bode's return ratio to 1e-6). Use `reverse=True` if the source is written the other way round.
 T is positive at low frequency for negative feedback; the phase margin is 180 degrees plus the phase of T at the first unity-gain crossing.
 
+### Parameter sweeps (`.step`) from the command line
+
+```
+.param RV=1k
+.step param RV list 500 1k 2k          # several .step lines make a Cartesian product
+.tran 10u 5m
+.measure cross V(out) 2.5 rise
+.measure final V(out)
+```
+
+`openpe run net.cir --workers 4 --csv table.csv --plot overlay.png` runs one transient per point (in parallel with `--workers`, on Linux and macOS), prints a table with a row per step value
+and a column per `.measure`, writes it to CSV and overlays the first plotted signal of every run. From Python: `nl.step_table(workers=4)` returns `(header, rows, runs)` and
+`nl.run_steps(workers=4)` the raw `{value: Results}`.
+
 ### Solver options
 
 ```

@@ -457,3 +457,34 @@ def test_options_are_applied_to_every_analysis():
     assert full.tf().gain == pytest.approx(0.5) and len(full.pz().poles) == 1 and "R1" in full.sens().rows and len(full.zin().freq) > 5
     with pytest.raises(ValueError):
         parse("* bad\nR1 a 0 1\n.options reltol=abc\n.end\n")
+
+
+# ------------------------------------------------------------------------------------------ .step sweeps from the command line
+_STEP = ("* rc step\n.param RV=1k\nV1 in 0 PULSE(0 5 0 1n 1n 1 2)\nR1 in out {RV}\nC1 out 0 1u\n.step param RV list 500 1k 2k\n.tran 10u 5m\n"
+         ".measure cross V(out) 2.5 rise\n.measure final V(out)\n.end\n")
+
+
+def test_step_table_and_parallel_runs_agree(tmp_path, capsys):
+    from openpe.cli import main
+    header, rows, runs = parse(_STEP).step_table()
+    assert header == ["RV", "cross V(out) 2.5 rise", "final V(out)"] and [r[0] for r in rows] == [500.0, 1000.0, 2000.0]
+    for r in rows:
+        assert r[1] == pytest.approx(r[0] * 1e-6 * math.log(2), rel=0.02)                              # time to reach half the step: R C ln 2
+    _, par, _ = parse(_STEP).step_table(workers=3)
+    assert [r[0] for r in par] == [r[0] for r in rows] and np.allclose([r[1:] for r in par], [r[1:] for r in rows])
+    f = tmp_path / "step.net"
+    f.write_text(_STEP)
+    assert main(["run", str(f), "--workers", "2", "--csv", str(tmp_path / "t.csv"), "--plot", str(tmp_path / "p.png")]) == 0
+    out = capsys.readouterr().out
+    assert "3 .step points" in out and "cross V(out) 2.5 rise" in out
+    assert (tmp_path / "t.csv").read_text().splitlines()[0] == "RV,cross V(out) 2.5 rise,final V(out)" and (tmp_path / "p.png").stat().st_size > 1000
+
+
+def test_two_step_lines_make_a_cartesian_product():
+    text = ("* two\n.param RV=1k\n.param CV=1u\nV1 in 0 5\nR1 in out {RV}\nC1 out 0 {CV}\n.step param RV list 1k 2k\n.step param CV list 1u 2u 3u\n.tran 10u 1m\n"
+            ".measure final V(out)\n.end\n")
+    header, rows, runs = parse(text).step_table()
+    assert len(rows) == 6 and header[0] == "RV x CV" and rows[0][0] == (1000.0, 1e-6) and rows[-1][0] == (2000.0, 3e-6)
+    assert rows[0][1] < rows[1][1] or rows[0][1] > rows[1][1]
+    no_measure = parse("* n\n.param RV=1k\nV1 in 0 5\nR1 in out {RV}\nC1 out 0 1u\n.step param RV list 1k 2k\n.tran 10u 1m\n.end\n").step_table()
+    assert no_measure[0] == ["RV"]

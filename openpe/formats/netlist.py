@@ -150,8 +150,9 @@ BLOCK_TYPES = {
 
 class Netlist:
     def __init__(self, circuit, tran=None, plots=None, measures=None, analyses=None, warnings=None, losses=None,
-                 meters=None, steps=None, source=None):
+                 meters=None, steps=None, source=None, options=None):
         self.circuit = circuit
+        self.options = options or {}     # Simulator arguments from '.options'
         self.steps = steps or []         # [(param, [values])] from '.step param NAME ...'
         self.source = source             # (text, title, base_dir) so '.step' can re-parse with new values
         self.meters = meters or []       # token lists from '.meter kind name signals... key=value' (see instruments.py)
@@ -162,18 +163,23 @@ class Netlist:
         self.measures = measures or []
         self.analyses = analyses or []   # [("op",), ("dc", src, values), ("ac", freqs)]
 
+    @property
+    def sim_opts(self):
+        """Simulator arguments from '.options' (reltol, abstol, vntol, gmin, itl4, method)."""
+        return dict(self.options)
+
     def op(self):
-        return self.circuit.op()
+        return self.circuit.op(**self.sim_opts)
 
     def dc(self):
         a = next(a for a in self.analyses if a[0] in ("dc", "dc2"))
         if a[0] == "dc2":
-            return self.circuit.dc2(a[1], a[2], a[3], a[4])
-        return self.circuit.dc(a[1], a[2])
+            return self.circuit.dc2(a[1], a[2], a[3], a[4], **self.sim_opts)
+        return self.circuit.dc(a[1], a[2], **self.sim_opts)
 
     def ac(self):
         a = next(a for a in self.analyses if a[0] == "ac")
-        return self.circuit.ac(a[1])
+        return self.circuit.ac(a[1], **self.sim_opts)
 
     def _metric(self, words):
         from ..analysis.measures import measure
@@ -184,7 +190,9 @@ class Netlist:
         return metric
 
     def _sim_kwargs(self):
-        return {k: v for k, v in self.tran.items() if not k.startswith("_")}
+        kw = dict(self.options)
+        kw.update({k: v for k, v in self.tran.items() if not k.startswith("_")})
+        return kw
 
     def mc(self):
         """Monte Carlo of the '.mc' directive: returns :class:`openpe.analysis.tolerance.MonteCarlo`."""
@@ -202,41 +210,42 @@ class Netlist:
 
     def tf(self):
         a = next(a for a in self.analyses if a[0] == "tf")
-        return self.circuit.tf(a[1], a[2])
+        return self.circuit.tf(a[1], a[2], **self.sim_opts)
 
     def pz(self):
         a = next(a for a in self.analyses if a[0] == "pz")
-        return self.circuit.pz(a[1], a[2])
+        return self.circuit.pz(a[1], a[2], **self.sim_opts)
 
     def sp(self):
         a = next(a for a in self.analyses if a[0] == "sp")
-        r = self.circuit.sparams(a[1], a[2], z0=a[3])
+        r = self.circuit.sparams(a[1], a[2], z0=a[3], **self.sim_opts)
         if a[4]:
             r.to_touchstone(a[4])
         return r
 
     def zin(self):
         a = next(a for a in self.analyses if a[0] == "zin")
-        return self.circuit.zin(a[1], a[3], n=a[2])
+        return self.circuit.zin(a[1], a[3], n=a[2], **self.sim_opts)
 
     def stab(self):
         a = next(a for a in self.analyses if a[0] == "stab")
-        return self.circuit.loop_gain(a[1], a[2])
+        return self.circuit.loop_gain(a[1], a[2], **self.sim_opts)
 
     def sens(self):
         a = next(a for a in self.analyses if a[0] == "sens")
-        return self.circuit.sens(a[1])
+        return self.circuit.sens(a[1], **self.sim_opts)
 
     def noise(self):
         a = next(a for a in self.analyses if a[0] == "noise")
-        return self.circuit.noise(a[1], a[3], ref=a[2], source=a[4])
+        return self.circuit.noise(a[1], a[3], ref=a[2], source=a[4], **self.sim_opts)
 
     @property
     def window(self):
         return self.tran.get("_window")
 
     def run(self, **overrides):
-        kw = {k: v for k, v in self.tran.items() if not k.startswith("_")}
+        kw = dict(self.options)
+        kw.update({k: v for k, v in self.tran.items() if not k.startswith("_")})        # explicit .tran settings beat .options
         kw.update(overrides)
         return self.circuit.simulate(**kw)
 
@@ -259,6 +268,43 @@ def _run_steps(self, **overrides):
 
 
 Netlist.run_steps = _run_steps  # type: ignore[attr-defined]
+
+
+_OPTION_MAP = {"reltol": ("reltol", float), "abstol": ("abstol", float), "vntol": ("vntol", float), "gmin": ("gmin", float), "itl4": ("nr_max", lambda v: int(v))}
+
+
+def _options(tokens, warnings, lineno):
+    """Translate '.options' into Simulator arguments; unknown options are reported once as ignored."""
+    out, temp, tnom = {}, None, None
+    unknown = []
+    for t in tokens:
+        if "=" not in t:
+            unknown.append(t)
+            continue
+        k, v = t.split("=", 1)
+        k = k.lower()
+        if k in _OPTION_MAP:
+            name, cast = _OPTION_MAP[k]
+            out[name] = cast(parse_value(v))
+        elif k == "method":
+            m = v.lower()
+            if m in ("trap", "trapezoidal"):
+                out["method"] = "trap"
+            elif m in ("euler", "be", "gear"):
+                out["method"] = "be"
+                if m == "gear":
+                    warnings.append(f"line {lineno}: method=gear is approximated by backward Euler")
+            else:
+                unknown.append(t)
+        elif k == "temp":
+            temp = float(parse_value(v))
+        elif k == "tnom":
+            tnom = float(parse_value(v))
+        else:
+            unknown.append(t)
+    if unknown:
+        warnings.append(f"line {lineno}: .options {' '.join(unknown)} is not used by OpenPE and was ignored")
+    return out, temp, tnom
 
 
 def _tolerance_directive(d, tokens):
@@ -371,7 +417,7 @@ def _freqs(kind, n, f1, f2):
     return np.logspace(np.log10(f1), np.log10(f2), count)
 
 
-_IGNORED_DIRECTIVES = {".options", ".option", ".opt", ".save", ".probe", ".global", ".width", ".nodeset", ".print",
+_IGNORED_DIRECTIVES = {".save", ".probe", ".global", ".width", ".nodeset", ".print",
                        ".backanno", ".plotwin", ".wave", ".lib_section"}
 
 
@@ -506,6 +552,8 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
     tran, plots, measures, analyses, meters = {}, [], [], [], []
     ic_nodes = {}
     temp_c = None
+    tnom = 27.0
+    sim_opts = {}
     milli = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?M(?!EG)[a-zA-Z]*$")
 
     numparams, funcs = {}, {}
@@ -572,6 +620,14 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 elif d == ".func":
                     fname, fn = beh.make_function(" ".join(tok[1:]), numparams, funcs)
                     funcs[fname] = fn
+                elif d in (".options", ".option", ".opt"):
+                    # .options reltol=1e-4 abstol=1n vntol=1u gmin=1e-12 itl4=100 method=trap temp=85 tnom=27
+                    opts, temp_override, tnom_override = _options(tok[1:], warnings, lineno)
+                    sim_opts.update(opts)
+                    if temp_override is not None:
+                        temp_c = temp_override
+                    if tnom_override is not None:
+                        tnom = tnom_override
                 elif d in _IGNORED_DIRECTIVES:
                     warnings.append(f"line {lineno}: {head} is not used by OpenPE and was ignored")
                 elif d == ".tran":
@@ -825,7 +881,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
         except (IndexError, KeyError, ValueError, TypeError) as exc:
             raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
     if temp_c is not None:
-        c.set_temperature(temp_c)
+        c.set_temperature(temp_c, tnom)
     for e in c.elements:                       # '.ic V(n)=v': capacitors between the node and ground start charged to v
         if type(e).__name__ == "Capacitor":
             a, b = e.nodes
@@ -836,7 +892,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
     for node in ic_nodes:
         if not any(type(e).__name__ == "Capacitor" and node in e.nodes and ("0" in e.nodes or "gnd" in e.nodes) for e in c.elements):
             warnings.append(f".ic V({node}): no capacitor from {node} to ground, the initial condition is ignored")
-    return Netlist(c, tran, plots, measures, analyses, warnings, losses, meters=meters,
+    return Netlist(c, tran, plots, measures, analyses, warnings, losses, meters=meters, options=sim_opts,
                    steps=[] if _nostep else steps, source=(source_text, title, base_dir))
 
 

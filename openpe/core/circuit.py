@@ -260,6 +260,12 @@ class Circuit:
         from . import linear
         return linear.root_locus(self, out, source, parameter, values, ref, **kw)
 
+    def sparams(self, ports, freqs, z0=50.0, **kw):
+        """N-port Z, Y and S parameters (.sp) with a real reference impedance; ``ports`` are node names or (plus, minus) pairs.  See :class:`openpe.core.linear.SParams`."""
+        from . import linear
+        from .simulator import Simulator
+        return linear.network_params(Simulator(self, 1e-6, 0.0, **kw), ports, freqs, z0)
+
     def sens(self, out, **kw):
         """DC sensitivity (.sens) of V(out) to every resistor and independent source."""
         from . import linear

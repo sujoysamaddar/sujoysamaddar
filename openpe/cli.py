@@ -802,6 +802,13 @@ def main(argv=None):
             wc = nl.worst()
             print(f".worst {' '.join(a[2])}:")
             print(wc.summary() if hasattr(wc, "summary") else wc)
+        elif a[0] == "sp":
+            r = nl.sp()
+            n = len(r.ports)
+            print(f"{n}-port network parameters at {len(r.freq)} frequencies, reference {r.z0:g} ohm" + (f", written to {a[4]}" if a[4] else ""))
+            for i in range(1, n + 1):
+                for j in range(1, n + 1):
+                    print(f"  S{i}{j}: {r.s_db(i, j)[0]:.2f} dB at {r.freq[0]:.4g} Hz ... {r.s_db(i, j)[-1]:.2f} dB at {r.freq[-1]:.4g} Hz")
         elif a[0] == "zin":
             print(nl.zin().to_text())
         elif a[0] == "stab":

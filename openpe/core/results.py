@@ -357,6 +357,22 @@ class Sweep2D:
         key = name if name in self.data else f"V({name})"
         return self.data[key]
 
+    def plot(self, name, save=None):                                # pragma: no cover - drawing
+        """One curve per outer value: e.g. ``sweep.plot("I(M1)")`` draws the Id(Vds) family."""
+        import matplotlib
+        matplotlib.use("Agg", force=False)
+        import matplotlib.pyplot as plt
+        fig, ax = plt.subplots(figsize=(6, 4))
+        for xv, row in zip(self.x, self[name]):
+            ax.plot(self.y, row, label=f"{self.xname} = {xv:g}")
+        ax.set_xlabel(self.yname)
+        ax.set_ylabel(name)
+        ax.legend(fontsize=7)
+        ax.grid(True, alpha=0.3)
+        if save:
+            fig.savefig(save, dpi=120)
+        return fig
+
     def curve(self, name, x_value):
         """The inner-sweep curve of a signal at the outer value nearest to ``x_value``."""
         return self[name][int(np.argmin(np.abs(self.x - x_value)))]

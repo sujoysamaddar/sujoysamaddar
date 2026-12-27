@@ -296,3 +296,66 @@ def test_initial_condition_directive():
     assert not nl.warnings
     bad = parse("* nothing to charge\nR1 out 0 1k\nR2 out 0 1k\n.ic V(out)=2\n.tran 10u 1m\n.end\n")
     assert any(".ic" in w for w in bad.warnings)
+
+
+# ------------------------------------------------------------------------------------------ network parameters and Touchstone
+def test_network_parameters_of_one_and_two_ports(tmp_path):
+    r = pe.Circuit()
+    r.add(pe.Resistor("R", "a", "0", 100.0))
+    s1 = r.sparams(["a"], [1e3, 1e6])
+    assert s1.s[0, 0, 0] == pytest.approx(1 / 3) and s1.z[0, 0, 0] == pytest.approx(100.0) and s1.y[0, 0, 0] == pytest.approx(0.01)
+    assert s1.return_loss_db()[0] == pytest.approx(-20 * math.log10(1 / 3)) and s1.vswr()[0] == pytest.approx(2.0)
+    lossless = pe.Circuit()
+    lossless.add(pe.Capacitor("C", "a", "0", 1e-9), pe.Inductor("L", "a", "b", 1e-6), pe.Capacitor("C2", "b", "0", 1e-9))
+    s = lossless.sparams([("a", "0")], np.logspace(4, 7, 20))
+    assert np.allclose(np.abs(s.s[:, 0, 0]), 1.0, atol=1e-6)                       # a lossless one-port reflects everything
+    pad = pe.Circuit()                                                              # matched 6 dB pi attenuator in a 50 ohm system
+    pad.add(pe.Resistor("RA", "a", "0", 150.48), pe.Resistor("RB", "a", "b", 37.35), pe.Resistor("RC", "b", "0", 150.48))
+    s2 = pad.sparams(["a", "b"], [1e6])
+    assert abs(s2.s[0, 0, 0]) < 1e-3 and s2.s_db(2, 1)[0] == pytest.approx(-6.0, abs=0.01) and s2.s[0, 0, 1] == pytest.approx(s2.s[0, 1, 0])
+    assert s2.is_passive() and s2.s_phase_deg(2, 1)[0] == pytest.approx(0.0, abs=1e-6)
+    filt = pe.Circuit()
+    filt.add(pe.Resistor("R", "a", "b", 50.0), pe.Capacitor("C", "b", "0", 1e-9))
+    s3 = filt.sparams(["a", "b"], np.logspace(3, 8, 60))
+    assert s3.is_passive() and s3.s_db(2, 1)[0] > -7.0 and s3.s_db(2, 1)[-1] < s3.s_db(2, 1)[0] - 10                # a low-pass: falls with frequency
+    with pytest.raises(ValueError):
+        pad.sparams(["0"], [1e3])
+    f = tmp_path / "pad.s2p"
+    pad.sparams(["a", "b"], [1e6, 2e6]).to_touchstone(str(f), "ma")
+    lines = [ln for ln in f.read_text().splitlines() if not ln.startswith("!")]
+    assert lines[0] == "# HZ S MA R 50" and len(lines) == 3
+    row = [float(x) for x in lines[1].split()]
+    assert row[0] == 1e6 and row[3] == pytest.approx(0.5012, abs=1e-3) and row[5] == pytest.approx(0.5012, abs=1e-3)       # S21 then S12 in the file order
+
+
+def test_sparameter_netlist_directive(capsys, tmp_path):
+    from openpe.cli import main
+    out = tmp_path / "pad.s2p"
+    text = f"* pad\nRA a 0 150.48\nRB a b 37.35\nRC b 0 150.48\n.sp dec 5 1k 1meg z0=50 P(a) P(b) file={out}\n.end\n"
+    r = parse(text).sp()
+    assert r.s_db(2, 1)[0] == pytest.approx(-6.0, abs=0.01) and out.exists()
+    f = tmp_path / "pad.net"
+    f.write_text(text)
+    assert main(["run", str(f)]) == 0
+    assert "2-port network parameters" in capsys.readouterr().out
+    with pytest.raises(ValueError):
+        parse("R1 a 0 1\n.sp dec 5 1k 1meg\n")
+
+
+def test_csv_exports_and_plots_run(tmp_path):
+    z = _rc().zin("out", np.logspace(2, 5, 20))
+    z.to_csv(str(tmp_path / "z.csv"))
+    assert (tmp_path / "z.csv").read_text().splitlines()[0] == "freq_hz,re_ohm,im_ohm,mag_ohm,phase_deg" and len((tmp_path / "z.csv").read_text().splitlines()) == 21
+    lg = _loop().loop_gain("VZ", np.logspace(2, 6, 20))
+    lg.to_csv(str(tmp_path / "t.csv"))
+    assert (tmp_path / "t.csv").read_text().splitlines()[0] == "freq_hz,mag_db,phase_deg"
+    z.plot(save=str(tmp_path / "z.png"))
+    lg.plot(save=str(tmp_path / "t.png"))
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VDD", "d", "0", 5.0), pe.VoltageSource("VG", "g", "0", 2.0))
+    c.add(dv.MOSFET("M1", "d", "g", "0", "nmos", vto=1.0, kp=2e-4))
+    c.dc2("VG", [1.5, 2.5], "VDD", [0.0, 1.0, 5.0]).plot("I(M1)", save=str(tmp_path / "f.png"))
+    sp = pe.Circuit()
+    sp.add(pe.Resistor("R", "a", "0", 100.0))
+    sp.sparams(["a"], [1e3, 1e4]).plot(save=str(tmp_path / "s.png"))
+    assert all((tmp_path / n).stat().st_size > 1000 for n in ("z.png", "t.png", "f.png", "s.png"))

@@ -233,6 +233,19 @@ voltage injection and a shunt current injection and combines them with Middlebro
 (a single voltage injection is not: the test suite shows it off by 15 % at low frequency and compares the two-injection result with Bode's return ratio to 1e-6). Use `reverse=True` if the source is written the other way round.
 T is positive at low frequency for negative feedback; the phase margin is 180 degrees plus the phase of T at the first unity-gain crossing.
 
+### Network parameters and Touchstone export
+
+```python
+sp = circuit.sparams(["in", ("out", "0")], np.logspace(3, 9, 200), z0=50)   # netlist: .sp dec 20 1k 1g z0=50 P(in) P(out) file=net.s2p
+sp.s_db(2, 1), sp.s_phase_deg(2, 1), sp.return_loss_db(1), sp.vswr(1), sp.is_passive()
+sp.z, sp.y, sp.s                       # arrays of shape (frequency, port, port)
+sp.to_touchstone("net.s2p", "ma")      # ri | ma | db; two-port data in the file order S11 S21 S12 S22
+```
+
+Each port is a node (against ground) or a `(plus, minus)` pair. Column j of Z is the response to 1 A into port j with the other ports open and every independent source zeroed; Y is the inverse and
+`S = (Z - z0)(Z + z0)^-1` for a real reference impedance. Passivity (largest singular value of S at or below 1) is checked by `is_passive()`; `LoopGain`, `Impedance`, `SParams` and
+`Sweep2D` have `plot()`, and the first two `to_csv()`.
+
 ### Monte Carlo, worst case and initial conditions from a netlist
 
 ```

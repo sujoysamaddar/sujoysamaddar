@@ -1,4 +1,4 @@
-"""Linear small-signal analyses about the DC operating point: transfer function (.tf), poles and zeros (.pz), DC sensitivity (.sens), loop gain (.stab), driving-point impedance (.zin) and root locus.
+"""Linear small-signal analyses about the DC operating point: transfer function (.tf), poles and zeros (.pz), DC sensitivity (.sens), loop gain (.stab), driving-point impedance (.zin), root locus and N-port network parameters (.sp).
 
     circuit.tf("out", source="V1")         # DC gain, input resistance seen by the source, output resistance at the node
     circuit.pz("out", source="V1")         # poles and zeros (rad/s, complex) of V(out)/source; .poles_hz, .zeros_hz, .stable, .dc_gain
@@ -196,6 +196,33 @@ def sensitivity(circuit, out, rel=0.01, **sim_kw):
     return Sensitivity(out, base, rows)
 
 
+def _bode_plot(freq, mag_db, phase_deg, title, ylabel, save=None):   # pragma: no cover - drawing
+    import matplotlib
+    matplotlib.use("Agg", force=False)
+    import matplotlib.pyplot as plt
+    fig, (a1, a2) = plt.subplots(2, 1, sharex=True, figsize=(7, 5))
+    a1.semilogx(freq, mag_db)
+    a1.set_ylabel(ylabel)
+    a1.set_title(title)
+    a2.semilogx(freq, phase_deg)
+    a2.set_ylabel("phase (deg)")
+    a2.set_xlabel("frequency (Hz)")
+    for ax in (a1, a2):
+        ax.grid(True, which="both", alpha=0.3)
+    if save:
+        fig.savefig(save, dpi=120)
+    return fig
+
+
+def _write_csv(path, header, columns):
+    import csv
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(header)
+        for row in zip(*columns):
+            w.writerow([f"{v:.9g}" for v in row])
+
+
 @dataclass
 class LoopGain:
     freq: np.ndarray
@@ -245,6 +272,12 @@ class LoopGain:
         i, f = c
         m = self.mag_db
         return float(-(m[i] + f * (m[i + 1] - m[i])))
+
+    def plot(self, save=None):                                      # pragma: no cover - drawing
+        return _bode_plot(self.freq, self.mag_db, self.phase_deg, "Loop gain", "|T| (dB)", save)
+
+    def to_csv(self, path):
+        _write_csv(path, ["freq_hz", "mag_db", "phase_deg"], [self.freq, self.mag_db, self.phase_deg])
 
     def to_text(self):
         pm, gm, fc = self.phase_margin(), self.gain_margin(), self.crossover()
@@ -306,6 +339,12 @@ class Impedance:
     @property
     def phase_deg(self):
         return np.degrees(np.unwrap(np.angle(self.z)))
+
+    def plot(self, save=None):                                      # pragma: no cover - drawing
+        return _bode_plot(self.freq, 20 * np.log10(np.maximum(self.mag, 1e-300)), self.phase_deg, f"Impedance between {self.p} and {self.n}", "|Z| (dB ohm)", save)
+
+    def to_csv(self, path):
+        _write_csv(path, ["freq_hz", "re_ohm", "im_ohm", "mag_ohm", "phase_deg"], [self.freq, self.z.real, self.z.imag, self.mag, self.phase_deg])
 
     def resonances(self):
         """Frequencies (Hz) of impedance extrema: ``[(f, |Z|, 'series' | 'parallel')]`` (minima are series resonances, maxima parallel / anti-resonances)."""
@@ -404,3 +443,108 @@ def root_locus(circuit, out, source, parameter, values, ref="0", **sim_kw):
         poles.append(pz.poles)
         zeros.append(pz.zeros)
     return RootLocus(parameter, values, poles, zeros)
+
+
+@dataclass
+class SParams:
+    """N-port network parameters versus frequency: ``z`` (open-circuit impedance), ``y`` (short-circuit admittance) and ``s`` (scattering, reference ``z0``) arrays of shape (nfreq, N, N)."""
+    freq: np.ndarray
+    z: np.ndarray
+    y: np.ndarray
+    s: np.ndarray
+    z0: float
+    ports: list
+
+    def s_db(self, i, j):
+        """|S_ij| in dB for 1-based port numbers, e.g. ``s_db(2, 1)`` is the forward gain."""
+        return 20 * np.log10(np.maximum(np.abs(self.s[:, i - 1, j - 1]), 1e-300))
+
+    def s_phase_deg(self, i, j):
+        return np.degrees(np.unwrap(np.angle(self.s[:, i - 1, j - 1])))
+
+    def return_loss_db(self, port=1):
+        return -self.s_db(port, port)
+
+    def vswr(self, port=1):
+        g = np.abs(self.s[:, port - 1, port - 1])
+        return (1 + g) / np.maximum(1 - g, 1e-12)
+
+    def is_passive(self, tol=1e-9):
+        """True if the largest singular value of S stays at or below 1 at every frequency."""
+        return bool(all(np.linalg.svd(m, compute_uv=False).max() <= 1 + tol for m in self.s))
+
+    def to_touchstone(self, path, fmt="ri"):
+        """Write a Touchstone file (``.s1p`` / ``.s2p`` / ...), frequencies in Hz, S parameters in real / imaginary ('ri'), magnitude / angle ('ma') or dB / angle ('db') form."""
+        fmt = fmt.lower()
+        n = len(self.ports)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(f"! OpenPE {n}-port S parameters\n# HZ S {fmt.upper()} R {self.z0:g}\n")
+            for k, f in enumerate(self.freq):
+                vals = []
+                m = self.s[k]
+                idx = [(a, b) for a in range(n) for b in range(n)]
+                if n == 2:                                    # Touchstone orders two-port data S11 S21 S12 S22
+                    idx = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                for a, b in idx:
+                    v = m[a, b]
+                    if fmt == "ri":
+                        vals += [v.real, v.imag]
+                    elif fmt == "ma":
+                        vals += [abs(v), np.degrees(np.angle(v))]
+                    else:
+                        vals += [20 * np.log10(max(abs(v), 1e-300)), np.degrees(np.angle(v))]
+                fh.write(f"{f:.9g} " + " ".join(f"{x:.9g}" for x in vals) + "\n")
+
+    def plot(self, save=None):                           # pragma: no cover - drawing
+        import matplotlib
+        matplotlib.use("Agg", force=False)
+        import matplotlib.pyplot as plt
+        n = len(self.ports)
+        fig, ax = plt.subplots(figsize=(7, 4))
+        for i in range(1, n + 1):
+            for j in range(1, n + 1):
+                ax.semilogx(self.freq, self.s_db(i, j), label=f"S{i}{j}")
+        ax.set_xlabel("frequency (Hz)")
+        ax.set_ylabel("dB")
+        ax.grid(True, which="both", alpha=0.3)
+        ax.legend()
+        if save:
+            fig.savefig(save, dpi=120)
+        return fig
+
+
+def network_params(sim, ports, freqs, z0=50.0):
+    """Z, Y and S parameters of a linear N-port.  ``ports`` is a list of node names or ``(plus, minus)`` pairs; column j of Z comes from a 1 A AC current into port j with every independent source
+    zeroed and the other ports open.  ``S = (Z - z0 I)(Z + z0 I)^-1`` for a real reference impedance (singular Z, e.g. a series-only network, is handled through the Y or the Z form as available)."""
+    pairs = [(pp, "0") if isinstance(pp, str) else tuple(pp) for pp in ports]
+    idx = [(_node_index(sim, a), _node_index(sim, b)) for a, b in pairs]
+    if any(a < 0 and b < 0 for a, b in idx):
+        raise ValueError("a port needs at least one non-ground node")
+    ctx = sim._prepare()
+    sim._operating_point(ctx)
+    ctx.method = "dc"
+    freqs = np.asarray(freqs, float)
+    n = len(pairs)
+    zs, ys, ss = (np.zeros((len(freqs), n, n), complex) for _ in range(3))
+    eye = np.eye(n)
+    for k, f in enumerate(freqs):
+        Y = np.zeros((sim.size, sim.size), complex)
+        scratch = np.zeros(sim.size, complex)
+        for e in sim.elements:
+            e.stamp_ac(Y, scratch, 2 * np.pi * f, ctx)
+        for i in range(len(sim.nodes)):
+            Y[i, i] += sim.gmin
+        rhs = np.zeros((sim.size, n), complex)
+        for j, (a, b) in enumerate(idx):
+            if a >= 0:
+                rhs[a, j] += 1.0
+            if b >= 0:
+                rhs[b, j] -= 1.0
+        x = np.linalg.solve(Y, rhs)
+        zm = np.zeros((n, n), complex)
+        for i, (a, b) in enumerate(idx):
+            zm[i] = (x[a] if a >= 0 else 0.0) - (x[b] if b >= 0 else 0.0)
+        zs[k] = zm
+        ys[k] = np.linalg.inv(zm)
+        ss[k] = (zm - z0 * eye) @ np.linalg.inv(zm + z0 * eye)
+    return SParams(freqs, zs, ys, ss, float(z0), pairs)

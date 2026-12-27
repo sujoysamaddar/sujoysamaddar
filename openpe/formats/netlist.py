@@ -208,6 +208,13 @@ class Netlist:
         a = next(a for a in self.analyses if a[0] == "pz")
         return self.circuit.pz(a[1], a[2])
 
+    def sp(self):
+        a = next(a for a in self.analyses if a[0] == "sp")
+        r = self.circuit.sparams(a[1], a[2], z0=a[3])
+        if a[4]:
+            r.to_touchstone(a[4])
+        return r
+
     def zin(self):
         a = next(a for a in self.analyses if a[0] == "zin")
         return self.circuit.zin(a[1], a[3], n=a[2])
@@ -629,6 +636,13 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                     for item in tok[1:]:
                         key, val = item.split("=", 1)
                         ic_nodes[key[2:-1] if key.upper().startswith("V(") else key] = parse_value(val)
+                elif d == ".sp":
+                    # .sp dec 20 1k 1g [z0=50] P(in) P(out,ref) [file=name.s2p]
+                    pos, kwp = _kv([t for t in tok[1:] if not t.upper().startswith("P(")])
+                    prts = [tuple(x.strip() for x in t[2:-1].split(",")) if "," in t else t[2:-1] for t in tok[1:] if t.upper().startswith("P(")]
+                    if not prts:
+                        raise ValueError(".sp needs at least one port, e.g. P(in) P(out)")
+                    analyses.append(("sp", prts, _freqs(*pos[:4]), float(parse_value(kwp.get("z0", "50"))), kwp.get("file")))
                 elif d == ".zin":
                     # .zin V(p[,n]) dec 20 10 1meg
                     nodes = tok[1][2:-1].split(",")

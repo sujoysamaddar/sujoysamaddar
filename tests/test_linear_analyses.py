@@ -530,3 +530,49 @@ def test_depletion_capacitance_charge_and_small_signal():
     nl = parse("* m\nV1 a 0 1\nR1 a d 1k\nD1 d 0 DM\n.model DM D(IS=1e-14 TT=5n CJO=3p VJ=0.8 M=0.4 FC=0.6)\n.op\n.end\n")
     dd = nl.circuit.elements[-1]
     assert (dd.tt, dd.cjo, dd.vj, dd.m, dd.fc) == (5e-9, 3e-12, 0.8, 0.4, 0.6)
+
+
+# ------------------------------------------------------------------------------------------ BJT charge storage
+def _bjt_ac(**kw):
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VC", "c", "0", 5.0), pe.CurrentSource("IB", "0", "b", 10e-6, ac=1.0))
+    c.add(dv.BJT("Q1", "c", "b", "0", "npn", is_=1e-14, bf=100, **kw))
+    return c
+
+
+def test_bjt_transit_time_sets_the_current_gain_rolloff():
+    f = np.array([1e6, 2e7, 2e8])
+    h0 = np.abs(_bjt_ac().ac(f, source="IB")["I(VC)"])
+    assert np.allclose(h0, 100.0, rtol=1e-4)                                                           # no charge storage: flat current gain
+    h = np.abs(_bjt_ac(tf=1e-9).ac(f, source="IB")["I(VC)"])
+    ft = 1 / (2 * math.pi * 1e-9)
+    assert h[0] == pytest.approx(100 / math.sqrt(1 + (f[0] * 100 * 1e-9 * 2 * math.pi) ** 2), rel=0.02)    # beta corner at 1 / (2 pi beta tf)
+    assert h[1] == pytest.approx(ft / f[1], rel=0.05) and h[2] == pytest.approx(ft / f[2], rel=0.05)      # |h21| = fT / f well above the corner
+    dep = np.abs(_bjt_ac(cje=2e-12, vje=0.75).ac(f, source="IB")["I(VC)"])
+    assert dep[1] < 100 * 0.8 and dep[2] < dep[1]                                                      # voltage-dependent base-emitter capacitance also rolls the gain off
+    lin = np.abs(_bjt_ac(cje=2e-12).ac(f, source="IB")["I(VC)"])
+    assert lin[2] < dep[2] * 3 and lin[2] > 0                                                          # the linear capacitor remains available (no vje given)
+
+
+def test_bjt_transit_time_in_the_transient():
+    from openpe.core.waveforms import Pulse
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VC", "c", "0", 5.0), pe.CurrentSource("IB", "0", "b", Pulse(10e-6, 11e-6, 1e-6, 1e-9, 1e-9, 1.0, 2.0)))
+    c.add(dv.BJT("Q1", "c", "b", "0", "npn", is_=1e-14, bf=100, tf=1e-9))
+    r = c.simulate(1e-9, 1e-6 + 600e-9)
+    ic = -np.asarray(r["I(VC)"])
+    base, final = ic[900], ic[-1]
+    t = r.t
+    k63 = np.argmax(ic > base + 0.632 * (final - base))
+    assert (t[k63] - 1e-6) == pytest.approx(100e-9, rel=0.25)                                          # small-signal time constant beta * tf
+    plain = pe.Circuit()
+    plain.add(pe.VoltageSource("VC", "c", "0", 5.0), pe.CurrentSource("IB", "0", "b", Pulse(10e-6, 11e-6, 1e-6, 1e-9, 1e-9, 1.0, 2.0)))
+    plain.add(dv.BJT("Q1", "c", "b", "0", "npn", is_=1e-14, bf=100))
+    rp = plain.simulate(1e-9, 1e-6 + 100e-9)
+    assert (-np.asarray(rp["I(VC)"]))[-1] > 1.05 * base                                                # without tf the collector current follows the step at once
+
+
+def test_bjt_charge_parameters_from_a_model():
+    nl = parse("* q\nVC c 0 5\nIB 0 b 10u AC 1\nQ1 c b 0 QM\n.model QM NPN(IS=1e-14 BF=100 TF=1n TR=10n CJE=2p VJE=0.75 MJE=0.33 CJC=1p VJC=0.7 MJC=0.4 FC=0.5)\n.op\n.end\n")
+    q = nl.circuit.elements[-1]
+    assert (q.tf, q.tr, q.cje, q.vje, q.mje, q.cjc, q.vjc, q.mjc, q.fc) == (1e-9, 1e-8, 2e-12, 0.75, 0.33, 1e-12, 0.7, 0.4, 0.5)

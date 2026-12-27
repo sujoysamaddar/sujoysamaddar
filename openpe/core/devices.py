@@ -51,6 +51,18 @@ def _lin_current(A, rhs, node, const, terms):
 # ---------------------------------------------------------------------------
 # Diodes
 # ---------------------------------------------------------------------------
+def depletion_charge(v, c0, vj, m, fc):
+    """SPICE junction depletion model: (charge, capacitance) of ``c0 / (1 - v/vj)^m``, continued linearly above ``fc * vj``."""
+    if v < fc * vj:
+        u = 1.0 - v / vj
+        return c0 * vj / (1.0 - m) * (1.0 - u ** (1.0 - m)), c0 * u ** -m
+    f1 = vj / (1.0 - m) * (1.0 - (1.0 - fc) ** (1.0 - m))
+    f2 = (1.0 - fc) ** (1.0 + m)
+    f3 = 1.0 - fc * (1.0 + m)
+    q = c0 * (f1 + (f3 * (v - fc * vj) + m / (2.0 * vj) * (v * v - (fc * vj) ** 2)) / f2)
+    return q, c0 / f2 * (f3 + m * v / vj)
+
+
 class PNDiode(Element):
     """Shockley diode  i = Is (exp(v / (n Vt)) - 1)  with optional series
     resistance rs, junction capacitance cj and reverse breakdown bv (Zener).
@@ -105,15 +117,7 @@ class PNDiode(Element):
 
     def _depletion(self, v):
         """(charge, capacitance) of the depletion capacitance at junction voltage v."""
-        c0, vj, m, fc = self.cjo, self.vj, self.m, self.fc
-        if v < fc * vj:
-            u = 1.0 - v / vj
-            return c0 * vj / (1.0 - m) * (1.0 - u ** (1.0 - m)), c0 * u ** -m
-        f1 = vj / (1.0 - m) * (1.0 - (1.0 - fc) ** (1.0 - m))
-        f2 = (1.0 - fc) ** (1.0 + m)
-        f3 = 1.0 - fc * (1.0 + m)
-        q = c0 * (f1 + (f3 * (v - fc * vj) + m / (2.0 * vj) * (v * v - (fc * vj) ** 2)) / f2)
-        return q, c0 / f2 * (f3 + m * v / vj)
+        return depletion_charge(v, self.cjo, self.vj, self.m, self.fc)
 
     def _charge(self, v, i):
         """(stored charge, d charge / d v) of the diode at junction voltage v and current i: diffusion plus depletion."""
@@ -183,8 +187,13 @@ class BJT(Element):
     is_nonlinear = True
 
     def __init__(self, name, c, b, e, polarity="npn", is_=1e-15, bf=100.0, br=1.0, vaf=None,
-                 cje=0.0, cjc=0.0, temp=27.0, kf=0.0, af=1.0):
+                 cje=0.0, cjc=0.0, temp=27.0, kf=0.0, af=1.0, tf=0.0, tr=0.0, vje=None, mje=0.33, vjc=None, mjc=0.33, fc=0.5):
         super().__init__(name, c, b, e)
+        self.tf, self.tr, self.fc = float(tf), float(tr), float(fc)
+        self.vje = None if vje is None else float(vje)         # giving vje / vjc makes cje / cjc voltage dependent (SPICE model); without them they stay linear
+        self.vjc = None if vjc is None else float(vjc)
+        self.mje, self.mjc = float(mje), float(mjc)
+        self._qbe_prev = self._qbc_prev = 0.0
         pol = polarity.lower()
         if pol not in ("npn", "pnp"):
             raise ValueError(f"{name}: polarity must be 'npn' or 'pnp'")
@@ -200,9 +209,9 @@ class BJT(Element):
     def expand(self):
         c, b, e = self.nodes
         out = [self]
-        if self.cje:
+        if self.cje and self.vje is None:
             out.append(Capacitor(f"{self.name}_cje", b, e, self.cje))
-        if self.cjc:
+        if self.cjc and self.vjc is None:
             out.append(Capacitor(f"{self.name}_cjc", b, c, self.cjc))
         return out
 
@@ -237,6 +246,8 @@ class BJT(Element):
         ic, ib, gc1, gc2, gb1, gb2 = self._model(vbe, vbc)
         c, b, e = self.idx
         p = self.p
+        if self._has_charge and ctx.method != "dc" and ctx.dt > 0:
+            self._stamp_charge(A, rhs, vbe, vbc, ctx.dt)
         kc = p * (ic - gc1 * vbe - gc2 * vbc)
         kb = p * (ib - gb1 * vbe - gb2 * vbc)
         # I = k + g1*(Vb - Ve) + g2*(Vb - Vc)
@@ -244,9 +255,48 @@ class BJT(Element):
         _lin_current(A, rhs, b, kb, [(b, gb1 + gb2), (e, -gb1), (c, -gb2)])
         _lin_current(A, rhs, e, -(kc + kb), [(b, -(gc1 + gc2 + gb1 + gb2)), (e, gc1 + gb1), (c, gc2 + gb2)])
 
+    @property
+    def _has_charge(self):
+        return bool(self.tf or self.tr or (self.cje and self.vje is not None) or (self.cjc and self.vjc is not None))
+
+    def _charges(self, vbe, vbc):
+        """(q_be, C_be, q_bc, C_bc): depletion charge of each junction (when voltage dependent) plus the forward / reverse diffusion charge ``tf i_f`` / ``tr i_r``."""
+        ef, er = _exp(vbe / self.vt), _exp(vbc / self.vt)
+        i_f, i_r = self.is_ * (ef - 1), self.is_ * (er - 1)
+        gif, gir = self.is_ / self.vt * ef, self.is_ / self.vt * er
+        qbe, cbe, qbc, cbc = self.tf * i_f, self.tf * gif, self.tr * i_r, self.tr * gir
+        if self.cje and self.vje is not None:
+            q, c = depletion_charge(vbe, self.cje, self.vje, self.mje, self.fc)
+            qbe, cbe = qbe + q, cbe + c
+        if self.cjc and self.vjc is not None:
+            q, c = depletion_charge(vbc, self.cjc, self.vjc, self.mjc, self.fc)
+            qbc, cbc = qbc + q, cbc + c
+        return qbe, cbe, qbc, cbc
+
+    def _stamp_charge(self, A, rhs, vbe, vbc, dt):
+        """Backward-Euler companion of the two junction charges (base-emitter and base-collector capacitors)."""
+        c, b, e = self.idx
+        qbe, cbe, qbc, cbc = self._charges(vbe, vbc)
+        p = self.p
+        for n2, q, qp, cap, vj in ((e, qbe, self._qbe_prev, cbe, vbe), (c, qbc, self._qbc_prev, cbc, vbc)):
+            g = cap / dt
+            stamp_g(A, b, n2, g)
+            stamp_i(rhs, b, n2, p * (q - qp) / dt - g * p * vj)
+
+    def stamp_ac(self, Y, rhs, w, ctx):
+        super().stamp_ac(Y, rhs, w, ctx)
+        if self._has_charge:
+            c, b, e = self.idx
+            vbe, vbc = self._junctions(ctx.x)
+            _, cbe, _, cbc = self._charges(vbe, vbc)
+            stamp_g(Y, b, e, 1j * w * cbe)
+            stamp_g(Y, b, c, 1j * w * cbc)
+
     def update(self, x, ctx):
         vbe, vbc = self._junctions(x)
         self.vbe_it, self.vbc_it = vbe, vbc
+        if self._has_charge:
+            self._qbe_prev, _, self._qbc_prev, _ = self._charges(vbe, vbc)
         ic, ib, gc1, _, _, _ = self._model(vbe, vbc)
         c, b, e = self.idx
         self._op = dict(ic=self.p * ic, ib=self.p * ib, vbe=self.p * vbe,

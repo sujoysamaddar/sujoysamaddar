@@ -245,6 +245,13 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### BJT charge storage
+
+`BJT` (and `.model NPN/PNP(...)`) takes `TF` and `TR` (forward and reverse transit times: diffusion charges `tf i_f` and `tr i_r` on the base-emitter and base-collector junctions) and, with `VJE` / `VJC`
+given, voltage-dependent depletion capacitances `CJE` / `CJC` with grading `MJE` / `MJC` and `FC`. Without `VJE` / `VJC` the capacitances stay linear as before. The charges use a backward-Euler companion model
+in the transient and add `tf gm + C` to the small-signal admittance, so the current gain rolls off at `fT = 1 / (2 pi tf)` (the AC test reproduces `|h21| = fT / f`) and a base-current step rises with the
+time constant `beta tf`. The `I(Q)` and `Ib(Q)` probes report the junction currents only: the displacement currents of the charges are not added to them (unlike the diode probe).
+
 ### Parameter sweeps (`.step`) from the command line
 
 ```

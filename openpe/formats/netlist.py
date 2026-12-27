@@ -498,7 +498,7 @@ def _expand_includes(text, base, depth=0):
 
 
 _MODEL_TYPES = {"d": "D", "npn": "NPN", "pnp": "PNP", "nmos": "NMOS", "pmos": "PMOS"}
-_MODEL_ALIASES = {"cjo": "cj"}
+_MODEL_ALIASES = {"cjo": "cj"}               # BJT / MOSFET models: a single linear junction capacitance; diodes keep CJO and get the voltage-dependent model
 
 
 def _parse_model(tok):
@@ -513,7 +513,7 @@ def _parse_model(tok):
     for t in rest[1:]:
         if "=" in t:
             k, v = t.split("=", 1)
-            params[_MODEL_ALIASES.get(k.lower(), k.lower())] = v
+            params[k.lower() if typ == "d" else _MODEL_ALIASES.get(k.lower(), k.lower())] = v
     return tok[1].lower(), _MODEL_TYPES[typ], params
 
 
@@ -780,7 +780,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 pos = pos[:mi] + ([mtyp] if kind != "D" else []) + pos[mi + 1:]
                 if kind == "M" and len(pos) == 5:      # drop bulk node
                     pos = pos[:3] + pos[4:]
-                keep = {"D": ("is", "n", "rs", "bv", "ibv", "cj"),
+                keep = {"D": ("is", "n", "rs", "bv", "ibv", "cj", "tt", "cjo", "vj", "m", "fc"),
                         "Q": ("is", "bf", "br", "vaf"),
                         "M": ("vto", "kp", "w", "l", "lam", "lambda")}[kind]
                 kw = {**{k: v for k, v in mparams.items() if k in keep}, **kw}
@@ -801,7 +801,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 c.add(cls(head, pos[0], pos[1], spec.pop("value"), **spec))
             elif kind == "D":
                 opts = {k: _num(v) for k, v in kw.items()}
-                if set(opts) & {"is", "n", "rs", "bv", "ibv", "cj"}:
+                if set(opts) & {"is", "n", "rs", "bv", "ibv", "cj", "tt", "cjo", "vj", "m", "fc"}:
                     if "is" in opts:
                         opts["is_"] = opts.pop("is")
                     c.add(dv.PNDiode(head, pos[0], pos[1], **opts))

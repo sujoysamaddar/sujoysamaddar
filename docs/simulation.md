@@ -233,6 +233,19 @@ voltage injection and a shunt current injection and combines them with Middlebro
 (a single voltage injection is not: the test suite shows it off by 15 % at low frequency and compares the two-injection result with Bode's return ratio to 1e-6). Use `reverse=True` if the source is written the other way round.
 T is positive at low frequency for negative feedback; the phase margin is 180 degrees plus the phase of T at the first unity-gain crossing.
 
+### Impedance, root locus and group delay
+
+```python
+z = circuit.zin("out", np.logspace(3, 7, 400))            # netlist: .zin V(out) dec 50 1k 10meg ; node pair with n="b"
+z.mag, z.phase_deg, z.resonances()                         # series (minimum) and parallel (maximum) resonances
+rl = circuit.root_locus("out", "V1", "R1", [10, 100, 1e3]) # poles / zeros for each value; "G1.gm" names a parameter of a multi-parameter part
+rl.stable_range(), rl.stability_boundary(), rl.plot(save="locus.png")
+ac = circuit.ac(freqs, source="V1"); ac.group_delay("out") # -d(phase)/d(omega), seconds
+```
+
+`zin` injects 1 A between two nodes with every independent source zeroed (a voltage source is a short, a current source an open circuit), so it gives the impedance a converter
+or filter presents to its neighbours: output impedance of a regulator, input impedance of an EMI filter against a negative-resistance load, resonances of a bus capacitor with its cable.
+
 ### Waveform measurements and nested sweeps
 
 `.measure` (and `openpe.analysis.measures.measure`) also reads `freq`, `period`, `duty`, `integ`, `cross SIG LEVEL [rise|fall] [N]`, `at SIG TIME`, `maxat` and `minat`, for example

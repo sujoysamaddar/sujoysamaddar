@@ -201,3 +201,65 @@ def test_loop_gain_errors_and_netlist_directive(capsys, tmp_path):
     f.write_text(text)
     assert main(["run", str(f)]) == 0
     assert "loop gain" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------------------------------ impedance, root locus, group delay
+def test_driving_point_impedance_of_resonant_networks():
+    f = np.logspace(3, 7, 800)
+    series = pe.Circuit()
+    series.add(pe.Resistor("R", "a", "b", 1.0), pe.Inductor("L", "b", "c", 1e-6), pe.Capacitor("C", "c", "0", 1e-6), pe.Resistor("RP", "a", "0", 1e6))
+    z = series.zin("a", f)
+    f0 = 1 / (2 * math.pi * math.sqrt(1e-6 * 1e-6))
+    res = z.resonances()
+    assert len(res) == 1 and res[0][2] == "series" and res[0][0] == pytest.approx(f0, rel=0.01) and res[0][1] == pytest.approx(1.0, rel=0.01)
+    assert z.mag[0] == pytest.approx(1 / (2 * math.pi * 1e3 * 1e-6), rel=0.02) and z.phase_deg[0] < -80 and z.phase_deg[-1] > 80
+    tank = pe.Circuit()
+    tank.add(pe.Inductor("L", "a", "m", 1e-6), pe.Resistor("R", "m", "0", 0.5), pe.Capacitor("C", "a", "0", 1e-6))
+    t = tank.zin("a", f)
+    peak = [r for r in t.resonances() if r[2] == "parallel"]
+    assert len(peak) == 1 and peak[0][1] == pytest.approx(1e-6 / (0.5 * 1e-6), rel=0.2)         # |Z| at anti-resonance about L / (R C)
+    assert "parallel resonance" in t.to_text()
+    shorted = pe.Circuit()
+    shorted.add(pe.VoltageSource("V1", "a", "0", 1.0), pe.Resistor("R", "a", "0", 10.0))
+    assert shorted.zin("a", [1e3]).mag[0] < 1e-6                                                # an ideal source is a short at AC
+    two = pe.Circuit()
+    two.add(pe.Resistor("R", "a", "b", 5.0), pe.Resistor("R2", "b", "0", 5.0))
+    assert two.zin("a", [1e3], n="b").mag[0] == pytest.approx(5.0, rel=1e-6)
+    with pytest.raises(ValueError):
+        series.zin("0", [1e3])
+
+
+def test_root_locus_follows_damping_and_finds_the_stability_boundary():
+    rlc = pe.Circuit()
+    rlc.add(pe.VoltageSource("V1", "in", "0", 1.0), pe.Resistor("R", "in", "a", 10.0), pe.Inductor("L", "a", "out", 1e-3), pe.Capacitor("C", "out", "0", 1e-6))
+    lo = rlc.root_locus("out", "V1", "R", [1.0, 10.0, 100.0])
+    assert np.all(lo.poles[0].real == pytest.approx(-500.0)) and np.all(lo.poles[1].real == pytest.approx(-5000.0))
+    assert abs(lo.poles[0].imag).max() > abs(lo.poles[2].imag).max() or len(lo.poles[2]) == 2 and abs(lo.poles[2].imag).max() == 0.0     # more resistance, more damping
+    assert lo.stable_range() == (1.0, 100.0) and lo.stability_boundary() is None
+    sweep = np.linspace(0.5e-3, 1.5e-3, 11)
+    loc = pe.Circuit()                                           # R and C with a swept conductance: unstable when it goes below -1/R
+    loc.add(pe.VoltageSource("V1", "in", "0", 1.0), pe.Resistor("R1", "in", "out", 1e3), pe.Capacitor("C1", "out", "0", 1e-6), pe.Resistor("RN", "out", "0", 1e9),
+            pe.VCCS("G1", "out", "0", "out", "0", 0.0))
+    lg = loc.root_locus("out", "V1", "G1.gm", -sweep)
+    assert lg.stability_boundary() == pytest.approx(-1e-3, rel=0.05) and lg.stable_range()[0] == pytest.approx(-0.9e-3, abs=2e-4)
+
+
+def test_group_delay_of_an_rc_filter():
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "in", "0", 0.0), pe.Resistor("R", "in", "out", 1e3), pe.Capacitor("C", "out", "0", 1e-6))
+    f = np.logspace(0, 4, 100)
+    a = c.ac(f, source="V1")
+    gd = a.group_delay("out")
+    assert gd[0] == pytest.approx(1e-3, rel=0.01)                                              # tau = RC at low frequency
+    assert gd[-1] < 1e-5 and np.all(np.diff(gd) < 1e-9)                                        # falls with frequency
+    expect = 1e-3 / (1 + (2 * math.pi * f * 1e-3) ** 2)
+    assert gd == pytest.approx(expect, rel=0.05, abs=1e-7)
+
+
+def test_zin_netlist_directive(capsys, tmp_path):
+    from openpe.cli import main
+    text = "* tank\nL1 a m 1u\nR1 m 0 0.5\nC1 a 0 1u\n.zin V(a) dec 50 1k 10meg\n.end\n"
+    assert any(r[2] == "parallel" for r in parse(text).zin().resonances())
+    f = tmp_path / "tank.net"
+    f.write_text(text)
+    assert main(["run", str(f)]) == 0 and "impedance between a and 0" in capsys.readouterr().out

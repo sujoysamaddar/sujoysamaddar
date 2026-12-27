@@ -963,6 +963,11 @@ class ACResult:
     def phase_deg(self, out, ref=None):
         return np.degrees(np.unwrap(np.angle(self.transfer(out, ref))))
 
+    def group_delay(self, out, ref=None):
+        """Group delay -d(phase)/d(omega) in seconds (central differences on the unwrapped phase; needs at least three frequencies)."""
+        ph = np.radians(self.phase_deg(out, ref))
+        return -np.gradient(ph, 2 * np.pi * self.freq)
+
     def bode(self, out, ref=None):
         """Dict compatible with analysis.plot_bode()."""
         h = self.transfer(out, ref)

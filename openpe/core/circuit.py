@@ -249,6 +249,17 @@ class Circuit:
         from .simulator import Simulator
         return linear.loop_gain(Simulator(self, 1e-6, 0.0, **kw), source, freqs, reverse)
 
+    def zin(self, p, freqs, n="0", **kw):
+        """Driving-point impedance (.zin) between two nodes versus frequency, sources zeroed; returns an :class:`~openpe.core.linear.Impedance`."""
+        from . import linear
+        from .simulator import Simulator
+        return linear.impedance(Simulator(self, 1e-6, 0.0, **kw), p, n, freqs)
+
+    def root_locus(self, out, source, parameter, values, ref="0", **kw):
+        """Poles and zeros of V(out)/source as a component value is swept (:class:`~openpe.core.linear.RootLocus`)."""
+        from . import linear
+        return linear.root_locus(self, out, source, parameter, values, ref, **kw)
+
     def sens(self, out, **kw):
         """DC sensitivity (.sens) of V(out) to every resistor and independent source."""
         from . import linear

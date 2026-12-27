@@ -221,6 +221,18 @@ conductances and capacitances); poles and zeros are the finite roots of `det(G +
 eigenproblem that tolerates a singular `C`. Circuits whose elements are not rational in `s` (delays) are rejected. Sensitivity perturbs each value by 1 %
 (central differences), so it works for nonlinear circuits as well. The Fourier table gives amplitude, normalised amplitude and phase per harmonic and the THD.
 
+### Loop gain and stability margins
+
+```python
+lg = circuit.loop_gain("VZ", np.logspace(1, 7, 300))        # netlist: .stab VZ dec 20 10 10meg
+lg.crossover(), lg.phase_margin(), lg.gain_margin(), lg.mag_db, lg.phase_deg
+```
+
+Insert a zero-volt source `VZ` in the feedback loop, `+` node on the side that enters the forward path (`VZ q p`: q drives the loop, the signal returns at p). The analysis runs a series
+voltage injection and a shunt current injection and combines them with Middlebrook's formula, so the result is exact even when the impedances on the two sides of the break are very different
+(a single voltage injection is not: the test suite shows it off by 15 % at low frequency and compares the two-injection result with Bode's return ratio to 1e-6). Use `reverse=True` if the source is written the other way round.
+T is positive at low frequency for negative feedback; the phase margin is 180 degrees plus the phase of T at the first unity-gain crossing.
+
 ### Waveform measurements and nested sweeps
 
 `.measure` (and `openpe.analysis.measures.measure`) also reads `freq`, `period`, `duty`, `integ`, `cross SIG LEVEL [rise|fall] [N]`, `at SIG TIME`, `maxat` and `minat`, for example

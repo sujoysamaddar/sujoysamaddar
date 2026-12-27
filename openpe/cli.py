@@ -794,6 +794,8 @@ def main(argv=None):
             print(nl.pz().to_text())
         elif a[0] == "sens":
             print(nl.sens().to_text())
+        elif a[0] == "stab":
+            print(nl.stab().to_text())
         elif a[0] == "noise":
             r = nl.noise()
             print(f"Noise at V({a[1]}): {r.onoise[0]:.4g} V/rtHz at {r.freq[0]:.4g} Hz, integrated {r.rms():.4g} V rms")

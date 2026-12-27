@@ -10,6 +10,8 @@ the exponential characteristics converge from any starting point.
 """
 import math
 
+import numpy as np
+
 from .elements import Capacitor, Element, Resistor, _v, stamp_g, stamp_i
 
 K_BOLTZ = 1.380649e-23
@@ -171,6 +173,99 @@ class PNDiode(Element):
 def Zener(name, a, k, bv, ibv=1e-3, **kw):
     """Zener diode (anode a, cathode k) with breakdown voltage bv."""
     return PNDiode(name, a, k, bv=bv, ibv=ibv, **kw)
+
+
+# ---------------------------------------------------------------------------
+# Lossless transmission line
+# ---------------------------------------------------------------------------
+class TransmissionLine(Element):
+    """Lossless transmission line (method of characteristics), single-ended: port 1 at node ``p1``, port 2 at node ``p2``, both against ground.
+
+    ``z0`` characteristic impedance (ohm), ``td`` one-way delay (s).  Each port is a conductance ``1/Z0`` in parallel with a current source carrying the wave that left
+    the other end ``td`` ago: ``i1(t) = v1(t)/Z0 - [v2(t - td)/Z0 + i2(t - td)]`` (currents flow into the line), so the line gives exact delay, reflections and ringing for any
+    termination.  The delay is interpolated linearly between time steps and must be at least one step.  DC: a straight connection; AC: the exact two-port
+    ``Y11 = Y22 = -j cot(theta) / Z0``, ``Y12 = j / (Z0 sin theta)`` with ``theta = w td``.  Probes: ``I1(T)``, ``I2(T)`` (into each port).  Loss is not modelled: add series
+    resistors at the ends for a lossy cable.
+    """
+    G_DC = 1e6
+
+    def __init__(self, name, p1, p2, z0=50.0, td=1e-9):
+        super().__init__(name, p1, p2)
+        if z0 <= 0 or td <= 0:
+            raise ValueError(f"{name}: z0 and td must be > 0")
+        self.z0, self.td = float(z0), float(td)
+        self._t, self._v1, self._i1, self._v2, self._i2 = [], [], [], [], []
+        self._n = 0
+        self._now = (0.0, 0.0, 0.0, 0.0)
+
+    def init(self, ctx):
+        self._t, self._v1, self._i1, self._v2, self._i2 = [], [], [], [], []
+        self._n = 0
+
+    def stamp_A(self, A, ctx):
+        a, b = self.idx
+        if ctx.method == "dc":
+            stamp_g(A, a, b, self.G_DC)
+            return
+        g = 1.0 / self.z0
+        stamp_g(A, a, -1, g)
+        stamp_g(A, b, -1, g)
+
+    def _past(self, t):
+        """Interpolated (v1, i1, v2, i2) at time ``t`` (the first stored sample, or rest, before the start)."""
+        n = self._n
+        if n == 0:
+            return 0.0, 0.0, 0.0, 0.0
+        if t <= self._t[0]:
+            return self._v1[0], self._i1[0], self._v2[0], self._i2[0]
+        import bisect
+        k = min(bisect.bisect_right(self._t, t, 0, n), n - 1)
+        t0, t1 = self._t[k - 1], self._t[k]
+        f = 0.0 if t1 == t0 else min(max((t - t0) / (t1 - t0), 0.0), 1.0)
+        lerp = lambda arr: arr[k - 1] + f * (arr[k] - arr[k - 1])
+        return lerp(self._v1), lerp(self._i1), lerp(self._v2), lerp(self._i2)
+
+    def stamp_b(self, rhs, ctx):
+        if ctx.method == "dc":
+            return
+        if self.td < ctx.dt * (1.0 - 1e-9):
+            raise ValueError(f"{self.name}: the line delay {self.td:g} s is shorter than the time step {ctx.dt:g} s")
+        del self._t[self._n:], self._v1[self._n:], self._i1[self._n:], self._v2[self._n:], self._i2[self._n:]
+        v1, i1, v2, i2 = self._past(ctx.t - self.td)
+        a, b = self.idx
+        stamp_i(rhs, -1, a, v2 / self.z0 + i2)                          # wave arriving at port 1 from the far end
+        stamp_i(rhs, -1, b, v1 / self.z0 + i1)
+
+    def update(self, x, ctx):
+        a, b = self.idx
+        v1, v2 = _v(x, a), _v(x, b)
+        if ctx.method == "dc":
+            i1 = self.G_DC * (v1 - v2)
+            i2 = -i1
+        else:
+            h1 = self._past(ctx.t - self.td)
+            i1 = v1 / self.z0 - (h1[2] / self.z0 + h1[3])
+            i2 = v2 / self.z0 - (h1[0] / self.z0 + h1[1])
+        del self._t[self._n:], self._v1[self._n:], self._i1[self._n:], self._v2[self._n:], self._i2[self._n:]
+        for arr, val in ((self._t, ctx.t), (self._v1, v1), (self._i1, i1), (self._v2, v2), (self._i2, i2)):
+            arr.append(val)
+        self._n = len(self._t)
+        self._now = (v1, i1, v2, i2)
+
+    def stamp_ac(self, Y, rhs, w, ctx):
+        a, b = self.idx
+        theta = w * self.td - 1e-9j                                      # a hair of loss keeps theta = k pi finite
+        y11 = -1j / (np.tan(theta) * self.z0)
+        y12 = 1j / (self.z0 * np.sin(theta))
+        for r, c_, v in ((a, a, y11), (b, b, y11), (a, b, y12), (b, a, y12)):
+            if r >= 0 and c_ >= 0:
+                Y[r, c_] += v
+
+    def current(self, x):
+        return self._now[1]
+
+    def probes(self, x):
+        return {f"I1({self.name})": self._now[1], f"I2({self.name})": self._now[3]}
 
 
 # ---------------------------------------------------------------------------

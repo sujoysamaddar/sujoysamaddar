@@ -618,3 +618,64 @@ def test_mosfet_nsub_from_a_model_and_in_a_cmos_inverter():
     assert lo == pytest.approx(1.8, abs=1e-3)                                                              # input low: the PMOS pulls the output to the supply
     leak = abs(inv.op()["I(VDD)"])
     assert 0 < leak < 1e-6                                                                                 # static leakage current of the off NMOS
+
+
+# ------------------------------------------------------------------------------------------ transmission line
+def _line(rl, td=20e-9, z0=50.0, t_end=200e-9, dt=0.5e-9):
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VS", "s", "0", __import__("openpe.core.waveforms", fromlist=["Pulse"]).Pulse(0, 2, 10e-9, 1e-9, 1e-9, 1, 2)), pe.Resistor("RS", "s", "a", 50.0),
+          dv.TransmissionLine("T1", "a", "b", z0, td), pe.Resistor("RL", "b", "0", rl))
+    return c.simulate(dt, t_end)
+
+
+def test_transmission_line_delay_and_reflections():
+    r = _line(50.0)                                                                           # matched: the 1 V wave arrives after td and nothing comes back
+    at = lambda res, name, t: float(np.interp(t, res.t, res[name]))
+    assert at(r, "V(b)", 25e-9) < 0.05 and at(r, "V(b)", 40e-9) == pytest.approx(1.0, abs=1e-3)
+    assert at(r, "V(b)", 190e-9) == pytest.approx(1.0, abs=1e-3) and at(r, "V(a)", 190e-9) == pytest.approx(1.0, abs=1e-3)
+    assert r.t[np.argmax(r["V(b)"] > 0.5)] == pytest.approx(10.5e-9 + 20e-9, abs=1.5e-9)       # rising edge midpoint plus the delay
+    o = _line(1e9)                                                                            # open end: total reflection doubles the voltage there, returns after 2 td
+    assert at(o, "V(b)", 40e-9) == pytest.approx(2.0, abs=2e-3) and at(o, "V(a)", 45e-9) == pytest.approx(1.0, abs=1e-3) and at(o, "V(a)", 70e-9) == pytest.approx(2.0, abs=2e-3)
+    s = _line(1e-3)                                                                           # shorted end: the reflected wave cancels it and the source current doubles
+    assert at(s, "V(b)", 40e-9) == pytest.approx(0.0, abs=2e-3) and at(s, "V(a)", 70e-9) == pytest.approx(0.0, abs=2e-3)
+    m = _line(150.0)                                                                          # mismatched load: reflection coefficient (RL - Z0) / (RL + Z0) = 0.5
+    assert at(m, "V(b)", 40e-9) == pytest.approx(1.0 * (1 + 0.5), abs=2e-3) and at(m, "V(a)", 70e-9) == pytest.approx(1.0 + 0.5, abs=2e-3)
+    assert m["I1(T1)"][np.searchsorted(m.t, 30e-9)] == pytest.approx(1.0 / 50.0, rel=0.02)    # the launched current is V / Z0
+    for k in ("I1(T1)", "I2(T1)"):
+        assert k in m.names or k in m.data
+
+
+def test_transmission_line_dc_ac_and_errors():
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "a", "0", 3.0), dv.TransmissionLine("T1", "a", "b", 50.0, 5e-9), pe.Resistor("RL", "b", "0", 100.0))
+    op = c.op()
+    assert op["V(b)"] == pytest.approx(3.0, abs=1e-5)                                          # a straight connection at DC
+    td = 5e-9                                                                                   # quarter-wave section: Zin = Z0^2 / ZL
+    q = pe.Circuit()
+    q.add(dv.TransmissionLine("T1", "a", "b", 50.0, td), pe.Resistor("RL", "b", "0", 100.0))
+    f = 1 / (4 * td)
+    z = q.zin("a", [f]).z[0]
+    assert z.real == pytest.approx(50.0 ** 2 / 100.0, rel=1e-3) and abs(z.imag) < 0.05
+    half = pe.Circuit()                                                                         # half-wave: the load shows through unchanged
+    half.add(dv.TransmissionLine("T1", "a", "b", 50.0, td), pe.Resistor("RL", "b", "0", 100.0))
+    assert half.zin("a", [1 / (2 * td)]).z[0].real == pytest.approx(100.0, rel=1e-3)
+    short = pe.Circuit()
+    short.add(dv.TransmissionLine("T1", "a", "b", 50.0, td), pe.Resistor("RL", "b", "0", 1e-6))
+    zs = short.zin("a", [f / 2]).z[0]                                                           # shorted stub: Z = j Z0 tan(theta)
+    assert zs.real == pytest.approx(0.0, abs=0.01) and zs.imag == pytest.approx(50.0 * math.tan(math.pi / 4), rel=1e-3)
+    with pytest.raises(ValueError):
+        dv.TransmissionLine("T", "a", "b", z0=-1.0, td=1e-9)
+    bad = pe.Circuit()
+    bad.add(pe.VoltageSource("V1", "a", "0", 1.0), dv.TransmissionLine("T1", "a", "b", 50.0, 1e-9), pe.Resistor("RL", "b", "0", 50.0))
+    with pytest.raises(ValueError):
+        bad.simulate(2e-9, 20e-9)                                                               # delay shorter than the step
+    nl = parse("* t\nV1 a 0 1\nTL1 a b z0=75 td=2n\nRL b 0 75\n.tran 0.5n 20n\n.end\n")
+    assert nl.circuit.elements[1].z0 == 75.0 and nl.run()["V(b)"][-1] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_poles_and_zeros_reject_a_transmission_line():
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "a", "0", 1.0), pe.Resistor("RS", "a", "b", 50.0), dv.TransmissionLine("T1", "b", "c", 50.0, 5e-9), pe.Resistor("RL", "c", "0", 50.0))
+    with pytest.raises(ValueError, match="not rational"):
+        c.pz("c", "V1")
+    assert abs(c.op()["V(c)"] - 0.5) < 1e-3                              # the operating point and the transient are unaffected

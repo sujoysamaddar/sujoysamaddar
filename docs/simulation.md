@@ -245,6 +245,16 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Varistors and thermistors
+
+```
+MOV1 a 0 vref=300 iref=1m alpha=30     # metal-oxide varistor: i = iref (|v| / vref)^alpha, symmetric; ten times the current costs about 8 % more voltage
+NTC1 out 0 r25=10k b=3950               # R = r25 exp(b (1/T - 1/298.15)); PTC1 flips the trend; temp=... fixes the temperature, otherwise .temp / set_temperature
+```
+
+The varistor clamps a surge (the 400 V / 100 ohm example holds 365 V at 0.35 A) and is an open circuit well below `vref`; `P(MOV1)` integrates to the absorbed energy (there is no thermal model of the
+varistor). Thermistors follow the circuit temperature, so a `.step param T` sweep gives an NTC sensor curve; self-heating is not modelled.
+
 ### Named and derived measurements
 
 ```

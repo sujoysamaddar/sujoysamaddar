@@ -46,6 +46,9 @@ def apply_temperature(circuit, temp_c, tnom=27.0, tcvth=2e-3, xtb=0.0):
     d_t = temp_c - tnom
     vt_t = dv.thermal_voltage(temp_c)
     for e in circuit.elements:
+        if hasattr(e, "set_temperature"):                       # thermistors follow their own law
+            e.set_temperature(temp_c)
+            continue
         nom = _nominal(e)
         if nom is None:
             continue

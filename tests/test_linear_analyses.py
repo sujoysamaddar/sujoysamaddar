@@ -903,3 +903,50 @@ def test_lossy_transmission_line():
     zin.add(dv.TransmissionLine("T1", "a", "b", 50.0, 5e-9, r=2.0), pe.Resistor("RL", "b", "0", 50.0))
     assert zin.zin("a", [1e7]).z[0].real == pytest.approx(52.0, rel=0.02)                                    # matched load plus the series loss
     assert parse("* t\nV1 a 0 1\nTL1 a b z0=50 td=2n r=3\nRL b 0 50\n.tran 0.5n 30n\n.end\n").run()["V(b)"][-1] == pytest.approx(50.0 / 53.0, rel=1e-3)
+
+
+# ------------------------------------------------------------------------------------------ varistor and thermistor
+def test_varistor_clamps_and_matches_the_power_law():
+    from scipy.optimize import brentq
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "in", "0", 400.0), pe.Resistor("RS", "in", "a", 100.0), dv.Varistor("MOV1", "a", "0", vref=300.0, iref=1e-3, alpha=30.0))
+    op = c.op()
+    exact = brentq(lambda v: (400.0 - v) / 100.0 - 1e-3 * (v / 300.0) ** 30.0, 1.0, 400.0)
+    assert op["V(a)"] == pytest.approx(exact, rel=1e-4) and op["I(MOV1)"] == pytest.approx((400.0 - exact) / 100.0, rel=1e-3)
+    assert 300.0 < op["V(a)"] < 370.0                                                              # a 400 V source is held to 365 V at 0.35 A: 300 V (350)^(1/30)
+    low = pe.Circuit()
+    low.add(pe.VoltageSource("V1", "in", "0", 150.0), pe.Resistor("RS", "in", "a", 100.0), dv.Varistor("MOV1", "a", "0", vref=300.0))
+    assert low.op()["V(a)"] == pytest.approx(150.0, rel=1e-4) and abs(low.op()["I(MOV1)"]) < 1e-9     # half the nameplate voltage: practically open
+    neg = pe.Circuit()
+    neg.add(pe.VoltageSource("V1", "in", "0", -400.0), pe.Resistor("RS", "in", "a", 100.0), dv.Varistor("MOV1", "a", "0", vref=300.0, iref=1e-3, alpha=30.0))
+    assert neg.op()["V(a)"] == pytest.approx(-exact, rel=1e-4)                                      # symmetric
+    from openpe.core.waveforms import Pulse
+    surge = pe.Circuit()                                                                            # a 2 kV surge through 5 ohm: the clamp voltage follows (i / iref)^(1/alpha)
+    surge.add(pe.VoltageSource("V1", "in", "0", Pulse(0.0, 2000.0, 10e-6, 1e-6, 20e-6, 5e-6, 1.0)), pe.Resistor("RS", "in", "a", 5.0),
+              dv.Varistor("MOV1", "a", "0", vref=300.0, iref=1e-3, alpha=30.0))
+    r = surge.simulate(0.2e-6, 60e-6)
+    i_pk = float(r["I(MOV1)"].max())
+    assert float(r["V(a)"].max()) == pytest.approx(300.0 * (i_pk / 1e-3) ** (1 / 30.0), rel=0.01) and float(r["V(a)"].max()) < 500.0 and i_pk > 250.0
+    energy = float(np.trapezoid(r["P(MOV1)"], r.t) if hasattr(np, "trapezoid") else np.trapz(r["P(MOV1)"], r.t))
+    assert energy > 0.5
+    for bad in (dict(vref=-1.0), dict(vref=100.0, iref=0.0), dict(vref=100.0, alpha=0.5)):
+        with pytest.raises(ValueError):
+            dv.Varistor("M", "a", "0", **bad)
+    nl = parse("* v\nV1 in 0 400\nR1 in a 100\nMOV1 a 0 vref=300 iref=1m alpha=30\n.op\n.end\n")
+    assert nl.op()["V(a)"] == pytest.approx(exact, rel=1e-4)
+
+
+def test_thermistor_follows_the_beta_law_with_temperature():
+    def v_out(temp, elem="NTC1"):
+        nl = parse(f"* t\nV1 in 0 5\nR1 in out 10k\n{elem} out 0 r25=10k b=3950\n.temp {temp}\n.op\n.end\n")
+        return nl.op()["V(out)"]
+    assert v_out(25.0) == pytest.approx(2.5, rel=1e-6)                                                # r25 at 25 C: an even divider
+    r_100 = 10e3 * math.exp(3950 * (1 / 373.15 - 1 / 298.15))
+    assert v_out(100.0) == pytest.approx(5.0 * r_100 / (10e3 + r_100), rel=1e-6) and v_out(100.0) < 0.5 and v_out(0.0) > 3.5      # NTC: hot lowers the resistance
+    assert v_out(100.0, "PTC1") > 4.5                                                                  # PTC: hot raises it
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "in", "0", 5.0), pe.Resistor("R1", "in", "out", 10e3), dv.Thermistor("TH", "out", "0", 10e3, b=3950.0, temp=0.0))
+    c.set_temperature(100.0)                                                                           # a thermistor with its own temperature ignores the circuit temperature
+    assert c.op()["V(out)"] == pytest.approx(5.0 * 10e3 * math.exp(3950 * (1 / 273.15 - 1 / 298.15)) / (10e3 + 10e3 * math.exp(3950 * (1 / 273.15 - 1 / 298.15))), rel=1e-6)
+    with pytest.raises(ValueError):
+        dv.Thermistor("T", "a", "0", 0.0)

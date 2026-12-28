@@ -863,6 +863,13 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                     c.add(dv.PNDiode(head, pos[0], pos[1], **opts))
                 else:
                     c.add(el.Diode(head, pos[0], pos[1], **opts))
+            elif head.upper().startswith("MOV"):     # varistor: MOV1 a b vref=300 iref=1m alpha=30
+                c.add(dv.Varistor(head, pos[0], pos[1], **{k: _num(v) for k, v in kw.items()}))
+            elif head.upper().startswith("NTC") or head.upper().startswith("PTC"):   # NTC1 a b r25=10k b=3950 [temp=]
+                opts = {k: _num(v) for k, v in kw.items()}
+                if head.upper().startswith("PTC") and "b" in opts:
+                    opts["b"] = -abs(opts["b"])
+                c.add(dv.Thermistor(head, pos[0], pos[1], **opts))
             elif kind == "E":
                 c.add(dv.VCVS(head, *pos[:4], parse_value(pos[4])))
             elif kind == "G" and len(pos) == 5:

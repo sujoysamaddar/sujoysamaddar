@@ -245,6 +245,18 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Named and derived measurements
+
+```
+.measure vout = mean V(out)          # give a measurement a name
+.measure pout = power RL
+.measure pin  = power V1
+.measure eff  = pout / abs(pin)      # an expression of earlier names, numbers, + - * / **, parentheses and abs sqrt log log10 exp min max
+```
+
+Names appear in the `openpe run` output, in the table of a `.step` sweep and in the Studio / server results; a measurement that fails (an unknown name, a signal that does not exist) is reported
+as NaN with a warning and does not stop the others. Division by zero gives NaN. The expression evaluator accepts only arithmetic and the listed functions. `openpe.analysis.measures.evaluate(res, measures)` is the Python entry.
+
 ### Sources from measured or simulated data
 
 ```

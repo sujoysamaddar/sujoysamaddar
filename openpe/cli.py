@@ -109,12 +109,11 @@ def _sweep(text, title, spec, window, csv_path):
         w = window or nl.window
         mres = res.last(w) if w else res
         row = {"value": v}
-        for m in nl.measures:
-            try:
-                row[" ".join(m)] = _measure(mres, m)
-            except Exception as exc:          # one bad measure must not abort the sweep
-                row[" ".join(m)] = float("nan")
-                print(f"warning: {' '.join(m)}: {exc}", file=sys.stderr)
+        from .analysis.measures import evaluate
+        errs = {}
+        row.update(evaluate(mres, nl.measures, errs))          # one bad measure must not abort the sweep
+        for lab, msg in errs.items():
+            print(f"warning: {lab}: {msg}", file=sys.stderr)
         rows.append(row)
     cols = list(rows[0])
     widths = [max(len(c), 12) for c in cols]
@@ -907,8 +906,12 @@ def main(argv=None):
                                    nl.losses["output"] or None))
         except Exception as exc:
             print(f"warning: .losses: {exc}", file=sys.stderr)
-    for m in nl.measures:
-        print(f"  {' '.join(m):<30} = {_measure(mres, m):.6g}")
+    from .analysis.measures import evaluate
+    merrs = {}
+    for lab, v in evaluate(mres, nl.measures, merrs).items():
+        print(f"  {lab:<30} = {v:.6g}")
+    for lab, msg in merrs.items():
+        print(f"warning: .measure {lab}: {msg}", file=sys.stderr)
     for f0, sig, nh in nl.tran.get("_four", []):
         try:
             dc, rows, thd = mres.fourier(sig, f0, nh)

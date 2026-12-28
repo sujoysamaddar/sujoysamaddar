@@ -194,7 +194,8 @@ class Netlist:
         names = {e.name for e in sim.elements} | {e.name for e in self.circuit.elements}
         used = []
         for m in self.measures:
-            used += [(".measure", t) for t in m[1:]]
+            if not getattr(m, "is_expression", False):
+                used += [(".measure", t) for t in m[1:]]
         for grp in self.plots:
             used += [(".plot", t) for t in ([grp] if isinstance(grp, str) else grp)]
         used += [(".stop", t) for spec in self.tran.get("stop_when", []) for t in spec.replace(">", " ").replace("<", " ").split()]
@@ -320,20 +321,14 @@ def _run_steps(self, workers=1, **overrides):
 
 def _step_table(self, workers=1, window=None, **overrides):
     """Run all '.step' points and evaluate every '.measure' on each: returns ``(header, rows)`` with the step value(s) first."""
-    from ..analysis.measures import measure
+    from ..analysis.measures import evaluate, label
     runs = self.run_steps(workers=workers, **overrides)
     win = window or self.window
-    header = [" x ".join(n for n, _ in self.steps) if self.steps else "run"] + [" ".join(m) for m in self.measures]
+    header = [" x ".join(n for n, _ in self.steps) if self.steps else "run"] + [label(m) for m in self.measures]
     rows = []
     for key, res in runs.items():
         r = res.last(win) if win else res
-        vals = []
-        for m in self.measures:
-            try:
-                vals.append(float(measure(r, m)))
-            except (ValueError, KeyError):
-                vals.append(float("nan"))
-        rows.append([key] + vals)
+        rows.append([key] + list(evaluate(r, self.measures).values()))
     return header, rows, runs
 
 
@@ -806,7 +801,15 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 elif d == ".window":
                     tran["_window"] = parse_value(tok[1])
                 elif d in (".measure", ".meas"):
-                    measures.append(tok[1:])
+                    # .measure mean V(out)  |  .measure pout = mean P(RL)  |  .measure eff = pout / pin
+                    from ..analysis.measures import NamedMeasure
+                    if len(tok) >= 4 and tok[2] == "=":
+                        measures.append(NamedMeasure(tok[1], tok[3:]))
+                    elif len(tok) >= 2 and "=" in tok[1] and not tok[1].startswith("="):
+                        nm_, first = tok[1].split("=", 1)
+                        measures.append(NamedMeasure(nm_, ([first] if first else []) + tok[2:]))
+                    else:
+                        measures.append(tok[1:])
                 elif d == ".meter":
                     meters.append(tok[1:])
                 elif d == ".title":

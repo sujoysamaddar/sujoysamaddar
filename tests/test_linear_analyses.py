@@ -844,3 +844,37 @@ def test_pwl_from_csv_results_and_netlist(tmp_path):
 def Pulse_for_replay():
     from openpe.core.waveforms import Pulse
     return Pulse(0.0, 5.0, 0.5e-3, 1e-6, 1e-6, 2e-3, 10e-3)
+
+
+# ------------------------------------------------------------------------------------------ named and derived measurements
+_MEAS = ("* divider\nV1 in 0 10\nR1 in out 1k\nRL out 0 3k\nC1 out 0 1u\n.tran 10u 20m\n.window 5m\n"
+         ".measure vout = mean V(out)\n.measure pout = power RL\n.measure pin = power V1\n.measure eff = pout / abs(pin)\n.measure ratio=vout/10\n"
+         ".measure bad = pout / nothing\n.measure max V(out)\n.end\n")
+
+
+def test_named_and_derived_measurements(capsys, tmp_path):
+    from openpe.analysis.measures import NamedMeasure, eval_expression, evaluate, label
+    from openpe.cli import main
+    nl = parse(_MEAS)
+    assert [label(m) for m in nl.measures] == ["vout", "pout", "pin", "eff", "ratio", "bad", "max V(out)"]
+    assert isinstance(nl.measures[3], NamedMeasure) and nl.measures[3].is_expression and not nl.measures[0].is_expression
+    errs = {}
+    vals = evaluate(nl.run().last(nl.window), nl.measures, errs)
+    assert vals["vout"] == pytest.approx(7.5, rel=1e-3) and vals["eff"] == pytest.approx(0.75, rel=2e-3)          # a 1 k / 3 k divider delivers 3/4 of its input power
+    assert vals["ratio"] == pytest.approx(0.75, rel=1e-3) and vals["max V(out)"] == pytest.approx(7.5, rel=1e-3)
+    assert math.isnan(vals["bad"]) and "unknown measurement 'nothing'" in errs["bad"]
+    assert eval_expression("2 * (a + 3) ** 2 - sqrt(16) + max(a, 10) / abs(-5)", {"a": 1.0}) == pytest.approx(2 * 16 - 4 + 2)
+    assert math.isnan(eval_expression("1 / a", {"a": 0.0}))
+    for bad in ("__import__('os')", "a.real", "a +", "[1]"):
+        with pytest.raises(ValueError):
+            eval_expression(bad, {"a": 1.0})
+    f = tmp_path / "m.net"
+    f.write_text(_MEAS)
+    assert main(["run", str(f)]) == 0
+    out = capsys.readouterr()
+    assert "eff" in out.out and "0.75" in out.out and "vout" in out.out and "max V(out)" in out.out
+    assert "unknown measurement 'nothing'" in out.err
+    step = ("* s\n.param RV=1k\nV1 in 0 10\nR1 in out {RV}\nRL out 0 3k\n.step param RV list 1k 3k\n.tran 10u 5m\n.measure vout = mean V(out)\n.measure drop = 10 - vout\n.end\n")
+    header, rows, _ = parse(step).step_table()
+    assert header == ["RV", "vout", "drop"] and rows[0][2] == pytest.approx(10 - rows[0][1]) and rows[1][1] == pytest.approx(5.0, rel=1e-3)
+    assert parse("* q\nR1 a 0 1\n.measure x= 2\n.end\n").measures[0].name == "x"

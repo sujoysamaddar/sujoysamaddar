@@ -20,6 +20,9 @@ A measurement is a list such as ``["max", "V(out)"]`` or the same text,
     cross SIG LEVEL [rise|fall] [N]  time of the N-th crossing (default 1st, either direction), linear interpolation
     at SIG TIME                      value of the signal at a time
     maxat SIG / minat SIG            time at which the maximum / minimum occurs
+
+Named and derived measurements (``.measure NAME = ...``, see :func:`evaluate`): ``.measure pout = mean P(RL)`` names a measurement and ``.measure eff = pout / pin`` is an expression of
+earlier names, numbers, ``+ - * / **``, parentheses and ``abs sqrt log log10 exp min max``.
 """
 import numpy as np
 
@@ -119,3 +122,73 @@ def _waveform_measure(res, kind, sig, args):
         raise ValueError(f"{sig} needs at least two rising crossings of {level:g} to define a period")
     period = (rises[-1] - rises[0]) / (len(rises) - 1)
     return period if kind == "period" else 1.0 / period
+
+
+class NamedMeasure(list):
+    """Tokens of a ``.measure NAME = ...`` line: a measurement ('mean V(out)') or an expression ('pout / pin') with its name."""
+
+    def __init__(self, name, tokens):
+        super().__init__(tokens)
+        self.name = name
+
+    @property
+    def is_expression(self):
+        return not self or self[0].lower() not in KINDS
+
+
+def label(m):
+    return m.name if isinstance(m, NamedMeasure) else " ".join(m)
+
+
+_FUNCS = {"abs": abs, "sqrt": lambda x: float(np.sqrt(x)), "log": lambda x: float(np.log(x)), "log10": lambda x: float(np.log10(x)), "exp": lambda x: float(np.exp(x)),
+          "min": min, "max": max}
+
+
+def eval_expression(text, env):
+    """Evaluate an arithmetic expression over the named values in ``env`` (restricted: no attribute access, no calls other than the listed functions)."""
+    import ast
+    import operator
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.Pow: operator.pow}
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return float(n.value)
+        if isinstance(n, ast.Name):
+            if n.id not in env:
+                raise ValueError(f"unknown measurement {n.id!r} in the expression {text!r} (define it on an earlier .measure line)")
+            return env[n.id]
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+            return -ev(n.operand) if isinstance(n.op, ast.USub) else ev(n.operand)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in _FUNCS and not n.keywords:
+            return _FUNCS[n.func.id](*[ev(a) for a in n.args])
+        raise ValueError(f"unsupported syntax in the expression {text!r}")
+    try:
+        return float(ev(ast.parse(text.strip(), mode="eval")))
+    except ZeroDivisionError:
+        return float("nan")
+    except SyntaxError as exc:
+        raise ValueError(f"cannot read the expression {text!r}: {exc.msg}") from exc
+
+
+def evaluate(res, measures, errors=None):
+    """Evaluate every measurement in order, giving named ones to later expressions: returns ``{label: value}`` (NaN for one that fails; its message goes into ``errors[label]`` when a dict is passed)."""
+    out, env = {}, {}
+    for m in measures:
+        lab = label(m)
+        try:
+            if isinstance(m, NamedMeasure) and m.is_expression:
+                v = eval_expression(" ".join(m), env)
+            else:
+                v = float(measure(res, list(m)))
+        except (ValueError, KeyError, IndexError, ZeroDivisionError) as exc:
+            v = float("nan")
+            if errors is not None:
+                errors[lab] = str(exc)
+        out[lab] = v
+        if isinstance(m, NamedMeasure):
+            env[m.name] = v
+    return out

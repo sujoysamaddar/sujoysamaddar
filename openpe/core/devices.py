@@ -247,17 +247,27 @@ class TransmissionLine(Element):
     termination.  The delay is interpolated linearly between time steps and must be at least one step.  DC: a straight connection; AC: the exact two-port
     ``Y11 = Y22 = -j cot(theta) / Z0``, ``Y12 = j / (Z0 sin theta)`` with ``theta = w td``.  Probes: ``I1(T)``, ``I2(T)`` (into each port).  Loss is not modelled: add series
     resistors at the ends for a lossy cable.
+
+    ``r`` is the total series resistance of the conductors (ohm): it is lumped as ``r / 2`` at each end of the lossless core, which is accurate while the loss is small
+    (``r`` much less than ``z0``; the attenuation is about ``r / (2 z0)`` of the amplitude per one-way trip).  ``I1`` / ``I2`` then are the terminal currents.
     """
     G_DC = 1e6
 
-    def __init__(self, name, p1, p2, z0=50.0, td=1e-9):
+    def __init__(self, name, p1, p2, z0=50.0, td=1e-9, r=0.0):
         super().__init__(name, p1, p2)
-        if z0 <= 0 or td <= 0:
-            raise ValueError(f"{name}: z0 and td must be > 0")
-        self.z0, self.td = float(z0), float(td)
+        if z0 <= 0 or td <= 0 or r < 0:
+            raise ValueError(f"{name}: z0 and td must be > 0 and r >= 0")
+        self.z0, self.td, self.r = float(z0), float(td), float(r)
         self._t, self._v1, self._i1, self._v2, self._i2 = [], [], [], [], []
         self._n = 0
         self._now = (0.0, 0.0, 0.0, 0.0)
+
+    def expand(self):
+        if self.r <= 0:
+            return [self]
+        a, b = self.nodes
+        n = self.name
+        return [Resistor(f"{n}_r1", a, f"{n}#a", self.r / 2.0), TransmissionLine(n, f"{n}#a", f"{n}#b", self.z0, self.td), Resistor(f"{n}_r2", f"{n}#b", b, self.r / 2.0)]
 
     def init(self, ctx):
         self._t, self._v1, self._i1, self._v2, self._i2 = [], [], [], [], []

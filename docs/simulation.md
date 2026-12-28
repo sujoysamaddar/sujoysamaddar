@@ -318,7 +318,7 @@ TL1 a b z0=50 td=5n         # lossless line (a plain T is the transformer): char
 A single-ended lossless line (both ports against ground) solved by the method of characteristics: every port is `1/Z0` in parallel with the wave that left the other end `td` ago, so delay, reflections from
 any termination and ringing are exact to the time step (the delay is interpolated linearly and must be at least one step). At DC it is a straight connection, and in AC the exact two-port gives
 quarter-wave transformers, half-wave repeaters and stubs (`openpe.core.devices.TransmissionLine` docstring has the formulas). Probes `I1(TL1)`, `I2(TL1)` are the currents into each port. Poles and zeros are not
-defined for it (it is not rational in `s`) and are rejected. Cable loss is not modelled: add series resistors at the ends.
+defined for it (it is not rational in `s`) and are rejected. `r=` gives the total series resistance of the conductors, lumped as `r/2` at each end of the lossless core (good while `r` is small against `z0`); dielectric loss and frequency-dependent (skin-effect) loss are not modelled.
 
 ### MOSFET weak inversion
 

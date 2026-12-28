@@ -70,6 +70,7 @@ Directives:
 
 Lines starting with '*' or '#' are comments; '+' continues the previous line.
 """
+import os
 import re
 
 import numpy as np
@@ -433,6 +434,15 @@ def _isnum(t):
         return False
 
 
+def _pwl_file(kw, base_dir):
+    """``V1 a 0 PWL(file=trace.csv [repeat=1m] [tscale=1e-3] [vscale=1] [tcol=0] [vcol=1])``: a waveform from measured or exported data."""
+    path = kw["file"].strip("\"'")
+    if base_dir and not os.path.isabs(path):
+        path = os.path.join(base_dir, path)
+    return wf.PWL.from_csv(path, int(parse_value(kw.get("tcol", "0"))), int(parse_value(kw.get("vcol", "1"))), float(parse_value(kw.get("tscale", "1"))),
+                           float(parse_value(kw.get("vscale", "1"))), parse_value(kw["repeat"]) if "repeat" in kw else None)
+
+
 def _source_value(name, args):
     """Parse a source specification -> dict(value, signal, gain, ac, ac_phase)."""
     if not args:
@@ -662,6 +672,8 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
             continue
+        if re.search(r"(?i)\bPWL\s*\(\s*file\s*=", ln):                 # PWL(file=...): keep the file options as ordinary key=value tokens
+            ln = re.sub(r"(?i)\bPWL\s*\(", "PWL ", ln).replace(")", " ")
         tok = ln.split()
         head = tok[0]
         for t in tok[1:]:
@@ -834,7 +846,10 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
             elif kind == "C":
                 c.add(el.Capacitor(head, pos[0], pos[1], parse_value(pos[2]), _num(kw.get("ic", 0))))
             elif kind in "VI":
-                spec = _source_value(head, re.sub(r"[()]", " ", " ".join(pos[2:])).split())
+                if "file" in kw and [p_.upper() for p_ in pos[2:3]] == ["PWL"]:
+                    spec = {"value": _pwl_file(kw, base_dir), "signal": None, "gain": 1.0, "ac": _num(kw.get("ac", 0)), "ac_phase": 0.0, "dc": None}
+                else:
+                    spec = _source_value(head, re.sub(r"[()]", " ", " ".join(pos[2:])).split())
                 cls = el.VoltageSource if kind == "V" else el.CurrentSource
                 c.add(cls(head, pos[0], pos[1], spec.pop("value"), **spec))
             elif kind == "D":

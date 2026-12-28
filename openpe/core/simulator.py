@@ -656,7 +656,8 @@ class Simulator:
 
         Noise sources: thermal noise of resistors (4kT/R) and shot noise of PN diodes (2 q |Id|), also of LEDs and
         photodiodes that expose ``current``; BJT shot noise (collector and base) with optional ``kf``/``af`` base flicker noise; MOSFET channel thermal
-        noise 4kT*gamma*gm (``gamma`` default 2/3) with optional ``kf``/``af`` flicker noise.  Op-amp input noise is not modelled.  Each source is a
+        noise 4kT*gamma*gm (``gamma`` default 2/3) with optional ``kf``/``af`` flicker noise; op-amp input voltage noise ``en`` and input current noise ``i_n`` (each with an
+        optional 1/f corner).  Each source is a
         current between its two nodes; the transfer to V(out) - V(ref) comes from the inverse of the AC matrix.
         Returns :class:`NoiseResult` (output noise density in V/sqrt(Hz), per-source contributions, and the input-referred
         density when ``source`` names the AC input).
@@ -689,8 +690,21 @@ class Simulator:
                 srcs.append((f"{e.name}.channel", d_, s_, 4 * K_B * t_k * e.gamma * abs(e._op["gm"])))
                 if e.kf:
                     srcs.append((f"{e.name}.flicker", d_, s_, _Flicker(e.kf * abs(e._op["id"]) ** e.af)))
+        vsrcs = []                                  # voltage-type sources: (name, element, density function) acting on a gain stage's control voltage
+        for e in self.elements:
+            ns = getattr(e, "noise_source", None)
+            if not ns:
+                continue
+            if ns["en"]:
+                vsrcs.append((f"{ns['owner']}.en", e, _OpAmpNoise(ns["en"], ns["fce"])))
+            if ns["i_n"]:
+                for pin, node in (("in+", ns["inp"]), ("in-", ns["inn"])):
+                    k = idx(node)
+                    if k >= 0:
+                        srcs.append((f"{ns['owner']}.{pin}", k, -1, _OpAmpNoise(ns["i_n"], ns["fci"], squared=True)))
         freqs = np.asarray(freqs, float)
         contrib = {n: np.zeros(len(freqs)) for n, *_ in srcs}
+        contrib.update({n: np.zeros(len(freqs)) for n, *_ in vsrcs})
         total = np.zeros(len(freqs))
         gain = np.zeros(len(freqs))
         if source is not None:
@@ -710,6 +724,11 @@ class Simulator:
             for n, a, b, psd in srcs:
                 h = (row[a] if a >= 0 else 0) - (row[b] if b >= 0 else 0)
                 c = abs(h) ** 2 * (psd(f) if callable(psd) else psd)
+                contrib[n][k] = c
+                total[k] += c
+            for n, e, psd in vsrcs:
+                h = row[e.idx[1]] * e.gm if isinstance(e, dv.VCCS) else row[e.br[0]] * e.gain
+                c = abs(h) ** 2 * psd(f)
                 contrib[n][k] = c
                 total[k] += c
             if source is not None:
@@ -953,6 +972,16 @@ class _Flicker:
 
     def __call__(self, f):
         return self.k / max(f, 1e-30)
+
+
+class _OpAmpNoise:
+    """Noise density squared: ``x^2 (1 + fc / f)`` (a white floor with a 1/f corner)."""
+
+    def __init__(self, x, fc, squared=False):
+        self.x, self.fc = x, fc
+
+    def __call__(self, f):
+        return self.x * self.x * (1.0 + self.fc / max(f, 1e-30))
 
 
 class NoiseResult:

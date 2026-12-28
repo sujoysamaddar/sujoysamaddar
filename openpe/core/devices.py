@@ -176,6 +176,85 @@ def Zener(name, a, k, bv, ibv=1e-3, **kw):
 
 
 # ---------------------------------------------------------------------------
+# Varistor (MOV) and thermistor
+# ---------------------------------------------------------------------------
+class Varistor(Element):
+    """Metal-oxide varistor / surge arrester: a symmetric power-law resistor ``i = iref (|v| / vref)^alpha sign(v)``.
+
+    ``vref`` is the voltage at which ``iref`` flows (the nameplate varistor voltage at 1 mA, or the clamping voltage at a rated surge current), ``alpha`` the nonlinearity exponent
+    (25 to 40 for zinc oxide, about 5 for silicon carbide).  Below about half of ``vref`` it is an open circuit for practical purposes; above it, it clamps: a ten-fold current rise
+    raises the voltage by only ``10^(1/alpha)`` (about 8 % for alpha = 30).  A small leakage conductance keeps the Newton iteration well conditioned.  Probes: ``I(MOV)``, ``Vd(MOV)``, ``P(MOV)``.
+    The energy absorbed is the time integral of ``P``; there is no thermal model.
+    """
+    is_nonlinear = True
+
+    def __init__(self, name, a, b, vref, iref=1e-3, alpha=30.0):
+        super().__init__(name, a, b)
+        if vref <= 0 or iref <= 0 or alpha < 1:
+            raise ValueError(f"{name}: vref and iref must be > 0 and alpha >= 1")
+        self.vref, self.iref, self.alpha = float(vref), float(iref), float(alpha)
+        self.g_leak = self.iref / self.vref * 1e-6
+        self.v_it = 0.0
+        self._v = self._i = 0.0
+
+    def iv(self, v):
+        x = abs(v) / self.vref
+        i = self.iref * x ** self.alpha
+        g = self.alpha * i / abs(v) if v else 0.0
+        return math.copysign(i, v) + self.g_leak * v, g + self.g_leak
+
+    def init(self, ctx):
+        self.v_it = 0.0
+
+    def stamp_nl(self, A, rhs, x, ctx):
+        v_raw = self.voltage(x)
+        step = 0.3 * self.vref                                   # a power law this steep needs damped Newton steps
+        v = self.v_it + max(-step, min(step, v_raw - self.v_it))
+        self.limited = abs(v - v_raw) > 1e-12
+        self.v_it = v
+        i, g = self.iv(v)
+        a, b = self.idx
+        stamp_g(A, a, b, g)
+        stamp_i(rhs, a, b, i - g * v)
+
+    def update(self, x, ctx):
+        self._v = self.voltage(x)
+        self._i = self.iv(self._v)[0]
+        self.v_it = self._v
+
+    def current(self, x):
+        return self._i
+
+    def probes(self, x):
+        return {f"I({self.name})": self._i, f"Vd({self.name})": self._v, f"P({self.name})": self._i * self._v}
+
+
+class Thermistor(Element):
+    """NTC (``b > 0``, falling resistance with temperature) or PTC thermistor, ``R(T) = r25 exp(b (1/T - 1/298.15))`` with T in kelvin.
+
+    The temperature is the circuit temperature of :meth:`Circuit.set_temperature` / ``.temp`` unless ``temp`` fixes it (degC).  Pass a negative ``b`` for a PTC trend.
+    Self-heating is not modelled; use :func:`openpe.analysis.electrothermal` style iteration (or ``set_value``) to include it.
+    """
+
+    def __init__(self, name, a, b_node, r25, b=3950.0, temp=None):
+        super().__init__(name, a, b_node)
+        if r25 <= 0:
+            raise ValueError(f"{name}: r25 must be > 0")
+        self.r25, self.b, self.temp = float(r25), float(b), temp
+        self.r = self.r25
+
+    def set_temperature(self, temp_c):
+        t = (self.temp if self.temp is not None else temp_c) + 273.15
+        self.r = self.r25 * math.exp(self.b * (1.0 / t - 1.0 / 298.15))
+
+    def stamp_A(self, A, ctx):
+        stamp_g(A, self.idx[0], self.idx[1], 1.0 / self.r)
+
+    def current(self, x):
+        return self.voltage(x) / self.r
+
+
+# ---------------------------------------------------------------------------
 # Real inductor and capacitor (parasitic macromodels)
 # ---------------------------------------------------------------------------
 class RealInductor(Element):

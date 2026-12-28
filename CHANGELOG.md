@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Varistor (`MOV`) surge clamp and NTC / PTC thermistors following the circuit temperature.
 * Transmission line conductor loss (`r=`).
 * Named and derived `.measure` lines (`.measure eff = pout / abs(pin)`).
 * `PWL(file=...)` sources from CSV data, periodic repeat, and `PWL.from_results` to replay a simulated waveform.

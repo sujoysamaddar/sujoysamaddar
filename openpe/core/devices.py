@@ -854,11 +854,14 @@ class OpAmp(Element):
     gbw  : gain-bandwidth product in Hz (None = infinite bandwidth)
     vmax, vmin : output rails (None = no saturation)
     rout : output resistance
+    en, i_n : input voltage noise (V/sqrt(Hz)) and input current noise (A/sqrt(Hz), at each input) for ``noise`` analyses, flat above the flicker corners
+    fce, fci : 1/f corner frequencies (Hz) of the voltage and current noise (0 = white only); the density is ``en sqrt(1 + fce / f)``
     """
 
-    def __init__(self, name, inp, inn, out, gain=1e5, gbw=None, vmax=None, vmin=None, rout=0.0):
+    def __init__(self, name, inp, inn, out, gain=1e5, gbw=None, vmax=None, vmin=None, rout=0.0, en=0.0, i_n=0.0, fce=0.0, fci=0.0):
         super().__init__(name, inp, inn, out)
         self.gain, self.gbw, self.rout = float(gain), gbw, float(rout)
+        self.en, self.i_n, self.fce, self.fci = float(en), float(i_n), float(fce), float(fci)
         self.vmax, self.vmin = vmax, vmin
         if (vmax is None) != (vmin is None):
             raise ValueError(f"{name}: give both vmax and vmin, or neither")
@@ -882,6 +885,9 @@ class OpAmp(Element):
             prims.append(_SaturatingVCVS(n, drv, "0", src_p, src_n, g, self.vmin, self.vmax))
         else:
             prims.append(VCVS(n, drv, "0", src_p, src_n, g))
+        if self.en or self.i_n:                                   # the noise sources enter at the first gain stage; noise_analysis reads this attribute
+            stage = prims[0] if self.gbw else prims[-1]
+            stage.noise_source = {"owner": n, "en": self.en, "fce": self.fce, "i_n": self.i_n, "fci": self.fci, "inp": inp, "inn": inn}
         if self.rout:
             prims.append(Resistor(f"{n}_ro", drv, out, self.rout))
         return prims

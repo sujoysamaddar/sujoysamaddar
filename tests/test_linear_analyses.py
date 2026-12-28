@@ -950,3 +950,38 @@ def test_thermistor_follows_the_beta_law_with_temperature():
     assert c.op()["V(out)"] == pytest.approx(5.0 * 10e3 * math.exp(3950 * (1 / 273.15 - 1 / 298.15)) / (10e3 + 10e3 * math.exp(3950 * (1 / 273.15 - 1 / 298.15))), rel=1e-6)
     with pytest.raises(ValueError):
         dv.Thermistor("T", "a", "0", 0.0)
+
+
+# ------------------------------------------------------------------------------------------ op-amp noise
+def test_opamp_voltage_noise_with_flicker_corner_and_bandwidth():
+    def amp(**kw):
+        c = pe.Circuit()
+        c.add(pe.VoltageSource("VIN", "in", "0", 0.0, ac=1.0))
+        c.opamp("U1", "in", "inn", "out", gain=1e6, **kw)
+        c.add(pe.Resistor("RF", "out", "inn", 10.0), pe.Resistor("RG", "inn", "0", 1.0))
+        return c
+    n = amp(en=10e-9).noise("out", [100.0, 1e4], source="VIN")
+    assert "U1.en" in n.contrib and n.contrib["U1.en"][0] == pytest.approx(11 * 10e-9, rel=1e-3)               # noise gain 1 + RF / RG = 11
+    assert n.onoise[0] == pytest.approx(11 * 10e-9, rel=0.01)
+    quiet = amp().noise("out", [100.0], source="VIN")
+    assert "U1.en" not in quiet.contrib and quiet.onoise[0] < 0.05 * n.onoise[0]                                # only the tiny resistors without the amplifier's noise
+    f = [10.0, 100.0, 1e3, 1e4]
+    fl = amp(en=10e-9, fce=1e3).noise("out", f, source="VIN").contrib["U1.en"]
+    assert np.allclose(fl / (11 * 10e-9), np.sqrt(1 + 1e3 / np.array(f)), rtol=1e-3)                            # en sqrt(1 + fce / f)
+    bw = amp(en=10e-9, gbw=10e6).noise("out", [1e3, 1e6, 1e8], source="VIN").contrib["U1.en"]
+    assert bw[0] == pytest.approx(11 * 10e-9, rel=0.01) and bw[1] < 0.8 * bw[0] and bw[2] < 0.05 * bw[0]       # the closed-loop bandwidth GBW / 11 shapes it
+    assert n.inoise[0] == pytest.approx(n.onoise[0] / 11.0, rel=0.01)                                           # input-referred: divided by the gain
+
+
+def test_opamp_current_noise_through_a_source_resistance():
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VIN", "in", "0", 0.0, ac=1.0), pe.Resistor("RS", "in", "p", 1e6))
+    c.opamp("U1", "p", "out", "out", gain=1e6, i_n=1e-12, fci=100.0)                                          # unity-gain follower with a 1 Mohm source resistance
+    n = c.noise("out", [10.0, 1e4], source="VIN")
+    assert n.contrib["U1.in+"][1] == pytest.approx(1e-12 * 1e6, rel=0.02)                                        # i_n x R = 1 uV/rtHz
+    assert n.contrib["U1.in+"][0] == pytest.approx(1e-12 * 1e6 * math.sqrt(1 + 100 / 10.0), rel=0.02)
+    rs = n.contrib["RS"][1]
+    assert rs == pytest.approx(math.sqrt(4 * 1.380649e-23 * 300.15 * 1e6), rel=0.02)                              # the resistor's thermal noise is there too (129 nV/rtHz)
+    nl = parse("* n\nVIN in 0 DC 0 AC 1\nR1 in inn 1k\nR2 out inn 10k\nXU1 OPAMP 0 inn out gain=1e6 en=8n i_n=0.5p fce=200\n.noise V(out) dec 5 10 1meg source=VIN\n.end\n")
+    r = nl.noise()
+    assert "XU1.en" in r.contrib and "XU1.in-" in r.contrib

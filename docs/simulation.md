@@ -205,7 +205,7 @@ n.onoise, n.inoise, n.rms(), n.contrib, n.dominant(1e3)
 ```
 
 Thermal noise of resistors and shot noise of PN diodes through the AC small-signal matrix; an RC network returns the
-textbook kT/C. BJT shot noise and MOSFET channel thermal noise are included, plus 1/f flicker noise when a device sets `kf` (and `af`); op-amp input noise is not modelled.
+textbook kT/C. BJT shot noise and MOSFET channel thermal noise are included, plus 1/f flicker noise when a device sets `kf` (and `af`). The op-amp has input voltage noise `en` and input current noise `i_n` (each can have a 1/f corner, `fce` and `fci`): `XU1 OPAMP p n out gain=1e6 gbw=10meg en=8n i_n=0.5p fce=200`. The voltage noise acts on the first gain stage, so a closed loop shapes it by the noise gain and the bandwidth; the current noise flows into both inputs and shows up as `i_n` times the source resistance. Contributions are reported as `U1.en`, `U1.in+`, `U1.in-`.
 
 ### Transfer function, poles and zeros, sensitivity, Fourier
 

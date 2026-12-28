@@ -179,16 +179,13 @@ def simulate_netlist(text, max_points=4000):
                              for r in readings]
             warnings.extend(meter_warns)
         if nl.measures:
-            from ..analysis.measures import measure as _measure
             mres = res.last(nl.window) if nl.window else res
             out["measures"] = {}
-            for m in nl.measures:                # one bad .measure must not lose the results
-                label = " ".join(m)
-                try:
-                    out["measures"][label] = float(_measure(mres, m))
-                except Exception as exc:
-                    out["measures"][label] = None
-                    warnings.append(f".measure {label}: {exc}")
+            from ..analysis.measures import evaluate
+            errs = {}
+            for lab, v in evaluate(mres, nl.measures, errs).items():          # one bad .measure must not lose the results
+                out["measures"][lab] = None if lab in errs else v
+            warnings.extend(f".measure {lab}: {msg}" for lab, msg in errs.items())
     if not nl.tran and not nl.analyses:
         raise ValueError("the netlist has no analysis: enable Transient, Operating point, AC or DC sweep")
     return out

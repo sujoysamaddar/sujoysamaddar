@@ -878,3 +878,28 @@ def test_named_and_derived_measurements(capsys, tmp_path):
     header, rows, _ = parse(step).step_table()
     assert header == ["RV", "vout", "drop"] and rows[0][2] == pytest.approx(10 - rows[0][1]) and rows[1][1] == pytest.approx(5.0, rel=1e-3)
     assert parse("* q\nR1 a 0 1\n.measure x= 2\n.end\n").measures[0].name == "x"
+
+
+def test_lossy_transmission_line():
+    def run(r, rl=50.0):
+        c = pe.Circuit()
+        c.add(pe.VoltageSource("VS", "s", "0", __import__("openpe.core.waveforms", fromlist=["Pulse"]).Pulse(0, 2, 10e-9, 1e-9, 1e-9, 1, 2)), pe.Resistor("RS", "s", "a", 50.0),
+              dv.TransmissionLine("T1", "a", "b", 50.0, 20e-9, r=r), pe.Resistor("RL", "b", "0", rl))
+        return c.simulate(0.5e-9, 300e-9)
+    lossless, lossy = run(0.0), run(5.0)
+    assert lossy["V(b)"][-1] == pytest.approx(2.0 * 50.0 / (50.0 + 5.0 + 50.0), rel=1e-3)                  # DC: the series resistance joins the divider
+    assert lossless["V(b)"][-1] == pytest.approx(1.0, abs=1e-3)
+    at = lambda res, t: float(np.interp(t, res.t, res["V(b)"]))
+    wave = 2.0 * 50.0 / (50.0 + 50.0 + 2.5)                                                                  # launched into the core through the source resistance and r / 2
+    gamma = 2.5 / (50.0 + 2.5 + 50.0)                                                                       # reflection at the far end of the core (load plus r / 2 against Z0)
+    first = at(lossy, 40e-9)
+    assert first == pytest.approx(wave * (1 + gamma) * 50.0 / 52.5, abs=2e-3)                                # the first arrival, read at the load terminal
+    op = run(5.0, 1e9)                                                                                      # open end: the doubled voltage is slightly below 2 V and settles at the source value
+    assert 1.85 < at(op, 40e-9) < 2.0 and op["V(b)"][-1] == pytest.approx(2.0, abs=2e-3)
+    assert lossy["I1(T1)"][-1] == pytest.approx(lossy["I2(T1)"][-1] * -1.0, rel=1e-3)                        # terminal currents: in at one end, out at the other
+    with pytest.raises(ValueError):
+        dv.TransmissionLine("T", "a", "b", 50.0, 1e-9, r=-1.0)
+    zin = pe.Circuit()
+    zin.add(dv.TransmissionLine("T1", "a", "b", 50.0, 5e-9, r=2.0), pe.Resistor("RL", "b", "0", 50.0))
+    assert zin.zin("a", [1e7]).z[0].real == pytest.approx(52.0, rel=0.02)                                    # matched load plus the series loss
+    assert parse("* t\nV1 a 0 1\nTL1 a b z0=50 td=2n r=3\nRL b 0 50\n.tran 0.5n 30n\n.end\n").run()["V(b)"][-1] == pytest.approx(50.0 / 53.0, rel=1e-3)

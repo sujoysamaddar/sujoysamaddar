@@ -49,15 +49,46 @@ class Step(Waveform):
 
 
 class PWL(Waveform):
-    """Piecewise linear: points = [(t0, v0), (t1, v1), ...]; held constant outside."""
+    """Piecewise linear: points = [(t0, v0), (t1, v1), ...]; held constant outside, or repeated every ``period`` seconds when that is given.
 
-    def __init__(self, points):
+    ``PWL.from_csv(path, ...)`` reads measured or exported data (two columns: time, value; a header or comment lines are skipped) and
+    ``PWL.from_results(res, "V(out)")`` replays a simulated waveform as a source (for example the output of one stage driving the next simulation).
+    """
+
+    def __init__(self, points, period=None):
         pts = sorted((float(a), float(b)) for a, b in points)
+        if len(pts) < 1:
+            raise ValueError("a PWL source needs at least one point")
         self.ts = np.array([p[0] for p in pts])
         self.vs = np.array([p[1] for p in pts])
+        self.period = float(period) if period else None
+        if self.period is not None and self.period <= 0:
+            raise ValueError("the PWL repeat period must be > 0")
 
     def __call__(self, t):
+        if self.period is not None and t >= self.ts[0]:
+            t = self.ts[0] + (t - self.ts[0]) % self.period
         return float(np.interp(t, self.ts, self.vs))
+
+    @classmethod
+    def from_csv(cls, path, t_col=0, v_col=1, tscale=1.0, vscale=1.0, period=None):
+        import csv
+        pts = []
+        with open(path, newline="", encoding="utf-8") as fh:
+            for row in csv.reader(fh, skipinitialspace=True):
+                if len(row) == 1:                                     # whitespace separated
+                    row = row[0].split()
+                try:
+                    pts.append((float(row[t_col]) * tscale, float(row[v_col]) * vscale))
+                except (ValueError, IndexError):
+                    continue                                          # header, blank or comment line
+        if not pts:
+            raise ValueError(f"{path}: no numeric rows (time, value) found")
+        return cls(pts, period)
+
+    @classmethod
+    def from_results(cls, res, name, period=None):
+        return cls(list(zip(np.asarray(res.t, float), np.asarray(res[name], float))), period)
 
 
 class Pulse(Waveform):

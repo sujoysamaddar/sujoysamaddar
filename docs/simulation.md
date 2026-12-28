@@ -245,6 +245,16 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Sources from measured or simulated data
+
+```
+V1 in 0 PWL(file=trace.csv tscale=1m vscale=1 repeat=20m)     # two columns time, value; a header or comment lines are skipped
+```
+
+A `PWL(file=...)` source reads a CSV or whitespace-separated file (relative paths are resolved against the netlist's folder); `tscale` / `vscale` convert units, `tcol` / `vcol` pick the
+columns and `repeat` makes the data periodic. From Python, `PWL.from_csv(path)` does the same and `PWL.from_results(res, "V(out)")` replays a simulated waveform as a source, so one stage can be simulated
+at its own time step and then drive the next, or a measured line voltage can drive a converter.
+
 ### Real inductors and capacitors
 
 ```

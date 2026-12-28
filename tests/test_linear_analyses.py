@@ -807,3 +807,40 @@ def test_real_capacitor_esr_esl_and_leakage():
     assert nl.op()["V(a)"] == pytest.approx(1.0 * 1e6 / (1e6 + 0.02), rel=1e-3)
     plain = parse("* p\nV1 in 0 1\nL1 in a 10u\nC1 a 0 100u\n.end\n")
     assert type(plain.circuit.elements[1]).__name__ == "Inductor" and type(plain.circuit.elements[2]).__name__ == "Capacitor"
+
+
+# ------------------------------------------------------------------------------------------ PWL from files and results
+def test_pwl_from_csv_results_and_netlist(tmp_path):
+    from openpe.core.waveforms import PWL
+    f = tmp_path / "trace.csv"
+    f.write_text("# measured\ntime_ms, volts\n0, 0\n1, 2\n2, 2\n3, 0\n")
+    w = PWL.from_csv(str(f), tscale=1e-3)
+    assert w(0.5e-3) == pytest.approx(1.0) and w(1.5e-3) == pytest.approx(2.0) and w(2.5e-3) == pytest.approx(1.0) and w(10e-3) == pytest.approx(0.0)
+    rep = PWL.from_csv(str(f), tscale=1e-3, period=4e-3)
+    assert rep(4.5e-3) == pytest.approx(1.0) and rep(9.5e-3) == pytest.approx(w(1.5e-3)) and rep(-1.0) == pytest.approx(0.0)
+    sp = tmp_path / "space.txt"
+    sp.write_text("0 1\n1 3\n")
+    assert PWL.from_csv(str(sp))(0.5) == pytest.approx(2.0)
+    (tmp_path / "bad.csv").write_text("a,b\nc,d\n")
+    with pytest.raises(ValueError):
+        PWL.from_csv(str(tmp_path / "bad.csv"))
+    with pytest.raises(ValueError):
+        PWL([(0, 0)], period=-1.0)
+    with pytest.raises(ValueError):
+        PWL([])
+    stage1 = pe.Circuit()                                                                          # the output of one simulation drives the next
+    stage1.add(pe.VoltageSource("V1", "in", "0", Pulse_for_replay()), pe.Resistor("R", "in", "out", 1e3), pe.Capacitor("C", "out", "0", 1e-6))
+    r1 = stage1.simulate(10e-6, 5e-3)
+    stage2 = pe.Circuit()
+    stage2.add(pe.VoltageSource("V2", "x", "0", PWL.from_results(r1, "V(out)")), pe.Resistor("R2", "x", "0", 1e3))
+    r2 = stage2.simulate(10e-6, 4e-3)
+    assert np.allclose(r2["V(x)"], np.interp(r2.t, r1.t, r1["V(out)"]), atol=1e-6)
+    nl = parse("* f\nV1 a 0 PWL(file=trace.csv tscale=1m)\nR1 a 0 1k\n.tran 10u 3m\n.end\n", base_dir=str(tmp_path))
+    assert float(np.interp(1.5e-3, nl.run().t, nl.run()["V(a)"])) == pytest.approx(2.0, abs=1e-2)
+    rn = parse(f"* f\nV1 a 0 PWL(file={f} tscale=1m repeat=4m vscale=2)\nR1 a 0 1k\n.tran 10u 6m\n.end\n").run()
+    assert float(np.interp(5.5e-3, rn.t, rn["V(a)"])) == pytest.approx(4.0, abs=2e-2)
+
+
+def Pulse_for_replay():
+    from openpe.core.waveforms import Pulse
+    return Pulse(0.0, 5.0, 0.5e-3, 1e-6, 1e-6, 2e-3, 10e-3)

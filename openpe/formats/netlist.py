@@ -719,6 +719,11 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                         tran["record_every"] = int(parse_value(kw["every"]))
                     if "adaptive" in kw:
                         tran["adaptive"] = bool(_num(kw["adaptive"]))
+                    if "lte" in kw:                    # .tran 1u 10m lte=1 [lte_rel=1e-3] [lte_abs=1u]
+                        tran["lte"] = bool(_num(kw["lte"]))
+                        for key in ("lte_rel", "lte_abs"):
+                            if key in kw:
+                                tran[key] = _num(kw[key])
                     if "init" in kw:
                         tran["initial"] = kw["init"].lower()   # 'ic' (default) or 'op'
 

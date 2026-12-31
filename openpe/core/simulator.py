@@ -15,6 +15,7 @@ Every distinct switch-state combination produces a matrix that is inverted
 once and cached, so a converter that cycles through a handful of topologies
 costs a single matrix-vector product per step.
 """
+import math
 import time
 import warnings
 from collections import OrderedDict
@@ -64,7 +65,7 @@ class Simulator:
     def __init__(self, circuit, dt, t_end, method="trap", record_every=1,
                  t_record_start=0.0, max_iter=50, damp_switching=True,
                  cache_size=4096, record=None, gmin=1e-12, initial="ic",
-                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9, adaptive=False, event_tol=2.5e-3, min_seg=0.02, banks=True, bank_min=8, sparse_min=100, stop_when=None):
+                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9, adaptive=False, event_tol=2.5e-3, min_seg=0.02, banks=True, bank_min=8, sparse_min=100, stop_when=None, lte=False, lte_rel=1e-3, lte_abs=1e-6):
         if method not in ("trap", "be"):
             raise ValueError("method must be 'trap' or 'be'")
         self.circuit = circuit.copy()
@@ -83,6 +84,7 @@ class Simulator:
         self.adaptive, self.event_tol, self.min_seg = bool(adaptive), float(event_tol), float(min_seg)
         self.use_banks, self.bank_min = bool(banks), int(bank_min)
         self.sparse_min = int(sparse_min)
+        self.lte, self.lte_rel, self.lte_abs = bool(lte), float(lte_rel), float(lte_abs)
         self.stop_when = _parse_stop(stop_when)    # [(signal, op, level)]: the run ends the first step any condition holds
         self._sparse_used = False
         import importlib.util
@@ -773,7 +775,109 @@ class Simulator:
         return pr
 
     # ------------------------------------------------------------------
+    def _snapshot(self, ctx):
+        return ([dict(e.__dict__) for e in self.loose], [b.snapshot() for b in self.banks], self._x_guess.copy(), None if ctx.x is None else ctx.x.copy())
+
+    def _restore(self, snap, ctx):
+        for e, d in zip(self.loose, snap[0]):
+            e.__dict__.clear()
+            e.__dict__.update(d)
+        for b, sn in zip(self.banks, snap[1]):
+            b.restore(sn)
+        self._x_guess = snap[2].copy()
+        ctx.x = None if snap[3] is None else snap[3].copy()
+
+    def _run_lte(self, progress=False):
+        """Transient with local-truncation-error step control (step doubling): ``dt`` is both the output interval and the largest step (steps land on every output time); a step is
+        accepted when one full step and two half steps agree within ``lte_rel`` * |x| + ``lte_abs`` (Richardson estimate), otherwise it is halved, and it grows back when the error is small.
+        The accepted (more accurate) half-step solution is kept; results are interpolated onto the uniform ``dt`` grid."""
+        t_wall = time.perf_counter()
+        if self.circuit.blocks or self.hook is not None:
+            raise ValueError("lte step control needs a circuit without control blocks (their sampling is tied to a fixed step); use adaptive=True for switching converters")
+        ctx = self._prepare()
+        self._pending = list(self._events)
+        self._apply_due(0.0)
+        x = self._operating_point(ctx) if self.initial == "op" else self._initial_solution(ctx)
+        if self.initial == "op":
+            ctx.method = self.method
+        ctx.x, self._x_guess = x, x
+        ctx._probes = self._collect_probes(x)
+        self._rec_names = None
+        names = self._record_names(ctx)
+        self._rec_names = names
+        self._vidx = [self.node_index[n_] for n_ in names[0]]
+
+        def row():
+            return [ctx.x[i] for i in self._vidx] + [ctx._probes[k] for k in names[1]] + [ctx.signals[k] for k in names[2]]
+
+        ts, rows = [0.0], [row()]
+        t, h_max = 0.0, self.dt
+        h, h_min = h_max, self.dt / 2 ** 16
+        prev_key, stopped, step_count, rejected = None, None, 0, 0
+        order_den = 1.0 if self.method == "be" else 3.0                  # Richardson: 2^p - 1 with p = 2 (trapezoidal) or 1 (backward Euler)
+        while t < self.t_end - 1e-12 * self.dt:
+            self._apply_due(t)
+            h_target = h
+            h = min(h, self.t_end - t)
+            grid_next = (math.floor(t / self.dt + 1e-9) + 1) * self.dt            # land on every output time so the grid values are computed, not interpolated
+            if grid_next - t > 1e-9 * self.dt:
+                h = min(h, grid_next - t)
+            if self._pending:
+                h = min(h, max(self._pending[0][0] - t, h_min))
+            method = "be" if t == 0.0 and self.initial == "ic" else self.method
+            s0 = self._snapshot(ctx)
+            k1 = self._advance(ctx, h / 2, t + h / 2, method, prev_key, locate=False)
+            k2 = self._advance(ctx, h / 2, t + h, method, k1, locate=False)
+            x_half, s_half = ctx.x.copy(), self._snapshot(ctx)
+            self._restore(s0, ctx)
+            self._advance(ctx, h, t + h, method, prev_key, locate=False)
+            ratio = float(np.max(np.abs(x_half - ctx.x) / order_den / (self.lte_rel * np.abs(x_half) + self.lte_abs)))
+            if ratio > 1.0 and h > h_min * 1.0001:
+                self._restore(s0, ctx)
+                h = max(h / 2, h_min)
+                rejected += 1
+                continue
+            self._restore(s_half, ctx)
+            t += h
+            ctx.t, ctx.dt, ctx.method = t, h, self.method
+            ctx._probes = self._collect_probes(ctx.x)
+            prev_key = k2
+            ts.append(t)
+            rows.append(row())
+            step_count += 1
+            stop = self._check_stop(ctx) if self.stop_when else None
+            if stop:
+                stopped = {"time": t, "signal": stop[0], "op": stop[1], "level": stop[2], "value": stop[3], "step": step_count}
+                break
+            h = min(h_target * 2, h_max) if ratio < 0.1 and h >= h_target - 1e-18 else h_target
+            if progress:
+                print(f"  {100 * t / self.t_end:5.1f}%  t={t:.4g}s  step={h:.3g}")
+        for b in self.banks:
+            b.sync()
+        ts_arr, arr = np.array(ts), np.array(rows)
+        t_last = ts_arr[-1]
+        grid = np.arange(0.0, t_last + 1e-9 * self.dt, self.dt)
+        if grid[-1] < t_last - 1e-9 * self.dt:
+            grid = np.append(grid, t_last)
+        grid = grid[grid >= self.t_record_start - 1e-15][::self.record_every]
+        data = OrderedDict()
+        cols = [f"V({n_})" for n_ in names[0]] + list(names[1]) + list(names[2])
+        for j, c_ in enumerate(cols):
+            data[c_] = np.interp(grid, ts_arr, arr[:, j])
+        self.stats["steps"] = step_count
+        self.stats["lte_rejected"] = rejected
+        self.stats["cpu_time"] = time.perf_counter() - t_wall
+        meta = {
+            "title": self.circuit.title, "dt": self.dt, "element_nodes": {e.name: e.nodes for e in self.elements}, "stats": dict(self.stats), "stopped": stopped,
+            "changes": [c.to_dict() for c in self.circuit.changes], "element_types": {e.name: type(e).__name__ for e in self.elements},
+            "storage": [{"name": e.name, "kind": "C" if isinstance(e, el.Capacitor) else "L", "value": e.c if isinstance(e, el.Capacitor) else e.l}
+                        for e in self.elements if isinstance(e, (el.Capacitor, el.Inductor))],
+        }
+        return Results(grid, data, meta)
+
     def run(self, progress=False):
+        if self.lte:
+            return self._run_lte(progress)
         t0 = time.perf_counter()
         ctx = self._prepare()
         self._pending = list(self._events)

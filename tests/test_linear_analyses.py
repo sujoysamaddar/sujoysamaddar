@@ -1035,3 +1035,53 @@ def test_jfet_small_signal_gain_and_netlist():
 def test_jfet_p_channel_from_a_model():
     nl = parse("* j\nVDD d 0 -10\nVG g 0 0\nJ1 d g 0 JM\n.model JM PJF(VTO=2 BETA=1m)\n.op\n.end\n")
     assert nl.op()["I(J1)"] == pytest.approx(-4e-3, rel=1e-6)
+
+
+# ------------------------------------------------------------------------------------------ local-truncation-error step control
+def _lte_rc(edge=3.3e-6):
+    from openpe.core.waveforms import Pulse
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "in", "0", Pulse(0, 5, edge, 1e-9, 1e-9, 1.0, 2.0)), pe.Resistor("R", "in", "out", 100.0), pe.Capacitor("C", "out", "0", 10e-9))
+    return c
+
+
+def test_lte_control_resolves_a_sharp_edge_within_a_coarse_output_step():
+    c = _lte_rc()
+    ref = c.simulate(1e-9, 10e-6)
+    err = lambda r: float(np.abs(r["V(out)"] - np.interp(r.t, ref.t, ref["V(out)"])).max())
+    fixed = c.simulate(0.5e-6, 10e-6)
+    lte = c.simulate(0.5e-6, 10e-6, lte=True)
+    tight = c.simulate(0.5e-6, 10e-6, lte=True, lte_rel=1e-5)
+    assert len(lte.t) == len(fixed.t) == 21 and np.allclose(lte.t, fixed.t)                                    # same uniform output grid
+    assert err(lte) < 0.05 * err(fixed) and err(tight) < 0.2 * err(lte)                                        # an order of magnitude better, and the tolerance controls it
+    assert lte.meta["stats"]["lte_rejected"] > 0 and lte.meta["stats"]["steps"] > 20                          # it refined around the edge
+    smooth = pe.Circuit()
+    smooth.add(pe.VoltageSource("V1", "in", "0", 5.0), pe.Resistor("R", "in", "out", 1e3), pe.Capacitor("C", "out", "0", 1e-6))
+    rs = smooth.simulate(0.2e-3, 10e-3, lte=True)
+    assert float(np.abs(rs["V(out)"] - 5 * (1 - np.exp(-rs.t / 1e-3))).max()) < 5e-3                           # smooth waveform: a few steps are enough
+    assert rs.meta["stats"]["steps"] < 90 and rs.meta["stats"]["lte_rejected"] <= 5
+
+
+def test_lte_with_nonlinear_devices_events_stops_and_errors():
+    rect = pe.Circuit()
+    from openpe.core.waveforms import Sine
+    rect.add(pe.VoltageSource("V1", "in", "0", Sine(5.0, 1e3)), dv.PNDiode("D1", "in", "out", is_=1e-14), pe.Resistor("RL", "out", "0", 1e3), pe.Capacitor("C", "out", "0", 2e-6))
+    fine = rect.simulate(1e-7, 4e-3)
+    lte = rect.simulate(2e-5, 4e-3, lte=True)
+    ref = np.interp(lte.t, fine.t, fine["V(out)"])
+    assert float(np.abs(lte["V(out)"] - ref).max()) < 0.05 and float(np.abs(rect.simulate(2e-5, 4e-3)["V(out)"] - ref).max()) > float(np.abs(lte["V(out)"] - ref).max())
+    ch = pe.Circuit()
+    ch.add(pe.VoltageSource("V1", "in", "0", 1.0), pe.Resistor("R", "in", "out", 1e3), pe.Capacitor("C", "out", "0", 1e-6))
+    ch.at(2.5e-3, "V1", 3.0)                                                                                  # a scheduled value change falls between output times
+    r = ch.simulate(1e-3, 6e-3, lte=True)
+    v0 = 1 - math.exp(-2.5)
+    assert r["V(out)"][2] == pytest.approx(1 - math.exp(-2.0), abs=3e-3)                                        # before the change
+    assert r["V(out)"][-1] == pytest.approx(3.0 - (3.0 - v0) * math.exp(-3.5), abs=0.01)                          # and after it, with the new final value
+    stop = _lte_rc().simulate(0.5e-6, 10e-6, lte=True, stop_when="V(out) > 2.5")
+    assert stop.stopped["signal"] == "V(out)" and stop.t[-1] == pytest.approx(stop.stopped["time"]) and 3.3e-6 < stop.t[-1] < 4.5e-6
+    blk = pe.Circuit()
+    blk.add(pe.VoltageSource("V1", "in", "0", 1.0), pe.Resistor("R", "in", "0", 1.0), pe.Constant("k", 1.0))
+    with pytest.raises(ValueError, match="control blocks"):
+        blk.simulate(1e-6, 1e-5, lte=True)
+    nl = parse("* l\nV1 in 0 PULSE(0 5 3.3u 1n 1n 1 2)\nR1 in out 100\nC1 out 0 10n\n.tran 0.5u 10u lte=1 lte_rel=1e-4\n.end\n")
+    assert nl.tran["lte"] is True and nl.tran["lte_rel"] == 1e-4 and nl.run().meta["stats"]["steps"] > 20

@@ -536,7 +536,7 @@ def _expand_includes(text, base, depth=0):
     return "\n".join(out)
 
 
-_MODEL_TYPES = {"d": "D", "npn": "NPN", "pnp": "PNP", "nmos": "NMOS", "pmos": "PMOS"}
+_MODEL_TYPES = {"d": "D", "npn": "NPN", "pnp": "PNP", "nmos": "NMOS", "pmos": "PMOS", "njf": "NJF", "pjf": "PJF"}
 _MODEL_ALIASES = {"cjo": "cj"}               # BJT / MOSFET models: a single linear junction capacitance; diodes keep CJO and get the voltage-dependent model
 
 
@@ -547,7 +547,7 @@ def _parse_model(tok):
     rest = " ".join(tok[2:]).replace("(", " ").replace(")", " ").split()
     typ = rest[0].lower()
     if typ not in _MODEL_TYPES:
-        raise ValueError(f".model type {rest[0]!r} not supported (D, NPN, PNP, NMOS, PMOS)")
+        raise ValueError(f".model type {rest[0]!r} not supported (D, NPN, PNP, NMOS, PMOS, NJF, PJF)")
     params = {}
     for t in rest[1:]:
         if "=" in t:
@@ -823,7 +823,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
             kind = head[0].upper()
             pos, kw = _kv(tok[1:])
             # SPICE model reference: D name a k MODEL | Q name c b e MODEL | M name d g s [b] MODEL
-            mi = {"D": 2, "Q": 3, "M": len(pos) - 1}.get(kind)
+            mi = {"D": 2, "Q": 3, "M": len(pos) - 1, "J": 3}.get(kind)
             if mi is not None and mi >= 2 and mi < len(pos) and pos[mi].lower() in models:
                 mtyp, mparams = models[pos[mi].lower()]
                 pos = pos[:mi] + ([mtyp] if kind != "D" else []) + pos[mi + 1:]
@@ -831,7 +831,8 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                     pos = pos[:3] + pos[4:]
                 keep = {"D": ("is", "n", "rs", "bv", "ibv", "cj", "tt", "cjo", "vj", "m", "fc"),
                         "Q": ("is", "bf", "br", "vaf", "tf", "tr", "cje", "cjc", "vje", "mje", "vjc", "mjc", "fc"),
-                        "M": ("vto", "kp", "w", "l", "lam", "lambda", "nsub")}[kind]
+                        "M": ("vto", "kp", "w", "l", "lam", "lambda", "nsub"),
+                        "J": ("vto", "beta", "lam", "lambda", "is")}[kind]
                 kw = {**{k: v for k, v in mparams.items() if k in keep}, **kw}
             elif kind == "M" and len(pos) == 5 and pos[4].upper() in ("NMOS", "PMOS"):
                 pos = pos[:3] + pos[4:]
@@ -863,6 +864,15 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                     c.add(dv.PNDiode(head, pos[0], pos[1], **opts))
                 else:
                     c.add(el.Diode(head, pos[0], pos[1], **opts))
+            elif kind == "J":                       # junction FET: J1 d g s NJF [vto= beta= lam= is=]  (a .model NJF/PJF supplies the parameters)
+                if len(pos) < 4 or pos[3].upper() not in ("NJF", "PJF"):
+                    raise ValueError("a JFET line is 'J<name> drain gate source NJF|PJF [vto= beta= lam= is=]' or refers to a .model of type NJF / PJF")
+                opts = {k: _num(v) for k, v in kw.items()}
+                if "lambda" in opts:
+                    opts["lam"] = opts.pop("lambda")
+                if "is" in opts:
+                    opts["is_"] = opts.pop("is")
+                c.add(dv.JFET(head, pos[0], pos[1], pos[2], pos[3], **opts))
             elif head.upper().startswith("MOV"):     # varistor: MOV1 a b vref=300 iref=1m alpha=30
                 c.add(dv.Varistor(head, pos[0], pos[1], **{k: _num(v) for k, v in kw.items()}))
             elif head.upper().startswith("NTC") or head.upper().startswith("PTC"):   # NTC1 a b r25=10k b=3950 [temp=]

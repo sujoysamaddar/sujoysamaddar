@@ -649,7 +649,7 @@ def test_vendor_style_library_sections_models_and_params(tmp_path):
 
 
 def test_unsupported_model_type_is_a_warning_not_a_failure():
-    nl = parse(".model JX NJF(Beta=1m Vto=-2)\nV1 a 0 1\nR1 a 0 1k\n.tran 1u 2u\n")
+    nl = parse(".model JX GASFET(Beta=1m Vto=-2)\nV1 a 0 1\nR1 a 0 1k\n.tran 1u 2u\n")
     assert any("JX" in w for w in nl.warnings)
 
 

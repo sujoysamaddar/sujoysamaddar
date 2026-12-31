@@ -245,6 +245,16 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Junction FET
+
+```
+J1 d g s NJF vto=-2 beta=1m lam=0.02 is=1e-14        # or  J1 d g s JM  with  .model JM NJF(VTO=-2 BETA=1m LAMBDA=0.02)
+```
+
+Shichman-Hodges JFET (`NJF` n-channel, `PJF` p-channel, `Vto` negative / positive respectively): `Id = beta (Vgs - Vto)^2 (1 + lam Vds)` in saturation (`Idss = beta Vto^2`), `beta Vds (2 (Vgs - Vto) - Vds)` in the
+triode region, zero below pinch-off. The gate is two PN junctions to the source and drain (reverse leakage `2 is`, forward conduction about 0.6 V), so a forward-biased gate loads its driver as a real part does.
+The small-signal gain is `gm = 2 beta (Vgs - Vto)`. It is a macromodel of a square-law MOSFET core and two diodes; `I(J1)` is the drain current. Junction capacitances and temperature effects are not modelled.
+
 ### Varistors and thermistors
 
 ```

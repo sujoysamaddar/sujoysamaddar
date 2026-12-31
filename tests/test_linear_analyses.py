@@ -985,3 +985,53 @@ def test_opamp_current_noise_through_a_source_resistance():
     nl = parse("* n\nVIN in 0 DC 0 AC 1\nR1 in inn 1k\nR2 out inn 10k\nXU1 OPAMP 0 inn out gain=1e6 en=8n i_n=0.5p fce=200\n.noise V(out) dec 5 10 1meg source=VIN\n.end\n")
     r = nl.noise()
     assert "XU1.en" in r.contrib and "XU1.in-" in r.contrib
+
+
+# ------------------------------------------------------------------------------------------ junction FET
+def _jfet(vg, vd=10.0, polarity="njf", vto=-2.0, beta=1e-3, lam=0.0, rs_gate=None):
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VDD", "d", "0", vd if polarity == "njf" else -vd), pe.VoltageSource("VG", "gg", "0", vg))
+    c.add(pe.Resistor("RG", "gg", "g", rs_gate or 1e-3))
+    c.add(dv.JFET("J1", "d", "g", "0", polarity, vto=vto, beta=beta, lam=lam))
+    return c
+
+
+def test_jfet_square_law_pinch_off_and_gate_junction():
+    op = _jfet(0.0).op()
+    assert op["I(J1)"] == pytest.approx(1e-3 * 4.0, rel=1e-6)                                      # Idss = beta Vto^2
+    assert _jfet(-1.0).op()["I(J1)"] == pytest.approx(1e-3 * 1.0, rel=1e-6)                          # beta (Vgs - Vto)^2
+    assert abs(_jfet(-2.0).op()["I(J1)"]) < 1e-9 and abs(_jfet(-3.0).op()["I(J1)"]) < 1e-9          # pinched off
+    lam = _jfet(0.0, lam=0.05)
+    assert lam.op()["I(J1)"] == pytest.approx(4e-3 * (1 + 0.05 * 10.0), rel=1e-6)
+    tri = _jfet(0.0, vd=0.05).op()["I(J1)"]                                                         # triode: beta Vds (2 (Vgs - Vto) - Vds)
+    assert tri == pytest.approx(1e-3 * 0.05 * (4.0 - 0.05), rel=1e-6)
+    pj = _jfet(0.0, polarity="pjf", vto=2.0).op()["I(J1)"]
+    assert pj == pytest.approx(-4e-3, rel=1e-6)                                                       # the p-channel mirror carries current the other way
+    fwd = _jfet(0.9, rs_gate=1e3).op()                                                                # forward-biased gate: it clamps near a diode drop and steals current
+    assert 0.5 < fwd["V(g)"] < 0.8 and fwd["I(RG)"] > 1e-5
+    rev = _jfet(-1.0).op()
+    assert abs(rev["I(RG)"]) < 1e-9                                                                   # reverse gate leakage is negligible
+    with pytest.raises(ValueError):
+        dv.JFET("J", "d", "g", "s", "njf", vto=1.0)
+    with pytest.raises(ValueError):
+        dv.JFET("J", "d", "g", "s", "xyz")
+    with pytest.raises(ValueError):
+        dv.JFET("J", "d", "g", "s", "njf", beta=0.0)
+
+
+def test_jfet_small_signal_gain_and_netlist():
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VDD", "vdd", "0", 15.0), pe.VoltageSource("VG", "g", "0", -1.0, ac=1.0), pe.Resistor("RD", "vdd", "d", 2e3))
+    c.add(dv.JFET("J1", "d", "g", "0", "njf", vto=-2.0, beta=1e-3))
+    gm = 2 * 1e-3 * (-1.0 + 2.0)                                                                      # 2 beta (Vgs - Vto)
+    a = c.ac([1e3], source="VG")
+    assert abs(a["V(d)"][0]) == pytest.approx(gm * 2e3, rel=0.01) and (a["V(d)"][0].real < 0)         # inverting common-source gain gm RD
+    n2 = parse("* j\nVDD d 0 10\nVG g 0 -1\nJ1 d g 0 JM\n.model JM NJF(VTO=-3 BETA=2m LAMBDA=0.02)\n.op\n.end\n")
+    assert n2.op()["I(J1)"] == pytest.approx(2e-3 * 4.0 * (1 + 0.02 * 10), rel=1e-6)
+    with pytest.raises(ValueError):
+        parse("* j\nJ1 d g 0 NMOS\n.end\n")
+
+
+def test_jfet_p_channel_from_a_model():
+    nl = parse("* j\nVDD d 0 -10\nVG g 0 0\nJ1 d g 0 JM\n.model JM PJF(VTO=2 BETA=1m)\n.op\n.end\n")
+    assert nl.op()["I(J1)"] == pytest.approx(-4e-3, rel=1e-6)

@@ -176,6 +176,39 @@ def Zener(name, a, k, bv, ibv=1e-3, **kw):
 
 
 # ---------------------------------------------------------------------------
+# Junction FET
+# ---------------------------------------------------------------------------
+class JFET(Element):
+    """Junction FET (Shichman-Hodges): nodes drain d, gate g, source s; polarity ``njf`` or ``pjf``.
+
+    ``Id = beta (Vgs - Vto)^2 (1 + lam Vds)`` in saturation and ``beta Vds (2 (Vgs - Vto) - Vds)`` in the triode region, with ``Vto`` negative for an n-channel depletion device
+    (``Idss = beta Vto^2`` at ``Vgs = 0``).  The gate is a pair of PN junctions to the source and the drain (``is_``): reverse leakage is ``2 is_``, and the gate conducts when it is driven
+    about 0.6 V towards the channel.  Built from a square-law MOSFET core and two diodes when the circuit is compiled; the core keeps the name, so ``I(J1)`` is the drain current.
+    """
+
+    def __init__(self, name, d, g, s, polarity="njf", vto=-2.0, beta=1e-4, lam=0.0, is_=1e-14):
+        super().__init__(name, d, g, s)
+        pol = polarity.lower()
+        if pol not in ("njf", "pjf"):
+            raise ValueError(f"{name}: polarity must be 'njf' or 'pjf'")
+        self.polarity, self.beta, self.lam, self.is_ = pol, float(beta), float(lam), float(is_)
+        self.vto = float(vto) if vto is not None else -2.0
+        if (pol == "njf" and self.vto >= 0) or (pol == "pjf" and self.vto <= 0):
+            raise ValueError(f"{name}: the pinch-off voltage must be negative for an n-channel and positive for a p-channel device (depletion mode)")
+        if self.beta <= 0:
+            raise ValueError(f"{name}: beta must be > 0")
+
+    def expand(self):
+        d, g, s = self.nodes
+        n = self.name
+        n_ch = self.polarity == "njf"
+        core = MOSFET(n, d, g, s, "nmos" if n_ch else "pmos", vto=self.vto, kp=2.0 * self.beta, lam=self.lam)
+        if n_ch:                                                 # gate is the anode of both junctions
+            return [core, PNDiode(f"{n}_gs", g, s, is_=self.is_), PNDiode(f"{n}_gd", g, d, is_=self.is_)]
+        return [core, PNDiode(f"{n}_gs", s, g, is_=self.is_), PNDiode(f"{n}_gd", d, g, is_=self.is_)]
+
+
+# ---------------------------------------------------------------------------
 # Varistor (MOV) and thermistor
 # ---------------------------------------------------------------------------
 class Varistor(Element):

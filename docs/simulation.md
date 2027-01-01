@@ -245,6 +245,17 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Exporting and re-importing results
+
+```python
+res.to_csv("run.csv", ["V(out)", "I(L1)"]);   Results.from_csv("run.csv")     # round trip for plotting and measuring later
+res.to_npz("run.npz");                       Results.from_npz("run.npz")     # NumPy archive (all signals by default)
+res.to_pwl("V(out)", "vout.txt", tscale=1e-3, t_start=5e-3, max_points=5000)   # a source file: V2 x 0 PWL(file=vout.txt tscale=1m)
+```
+
+`to_pwl` cuts the waveform from `t_start` (shifted to zero) and can thin it, so a settled converter output becomes the supply of the next stage. Two more measurement kinds read harmonics: `harm SIG F0 [N] [CYCLES]`
+is the amplitude of the N-th harmonic (`harm V(out) 50 3 2`) and `hphase` its phase; `ripple SIG` is the peak-to-peak value.
+
 ### Multi-winding transformers
 
 ```

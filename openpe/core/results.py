@@ -242,6 +242,44 @@ class Results:
         print(text, file=file)
         return text
 
+    def to_pwl(self, name, path, tscale=1.0, vscale=1.0, t_start=None, max_points=None):
+        """Write one waveform as a two-column PWL file (``time value``) that ``V1 a 0 PWL(file=...)`` or ``PWL.from_csv`` reads back: a result of one simulation becomes the source of the next.
+        ``t_start`` cuts the file from that time (shifted to zero); ``max_points`` thins it by keeping evenly spaced samples."""
+        t, y = np.asarray(self.t, float), np.asarray(self[name], float)
+        if t_start is not None:
+            m = t >= t_start
+            t, y = t[m] - t_start, y[m]
+        if max_points and len(t) > max_points:
+            idx = np.unique(np.linspace(0, len(t) - 1, int(max_points)).round().astype(int))
+            t, y = t[idx], y[idx]
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"* {name}\n")
+            for a, b in zip(t, y):
+                f.write(f"{a / tscale:.10g} {b / vscale:.10g}\n")
+
+    def to_npz(self, path, names=None):
+        """NumPy archive with ``time`` and the chosen signals (all by default) plus the signal names, for Python post-processing."""
+        names = names or self.names
+        np.savez(path, time=self.t, names=np.array(names), **{f"sig{k}": np.asarray(self[n], float) for k, n in enumerate(names)})
+
+    @classmethod
+    def from_npz(cls, path):
+        z = np.load(path, allow_pickle=False)
+        names = [str(n) for n in z["names"]]
+        return cls(z["time"], {n: z[f"sig{k}"] for k, n in enumerate(names)}, {"title": "from npz"})
+
+    @classmethod
+    def from_csv(cls, path):
+        """Read a file written by :meth:`to_csv` (first column ``time``) back into a :class:`Results` for plotting and measuring."""
+        with open(path, newline="", encoding="utf-8") as f:
+            rdr = csv.reader(f)
+            head = next(rdr)
+            rows = [[float(x) for x in r] for r in rdr if r]
+        arr = np.array(rows)
+        if not len(head) or head[0].lower() not in ("time", "t"):
+            raise ValueError(f"{path}: the first column must be the time")
+        return cls(arr[:, 0], {h: arr[:, k] for k, h in enumerate(head) if k > 0}, {"title": "from csv"})
+
     def to_csv(self, path, names=None):
         names = names or self.names
         with open(path, "w", newline="", encoding="utf-8") as f:

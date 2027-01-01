@@ -458,6 +458,62 @@ def _ev(args):
     return 0
 
 
+def _run_analyses(nl, args, plot_names, stem):
+    """Run and print every non-transient analysis of a netlist (operating point, sweeps, AC, noise, transfer function, poles, impedance, loop gain, network parameters, tolerance runs)."""
+    for a in nl.analyses:
+        if a[0] == "op":
+            print(nl.op().table())
+        elif a[0] == "dc2":
+            r = nl.dc()
+            print(f"DC sweep of {r.xname} ({len(r.x)} values) x {r.yname} ({len(r.y)} values): {', '.join(r.names[:6])}")
+        elif a[0] == "dc":
+            r = nl.dc()
+            print(f"DC sweep of {a[1]}: {len(r.t)} points")
+            if args.plot or args.show:
+                names = [n for n in plot_names if n in r] or [f"V({n})" for n in r.names[:1]]
+                r.plot(*[[n] for n in names], save=f"{stem}_dc.png" if stem else None, show=args.show)
+        elif a[0] == "tf":
+            print(nl.tf().to_text())
+        elif a[0] == "pz":
+            print(nl.pz().to_text())
+        elif a[0] == "sens":
+            print(nl.sens().to_text())
+        elif a[0] == "mc":
+            mc = nl.mc()
+            print(f".mc {a[1]} runs of {' '.join(a[2])}: ")
+            print(mc.summary())
+        elif a[0] == "worst":
+            wc = nl.worst()
+            print(f".worst {' '.join(a[2])}:")
+            print(wc.summary() if hasattr(wc, "summary") else wc)
+        elif a[0] == "sp":
+            r = nl.sp()
+            n = len(r.ports)
+            print(f"{n}-port network parameters at {len(r.freq)} frequencies, reference {r.z0:g} ohm" + (f", written to {a[4]}" if a[4] else ""))
+            for i in range(1, n + 1):
+                for j in range(1, n + 1):
+                    print(f"  S{i}{j}: {r.s_db(i, j)[0]:.2f} dB at {r.freq[0]:.4g} Hz ... {r.s_db(i, j)[-1]:.2f} dB at {r.freq[-1]:.4g} Hz")
+        elif a[0] == "zin":
+            print(nl.zin().to_text())
+        elif a[0] == "stab":
+            print(nl.stab().to_text())
+        elif a[0] == "noise":
+            r = nl.noise()
+            print(f"Noise at V({a[1]}): {r.onoise[0]:.4g} V/rtHz at {r.freq[0]:.4g} Hz, integrated {r.rms():.4g} V rms")
+            top = max(r.contrib, key=lambda n: float((r.contrib[n] ** 2).sum()))
+            print(f"  dominant source: {top}")
+        elif a[0] == "ac":
+            r = nl.ac()
+            outs = [n for n in plot_names if n.startswith("V(")] or [f"V({list(r._node)[-1]})"]
+            for o in outs:
+                f_pk, g_pk = r.peak(o)
+                lo, hi = r.corners(o)
+                print(f"AC {o}: peak gain {g_pk:.2f} dB at {f_pk:.4g} Hz, "
+                      f"-3 dB corners: low {lo:.4g} Hz, high {hi:.4g} Hz")
+            if args.plot or args.show:
+                r.plot(*outs, save=f"{stem}_ac.png" if stem else None, show=args.show)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="openpe", description="OpenPE power-electronics simulator")
     from . import __version__
@@ -834,58 +890,16 @@ def main(argv=None):
         return 2
     plot_names = [n for g in nl.plots for n in g]
     stem = args.plot[:-4] if args.plot and args.plot.lower().endswith(".png") else args.plot
-    for a in nl.analyses:
-        if a[0] == "op":
-            print(nl.op().table())
-        elif a[0] == "dc2":
-            r = nl.dc()
-            print(f"DC sweep of {r.xname} ({len(r.x)} values) x {r.yname} ({len(r.y)} values): {', '.join(r.names[:6])}")
-        elif a[0] == "dc":
-            r = nl.dc()
-            print(f"DC sweep of {a[1]}: {len(r.t)} points")
-            if args.plot or args.show:
-                names = [n for n in plot_names if n in r] or [f"V({n})" for n in r.names[:1]]
-                r.plot(*[[n] for n in names], save=f"{stem}_dc.png" if stem else None, show=args.show)
-        elif a[0] == "tf":
-            print(nl.tf().to_text())
-        elif a[0] == "pz":
-            print(nl.pz().to_text())
-        elif a[0] == "sens":
-            print(nl.sens().to_text())
-        elif a[0] == "mc":
-            mc = nl.mc()
-            print(f".mc {a[1]} runs of {' '.join(a[2])}: ")
-            print(mc.summary())
-        elif a[0] == "worst":
-            wc = nl.worst()
-            print(f".worst {' '.join(a[2])}:")
-            print(wc.summary() if hasattr(wc, "summary") else wc)
-        elif a[0] == "sp":
-            r = nl.sp()
-            n = len(r.ports)
-            print(f"{n}-port network parameters at {len(r.freq)} frequencies, reference {r.z0:g} ohm" + (f", written to {a[4]}" if a[4] else ""))
-            for i in range(1, n + 1):
-                for j in range(1, n + 1):
-                    print(f"  S{i}{j}: {r.s_db(i, j)[0]:.2f} dB at {r.freq[0]:.4g} Hz ... {r.s_db(i, j)[-1]:.2f} dB at {r.freq[-1]:.4g} Hz")
-        elif a[0] == "zin":
-            print(nl.zin().to_text())
-        elif a[0] == "stab":
-            print(nl.stab().to_text())
-        elif a[0] == "noise":
-            r = nl.noise()
-            print(f"Noise at V({a[1]}): {r.onoise[0]:.4g} V/rtHz at {r.freq[0]:.4g} Hz, integrated {r.rms():.4g} V rms")
-            top = max(r.contrib, key=lambda n: float((r.contrib[n] ** 2).sum()))
-            print(f"  dominant source: {top}")
-        elif a[0] == "ac":
-            r = nl.ac()
-            outs = [n for n in plot_names if n.startswith("V(")] or [f"V({list(r._node)[-1]})"]
-            for o in outs:
-                f_pk, g_pk = r.peak(o)
-                lo, hi = r.corners(o)
-                print(f"AC {o}: peak gain {g_pk:.2f} dB at {f_pk:.4g} Hz, "
-                      f"-3 dB corners: low {lo:.4g} Hz, high {hi:.4g} Hz")
-            if args.plot or args.show:
-                r.plot(*outs, save=f"{stem}_ac.png" if stem else None, show=args.show)
+    if nl.steps and nl.analyses:                                         # a .step sweeps the analyses too: one block per parameter value
+        import itertools
+        text_, title_, base_ = nl.source
+        names_ = [n for n, _ in nl.steps]
+        for k, combo in enumerate(itertools.product(*[v for _, v in nl.steps])):
+            sub_nl = parse(text_, title=title_, _overrides=dict(zip(names_, combo)), base_dir=base_, _nostep=True)
+            print("--- " + ", ".join(f"{n} = {_fmt_key(v)}" for n, v in zip(names_, combo)) + " ---")
+            _run_analyses(sub_nl, args, plot_names, f"{stem}_step{k}" if stem else stem)
+    else:
+        _run_analyses(nl, args, plot_names, stem)
     if not nl.tran:
         return 0
     if nl.steps:

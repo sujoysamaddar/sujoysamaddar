@@ -464,6 +464,8 @@ time constant `beta tf`. The `I(Q)` and `Ib(Q)` probes report the junction curre
 .measure final V(out)
 ```
 
+A `.step` also sweeps the other analyses: with `.ac`, `.noise`, `.op`, `.tf`, `.pz`, `.zin`, `.sp` and the rest, `openpe run` prints one block per parameter value (`--- RV = 2000 ---`) and saves one plot per value (`<plot>_step0_ac.png`, ...).
+
 `openpe run net.cir --workers 4 --csv table.csv --plot overlay.png` runs one transient per point (in parallel with `--workers`, on Linux and macOS), prints a table with a row per step value
 and a column per `.measure`, writes it to CSV and overlays the first plotted signal of every run. From Python: `nl.step_table(workers=4)` returns `(header, rows, runs)` and
 `nl.run_steps(workers=4)` the raw `{value: Results}`.

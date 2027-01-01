@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* `.step` now sweeps AC, noise, operating-point and the other small-signal analyses from the command line (one block and one plot per value).
 * Monte Carlo and worst case over operating points (`.mc V(out) ...` on an `.op` netlist) and over any analysis through a callable (AC corner, loop-gain phase margin, ...).
 * Voltage-dependent capacitor (`CV`, `VarCap`) and a nonlinear output capacitance on switches (`coss`).
 * IGBT turn-off tail (`tail`, `tail_tau` on `Switch` / `S` lines).

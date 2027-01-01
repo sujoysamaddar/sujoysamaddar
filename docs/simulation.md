@@ -245,6 +245,16 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Transformer saturation and core loss
+
+```
+T1 p 0 s 0 10 lm=2 llk=5m rp=0.1 rs=10m isat=1.5 lsat=0.2 rc=20k
+```
+
+`isat` (magnetising current at the knee, referred to the primary) makes the magnetising inductance `lm` saturate towards `lsat` (default `0.1 lm`), which reproduces inrush when a transformer is switched on at a voltage zero
+(the flux offset drives the core into saturation: roughly 5 times the linear peak in the bundled test), and the peaky no-load current of an overexcited core. `rc` is a parallel core-loss resistance (`V_rms^2 / rc` of heat).
+Both need `lm`. Hysteresis and remanence are not modelled.
+
 ### Local-truncation-error step control
 
 ```

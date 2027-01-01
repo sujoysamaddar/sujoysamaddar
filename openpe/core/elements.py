@@ -551,11 +551,18 @@ class IdealTransformer(Element):
 
 class Transformer(Element):
     """Practical transformer: ideal transformer + optional magnetising
-    inductance (lm, on primary) and leakage inductances / winding resistances."""
+    inductance (lm, on primary) and leakage inductances / winding resistances.
 
-    def __init__(self, name, p1, p2, s1, s2, n, lm=None, llk=None, rp=None, rs=None):
+    ``isat`` (A, magnetising current at the knee) makes the magnetising inductance saturate, with ``lsat`` the inductance deep in saturation (default ``0.1 lm``): that is what
+    produces transformer inrush current and the peaky no-load current of an overexcited core.  ``rc`` (ohm, referred to the primary) in parallel with it stands for the core loss.
+    """
+
+    def __init__(self, name, p1, p2, s1, s2, n, lm=None, llk=None, rp=None, rs=None, isat=None, lsat=None, rc=None):
         super().__init__(name, p1, p2, s1, s2)
         self.n, self.lm, self.llk, self.rp, self.rs = n, lm, llk, rp, rs
+        self.isat, self.lsat, self.rc = isat, lsat, rc
+        if (isat or rc) and not lm:
+            raise ValueError(f"{name}: isat and rc describe the magnetising branch: give lm as well")
 
     def expand(self):
         p1, p2, s1, s2 = self.nodes
@@ -572,7 +579,13 @@ class Transformer(Element):
             out.append(Resistor(f"{self.name}_Rs", f"{self.name}_ns", s1, self.rs))
             sin_ = f"{self.name}_ns"
         if self.lm:
-            out.append(Inductor(f"{self.name}_Lm", pin, p2, self.lm))
+            if self.isat:
+                from .devices import SaturableInductor
+                out.append(SaturableInductor(f"{self.name}_Lm", pin, p2, self.lm, self.isat, lsat=self.lsat))
+            else:
+                out.append(Inductor(f"{self.name}_Lm", pin, p2, self.lm))
+            if self.rc:
+                out.append(Resistor(f"{self.name}_Rc", pin, p2, self.rc))
         out.append(IdealTransformer(self.name, pin, p2, sin_, s2, self.n))
         return out
 

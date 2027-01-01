@@ -487,6 +487,16 @@ wins; a name that is neither raises an error when the sweep runs).
 Several values sweep the temperature: `.temp -40 27 125` or `.step temp list -40 27 125` / `.step temp -40 125 55` run the netlist once per temperature (a table of the `.measure` values against `temp`
 for a transient, one block per value for the other analyses, and a Cartesian product with other `.step` lines).
 
+### Choosing a state of a bistable circuit: `.nodeset`
+
+```
+.nodeset V(q)=3 V(qb)=0
+```
+
+A latch, a flip-flop or an oscillator's bias has several DC solutions; without help Newton's method may land on the unstable symmetric one. `.nodeset` solves first with the listed nodes pulled towards
+their values (through 1 S), then releases them and solves freely from that point, so the circuit settles in the nearby stable state. It applies to the operating point and to transients that start from it (`init=op`); linear
+circuits have a single solution and ignore it. (`.ic` is different: it sets initial capacitor voltages for a transient.)
+
 ### Solver options
 
 ```

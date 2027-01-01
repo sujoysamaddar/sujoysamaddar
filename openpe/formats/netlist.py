@@ -513,7 +513,7 @@ def _freqs(kind, n, f1, f2):
     return np.logspace(np.log10(f1), np.log10(f2), count)
 
 
-_IGNORED_DIRECTIVES = {".save", ".probe", ".global", ".width", ".nodeset", ".print",
+_IGNORED_DIRECTIVES = {".save", ".probe", ".global", ".width", ".print",
                        ".backanno", ".plotwin", ".wave", ".lib_section"}
 
 
@@ -803,6 +803,11 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 elif d == ".temp":
                     # .temp 85   (global circuit temperature in degC; nominal 27)
                     temp_c = float(parse_value(tok[1]))
+                elif d == ".nodeset":
+                    # .nodeset V(q)=5 V(qb)=0   (starting guess of the DC operating point: picks a state of a bistable circuit)
+                    for item in tok[1:]:
+                        key, val = item.split("=", 1)
+                        sim_opts.setdefault("nodeset", {})[key[2:-1] if key.upper().startswith("V(") else key] = parse_value(val)
                 elif d == ".ic":
                     # .ic V(n)=1.2 V(m)=0   (initial node voltages for the transient: applied to capacitors from the node to ground)
                     for item in tok[1:]:

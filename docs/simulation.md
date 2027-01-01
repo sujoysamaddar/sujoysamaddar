@@ -245,6 +245,16 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Relays and contactors
+
+```
+RLY1 c1 c2 a b rcoil=120 lcoil=0.1 ipull=50m idrop=20m ron=10m roff=1e9
+```
+
+A coil (`rcoil` in series with `lcoil`) between `c1` and `c2` and a contact between `a` and `b`. The contact closes when the coil current reaches `ipull` and opens when it falls to `idrop`: the coil's
+inductance sets the operate time (`L/R ln(1 / (1 - ipull R / V))` from a step), its resistance the holding current, and the gap between the two thresholds gives hysteresis, so a noisy or slowly ramping supply does not
+make it chatter. Probes: `S(RLY1)` (1 closed), `I(RLY1)` contact current, `I(RLY1_coil)`. The contact conducts in both directions; contact bounce, arcing and mechanical travel time are not modelled.
+
 ### Exporting and re-importing results
 
 ```python

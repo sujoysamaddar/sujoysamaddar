@@ -841,7 +841,10 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 kw = {**{k: v for k, v in mparams.items() if k in keep}, **kw}
             elif kind == "M" and len(pos) == 5 and pos[4].upper() in ("NMOS", "PMOS"):
                 pos = pos[:3] + pos[4:]
-            if kind == "R":
+            if head.upper().startswith("RLY"):       # relay: RLY1 c1 c2 a b rcoil=100 lcoil=50m ipull=40m idrop=20m ron=10m
+                names = {"ipull": "i_pull", "idrop": "i_drop"}
+                c.add(dv.Relay(head, pos[0], pos[1], pos[2], pos[3], **{names.get(k, k): _num(v) for k, v in kw.items()}))
+            elif kind == "R":
                 c.add(el.Resistor(head, pos[0], pos[1], parse_value(pos[2]), tc1=_num(kw.get("tc1", 0)), tc2=_num(kw.get("tc2", 0))))
             elif kind == "L" and "isat" in kw:
                 c.add(dv.SaturableInductor(head, pos[0], pos[1], parse_value(pos[2]), _num(kw["isat"]),

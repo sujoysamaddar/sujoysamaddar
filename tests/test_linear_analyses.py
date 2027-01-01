@@ -1185,3 +1185,43 @@ def test_harmonic_and_ripple_measures():
     from openpe.analysis.measures import evaluate
     vals = evaluate(nl.run(), nl.measures)
     assert vals["h1"] == pytest.approx(1.0, abs=2e-3) and vals["gain"] == pytest.approx(0.5, abs=2e-3)
+
+
+# ------------------------------------------------------------------------------------------ relay
+def test_relay_operate_and_release_times_follow_the_coil():
+    from openpe.core.waveforms import Pulse
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("VC", "c", "0", Pulse(0, 12, 1e-3, 1e-6, 1e-6, 5e-3, 20e-3)), dv.Relay("RLY1", "c", "0", "a", "0", rcoil=120.0, lcoil=0.1, i_pull=50e-3, i_drop=20e-3))
+    c.add(pe.VoltageSource("VL", "vl", "0", 24.0), pe.Resistor("RL", "vl", "a", 100.0))
+    r = c.simulate(5e-6, 15e-3)
+    s, t = r["S(RLY1)"], r.t
+    pull = t[np.argmax(s > 0.5)]
+    closed = np.nonzero(s > 0.5)[0]
+    release = t[closed[-1] + 1]
+    tau = 0.1 / 120.0
+    assert pull == pytest.approx(1e-3 - tau * math.log(1 - 0.05 * 120 / 12.0), abs=3e-5)                       # coil current rises to i_pull
+    assert release == pytest.approx(6.002e-3 + tau * math.log(0.1 / 0.02), abs=5e-5)                           # and decays from the holding current to i_drop: it drops out later than it pulls in
+    assert np.count_nonzero(np.diff(s) != 0) == 2                                                               # one closing, one opening
+    assert r["V(a)"][np.searchsorted(t, 4e-3)] == pytest.approx(24.0 * 0.01 / (100.0 + 0.01), rel=1e-3)        # closed: the load sees the contact resistance only
+    assert r["V(a)"][np.searchsorted(t, 0.5e-3)] == pytest.approx(24.0, rel=1e-3) and r["I(RLY1_coil)"].max() == pytest.approx(0.1, rel=0.02)
+    assert abs(r["I(RLY1)"][np.searchsorted(t, 4e-3)]) == pytest.approx(0.24, rel=0.02)                          # 24 V across the 100 ohm load
+
+
+def test_relay_hysteresis_prevents_chatter_and_ac_contacts():
+    from openpe.core.waveforms import Sine
+    c = pe.Circuit()                                                                                            # a slow noisy ramp around the pull-in current must close it once
+    c.add(pe.VoltageSource("VC", "c", "0", Sine(0.5, 5e3, 0.0, 6.0)), dv.Relay("RLY1", "c", "0", "a", "0", rcoil=120.0, lcoil=1e-3, i_pull=50e-3, i_drop=30e-3))
+    c.add(pe.VoltageSource("VL", "vl", "0", 5.0), pe.Resistor("RL", "vl", "a", 100.0))
+    r = c.simulate(2e-6, 2e-3)                                                                                  # coil current swings about 45 mA, 0.5 V ripple = 4 mA: inside the hysteresis band
+    assert np.count_nonzero(np.diff(r["S(RLY1)"]) != 0) <= 1
+    ac = pe.Circuit()
+    ac.add(pe.VoltageSource("VC", "c", "0", 12.0), dv.Relay("RLY1", "c", "0", "a", "b", rcoil=120.0, lcoil=0.05, i_pull=50e-3, i_drop=20e-3))
+    ac.add(pe.VoltageSource("VL", "s", "0", Sine(100.0, 50.0)), pe.Resistor("R1", "s", "a", 10.0), pe.Resistor("RL", "b", "0", 90.0))
+    w = ac.simulate(50e-6, 0.1).last(0.04)
+    assert w["V(b)"].max() == pytest.approx(90.0, rel=0.01) and w["V(b)"].min() == pytest.approx(-90.0, rel=0.01)   # the contact conducts both half cycles
+    assert dv.Relay("R", "c", "0", "a", "b").i_pull > dv.Relay("R", "c", "0", "a", "b").i_drop
+    for bad in (dict(i_pull=10e-3, i_drop=20e-3), dict(rcoil=0.0), dict(i_drop=0.0)):
+        with pytest.raises(ValueError):
+            dv.Relay("R", "c", "0", "a", "b", **bad)
+    nl = parse("* r\nVC c 0 12\nRLY1 c 0 a 0 rcoil=120 lcoil=50m ipull=50m idrop=20m\nVL vl 0 24\nRL vl a 100\n.tran 20u 5m\n.end\n")
+    assert nl.circuit.check() == [] and nl.run()["S(RLY1)"][-1] == 1.0

@@ -126,6 +126,12 @@ BLOCK_TYPES = {
     "PR": (ctl.PR, 1, 1),
     "SOGI": (ctl.SOGI, 2, 1),
     "QUANT": (ctl.Quantizer, 1, 1),
+    "PLL": (ctl.PLL, 2, 1),
+    "PLL3": (ctl.PLL3, 3, 3),
+    "MIN": (ctl.MinMax, 1, None),
+    "MAX": (ctl.MinMax, 1, None),
+    "SR": (ctl.SRLatch, 1, 2),
+    "DEADBAND": (ctl.DeadBand, 1, 1),
     "PCM": (ctl.PeakCurrentMode, 1, 2),
     "EXT": (ctl.External, 1, 0),
     "ADC": (eper.ADC, 1, 1),
@@ -1075,6 +1081,14 @@ def _parse_block(pos, kw):
             return cls(outs[0], ins, **params)
     if btype in ("AND", "OR", "XOR", "NOT"):
         return cls(outs[0], ins, btype.lower())
+    if btype in ("MIN", "MAX"):
+        return cls(outs[0], ins, btype.lower())
+    if btype == "PLL":
+        return cls(outs[0], outs[1], ins[0], **params)
+    if btype == "PLL3":
+        return cls(outs[0], outs[1], outs[2], ins[0], ins[1], ins[2], **params)
+    if btype == "SR":
+        return cls(outs[0], ins[0], ins[1], **params)
     if btype in ("SUM", "PRODUCT"):
         return cls(outs[0], ins, **params)
     if btype == "SVPWM":

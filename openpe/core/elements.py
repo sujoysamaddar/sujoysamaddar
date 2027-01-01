@@ -683,6 +683,57 @@ class MultiWindingTransformer(Element):
         return out
 
 
+GROUPS = {"Yy0": ("Y", "y", 0), "Dd0": ("D", "d", 0), "Yd1": ("Y", "d", 1), "Yd11": ("Y", "d", 11), "Dy1": ("D", "y", 1), "Dy11": ("D", "y", 11),
+          "Yy6": ("Y", "y", 6), "Dd6": ("D", "d", 6)}
+
+
+class ThreePhaseTransformer(Element):
+    """Three-phase transformer bank built from three single-phase :class:`Transformer` windings connected in star (``Y`` / ``y``) or delta (``D`` / ``d``) with the vector group of ``group``
+    (``Yy0``, ``Dd0``, ``Yd1``, ``Yd11``, ``Dy1``, ``Dy11``, ``Yy6``, ``Dd6``): the secondary line voltages lag (clock 1) or lead (clock 11) the primary by 30 degrees, or are 180 degrees apart (clock 6).
+
+    Nodes: primary phases ``a b c`` and secondary phases ``a2 b2 c2``; star points are ``n1`` / ``n2`` (default: internal floating nodes, give ``"0"`` to ground them).  ``n`` is the turns ratio of
+    each winding (Np / Ns); ``vll1`` and ``vll2`` (rated line-to-line voltages) instead set it for the chosen connections (star divides by sqrt 3).  A delta winding without any winding
+    resistance or leakage would be a loop of ideal voltage sources, so a micro-ohm secondary resistance is added unless ``rp``, ``rs`` or ``llk`` is given.  ``lm``, ``llk``, ``rp``, ``rs``, ``isat``,
+    ``lsat``, ``rc`` are those of one phase winding, as in :class:`Transformer`.  Phase sequence a-b-c.
+    """
+
+    def __init__(self, name, a, b, c, a2, b2, c2, group="Yy0", n=None, vll1=None, vll2=None, n1=None, n2=None, **winding):
+        super().__init__(name, a, b, c, a2, b2, c2)
+        if group not in GROUPS:
+            raise ValueError(f"{name}: vector group {group!r} is not supported; choose from {', '.join(GROUPS)}")
+        self.group, self.winding = group, dict(winding)
+        self.conn1, self.conn2, self.clock = GROUPS[group]
+        if "D" in (self.conn1, self.conn2.upper()) and not ({"rp", "rs", "llk"} & set(winding)):
+            self.winding["rs"] = 1e-6                    # a closed delta of ideal windings is a loop of voltage sources: a micro-ohm of winding resistance keeps it solvable
+        self.n1 = n1 or f"{name}_n1"
+        self.n2 = n2 or f"{name}_n2"
+        if n is None:
+            if not (vll1 and vll2):
+                raise ValueError(f"{name}: give the winding turns ratio n, or the rated line voltages vll1 and vll2")
+            n = (vll1 / (3 ** 0.5 if self.conn1 == "Y" else 1.0)) / (vll2 / (3 ** 0.5 if self.conn2 == "y" else 1.0))
+        self.n = float(n)
+        if self.n <= 0:
+            raise ValueError(f"{name}: the turns ratio must be > 0")
+
+    def expand(self):
+        a, b, c, a2, b2, c2 = self.nodes
+        p_nodes, s_nodes = [a, b, c], [a2, b2, c2]
+        nm = self.name
+        out = []
+        # a delta winding i joins phase i to phase i+1 ("forward") or to phase i-1 ("reverse"); the voltage across it is the line voltage, which leads (forward) or lags (reverse) the phase voltage by 30 degrees.
+        # The secondary winding voltage is in phase with the primary one, so the vector group is fixed by the two connections: Dy11 / Yd11 lead, Dy1 / Yd1 lag, the rest have no 30 degree term.
+        fwd, rev = 1, -1
+        p_dir = rev if (self.conn1 == "D" and self.clock == 1) else fwd
+        s_dir = fwd if (self.conn2 == "d" and self.clock in (0, 1, 6)) else rev
+        for i in range(3):
+            p1, p2 = (p_nodes[i], self.n1) if self.conn1 == "Y" else (p_nodes[i], p_nodes[(i + p_dir) % 3])
+            s1, s2 = (s_nodes[i], self.n2) if self.conn2 == "y" else (s_nodes[i], s_nodes[(i + s_dir) % 3])
+            if self.clock == 6:                                   # reverse the secondary winding: 180 degrees
+                s1, s2 = s2, s1
+            out.append(Transformer(f"{nm}_{'abc'[i]}", p1, p2, s1, s2, self.n, **self.winding))
+        return out
+
+
 # ---------------------------------------------------------------------------
 # Electrical machine (motor drive module)
 # ---------------------------------------------------------------------------

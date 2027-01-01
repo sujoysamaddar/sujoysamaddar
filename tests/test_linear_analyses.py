@@ -1483,3 +1483,35 @@ def test_step_over_component_values_and_unknown_names(capsys, tmp_path):
     assert main(["run", str(f)]) == 0
     out = capsys.readouterr().out
     assert "--- C1 = 1e-07 ---" in out and "high 1591 Hz" in out and "high 795.7 Hz" in out
+
+
+# ------------------------------------------------------------------------------------------ three-phase transformer vector groups
+def _bank(group, rload=100.0, **kw):
+    c = pe.Circuit()
+    c.add(pe.ThreePhaseSource("G1", "a", "b", "c", "0", 400.0, 50.0))
+    c.add(pe.ThreePhaseTransformer("T1", "a", "b", "c", "a2", "b2", "c2", group=group, lm=10.0, **kw))
+    for p in ("a2", "b2", "c2"):
+        c.add(pe.Resistor("R" + p, p, "0", rload))
+    return c
+
+
+def test_three_phase_transformer_vector_groups_phase_shift_and_ratio():
+    expected = {"Yy0": (1.0, 0.0), "Dd0": (1.0, 0.0), "Yd1": (1 / math.sqrt(3), -30.0), "Yd11": (1 / math.sqrt(3), 30.0),
+                "Dy1": (math.sqrt(3), -30.0), "Dy11": (math.sqrt(3), 30.0), "Yy6": (1.0, 180.0), "Dd6": (1.0, 180.0)}
+    for group, (ratio, shift) in expected.items():
+        r = _bank(group, n=1.0).simulate(20e-6, 0.16).last(0.08)
+        a1, p1 = r.harmonic("V(a,b)", 50.0, 1, cycles=4)
+        a2, p2 = r.harmonic("V(a2,b2)", 50.0, 1, cycles=4)
+        d = (p2 - p1 + 180.0) % 360.0 - 180.0
+        assert a2 / a1 == pytest.approx(ratio, rel=2e-3), group                                                    # line-voltage ratio for unit winding ratio
+        assert abs(((d - shift) + 180.0) % 360.0 - 180.0) < 0.2, group                                           # the vector group's phase displacement
+    rated = _bank("Dy11", vll1=11000.0, vll2=400.0)                                                               # a 11 kV / 400 V distribution transformer from the line voltages
+    assert rated.elements[1].n == pytest.approx(11000.0 / (400.0 / math.sqrt(3)))
+    assert _bank("Yd11", vll1=400.0, vll2=230.0).elements[1].n == pytest.approx((400.0 / math.sqrt(3)) / 230.0)
+    loaded = _bank("Dy11", vll1=400.0, vll2=230.0, rp=0.01, rs=1e-5, llk=1e-3).simulate(50e-6, 0.16).last(0.08)
+    assert loaded["V(a2)"].max() == pytest.approx(230.0 / math.sqrt(3) * math.sqrt(2), rel=0.03)                     # a 400 V / 230 V bank: 230 V line-to-line on the wye side, less the small winding drop
+    for bad in (dict(group="Xy0", n=1.0), dict(group="Yy0"), dict(group="Yy0", n=-1.0)):
+        with pytest.raises(ValueError):
+            pe.ThreePhaseTransformer("T", "a", "b", "c", "a2", "b2", "c2", **bad)
+    nl = parse("* t\nG1 a b c 0 400 50\nT31 a b c a2 b2 c2 group=Yd11 vll1=400 vll2=230 lm=10\nRa a2 0 100\nRb b2 0 100\nRc c2 0 100\n.tran 50u 0.08\n.end\n")
+    assert nl.circuit.elements[1].group == "Yd11" and nl.run()["V(a2)"].max() > 100.0

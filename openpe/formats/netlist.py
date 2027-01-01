@@ -968,6 +968,9 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 c.add(el.Thyristor(head, pos[0], pos[1], pos[2], **{k: _num(v) for k, v in kw.items()}))
             elif head.upper().startswith("TL"):     # lossless transmission line: TL1 p1 p2 z0=50 td=5n  (a plain 'T' is the transformer)
                 c.add(dv.TransmissionLine(head, pos[0], pos[1], **{k: _num(v) for k, v in kw.items()}))
+            elif head.upper().startswith("T3"):     # three-phase bank: T31 a b c a2 b2 c2 group=Dyn11 vll1=11k vll2=400 [n=] [n1=0 n2=0] [lm= llk= rp= rs= isat= lsat= rc=]
+                opts = {k: (v if k in ("group", "n1", "n2") else _num(v)) for k, v in kw.items()}
+                c.add(el.ThreePhaseTransformer(head, *pos[:6], **opts))
             elif head.upper().startswith("TM"):     # multi-winding: TM1 p1 p2 w1=a,b,n[,rs,llk] w2=c,d,n lm= llk= rp= isat= lsat= rc=
                 wins = []
                 for key in sorted((k for k in kw if re.fullmatch(r"w\d+", k)), key=lambda s: int(s[1:])):

@@ -34,7 +34,7 @@ from .analysis.sweeps import MonteCarloResult, ac_sweep, format_table, monte_car
 from .core.circuit import Circuit
 from .controls.blocks import PI, PID, PLL, PWM, ABCtoDQ, Abs, Comparator, Constant, CurrentSensor, DeadTime, Divide, DQtoABC, Function, Gain, Integrator, Limiter, LookupTable, Logic, LowPass, MovingAverage, External, PeakCurrentMode, Product, ProbeSensor, PythonBlock, Ramp, RateLimiter, RMSMeter, SampleHold, Sawtooth, SineWave, SquareWave, StepSignal, Sum, SVPWM, TransferFunction, Triangle, UnitDelay, VoltageSensor
 from .core.devices import BJT, CCCS, CCVS, MOSFET, VCCS, VCVS, OpAmp, PNDiode, SaturableInductor, Zener, thermal_voltage
-from .core.elements import Battery, Capacitor, CoupledInductors, CurrentSource, DCMotor, Diode, IdealTransformer, Inductor, MultiWindingTransformer, Resistor, Switch, ThreePhaseSource, Thyristor, Transformer, VoltageSource
+from .core.elements import Battery, Capacitor, CoupledInductors, CurrentSource, DCMotor, Diode, IdealTransformer, Inductor, MultiWindingTransformer, Resistor, Switch, ThreePhaseSource, Thyristor, ThreePhaseTransformer, Transformer, VoltageSource
 from .powerelec.machines import DCGenerator, SynchronousGenerator
 from .formats.netlist import load as load_netlist
 from .formats.netlist import parse as parse_netlist

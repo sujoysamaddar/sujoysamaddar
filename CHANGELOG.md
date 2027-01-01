@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Multi-winding transformer (`TM` element): any number of secondaries with ratios, winding resistance and leakage, shared saturating magnetising branch.
 * Transformer magnetising saturation (`isat`, `lsat`) and core loss (`rc`): inrush current and overexcitation.
 * Local-truncation-error transient step control (`lte=1`): step doubling with Richardson error estimate, output on the uniform `dt` grid.
 * Junction FET (`J`, models `NJF` / `PJF`).

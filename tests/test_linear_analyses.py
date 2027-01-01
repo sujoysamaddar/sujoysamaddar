@@ -284,9 +284,11 @@ def test_monte_carlo_and_worst_case_directives(capsys, tmp_path):
     assert main(["run", str(f)]) == 0
     out = capsys.readouterr().out
     assert "Monte Carlo, 40 runs" in out and "worst case" in out
-    for bad in (".mc mean V(out) R1=1%", ".mc 10 mean V(out)", ".worst mean R1=1%"):
+    for bad in (".mc mean V(out) R1=1%", ".mc 10 mean V(out)"):
         with pytest.raises(ValueError):
             parse("V1 a 0 1\nR1 a 0 1\n.tran 1u 1m\n" + bad + "\n")
+    with pytest.raises(ValueError, match="measurement kind"):                                                  # a transient needs 'kind signal', found out when it runs
+        parse("V1 a 0 1\nR1 a 0 1\n.tran 1u 1m\n.worst mean R1=1%\n.end\n").worst()
 
 
 def test_initial_condition_directive():
@@ -1382,3 +1384,39 @@ def test_switch_output_capacitance_slows_the_node_and_stores_energy():
     assert 100.0 < v_end < 3.0 * (0.5 * q_in / (500e-12 * 3.0) + 1) ** 2 + 1                                       # more than the linear estimate: dv/dt rises as C falls
     assert "S1_coss" in with_c.meta["element_types"] and with_c.meta["element_types"]["S1_coss"] == "VarCap"
     assert parse("* s\nV1 a 0 10\nB1 CONST g value=0\nS1 a b g coss=200p coss_vj=4\nR1 b 0 1k\n.tran 1n 10n\n.end\n").run() is not None
+
+
+# ------------------------------------------------------------------------------------------ Monte Carlo over any analysis
+def test_monte_carlo_and_worst_case_over_operating_point_ac_and_loop_gain(capsys, tmp_path):
+    from openpe.analysis import tolerance as tol
+    from openpe.cli import main
+    text = "* bias\nV1 in 0 10\nR1 in out 1k\nR2 out 0 3k\n.op\n.mc 100 V(out) R1=1% R2=1% seed=3 limits=7.4,7.6\n.worst V(out) R1=1% R2=1%\n.end\n"
+    nl = parse(text)
+    mc = nl.mc()
+    assert len(mc.values) == 100 and mc.nominal == pytest.approx(7.5) and mc.yield_fraction == 1.0 and 0.005 < mc.values.std() < 0.02
+    assert np.allclose(parse(text).mc().values, mc.values)
+    wc = nl.worst()
+    assert wc.low == pytest.approx(7.5 * (1 - 0.0053), abs=0.01) and wc.high == pytest.approx(7.5 * (1 + 0.0053), abs=0.01)
+    f = tmp_path / "bias.net"
+    f.write_text(text)
+    assert main(["run", str(f)]) == 0
+    out = capsys.readouterr().out
+    assert "Monte Carlo, 100 runs" in out and "worst case" in out
+    with pytest.raises(ValueError):
+        parse("* b\nV1 a 0 1\nR1 a 0 1\n.op\n.mc 5 mean V(a) R1=1%\n.end\n").mc()                         # an operating point has no 'mean'
+    with pytest.raises(ValueError):
+        parse("* b\nV1 a 0 1\nR1 a 0 1\n.tran 1u 10u\n.mc 5 V(a) R1=1%\n.end\n").mc()                     # a transient needs a measurement kind
+    rc = pe.Circuit()                                                                                           # an RC filter's corner frequency over its component tolerances
+    rc.add(pe.VoltageSource("V1", "in", "0", 0.0, ac=1.0), pe.Resistor("R1", "in", "out", 1e3), pe.Capacitor("C1", "out", "0", 1e-7))
+    freqs = np.logspace(2, 5, 200)
+    corner = lambda a: a.bandwidth("V(out)")
+    m = tol.monte_carlo(rc, {"R1": 0.01, "C1": 0.10}, corner, lambda c: c.ac(freqs, source="V1"), n=60, seed=1)
+    nominal = 1 / (2 * math.pi * 1e3 * 1e-7)
+    assert m.nominal == pytest.approx(nominal, rel=0.02) and m.values.std() / m.values.mean() == pytest.approx(0.10 / 3 * 1.0, rel=0.4)
+    w = tol.worst_case(rc, {"R1": 0.01, "C1": 0.10}, corner, lambda c: c.ac(freqs, source="V1"))
+    assert w.low < nominal < w.high and w.high / w.low == pytest.approx((1.10 * 1.01) / (0.90 * 0.99), rel=0.05)
+    loop = pe.Circuit()
+    loop.add(pe.VoltageSource("VIN", "in", "0", 0.0), pe.VCVS("E1", "e1", "0", "in", "fb", 1e4), pe.Resistor("R1", "e1", "a", 1e3), pe.Capacitor("C1", "a", "0", 1.59e-6),
+             pe.VCVS("E2", "e2", "0", "a", "0", 1.0), pe.Resistor("R2", "e2", "b", 1e3), pe.Capacitor("C2", "b", "0", 1.59e-9), pe.VoltageSource("VZ", "fb", "b", 0.0))
+    pm = tol.monte_carlo(loop, {"C2": 0.2}, lambda g: g.phase_margin(), lambda c: c.loop_gain("VZ", np.logspace(0, 7, 300)), n=25, seed=2)
+    assert 10 < pm.values.min() and pm.values.max() < 30 and pm.values.std() > 0.1                               # the phase margin of the two-pole loop spreads with C2

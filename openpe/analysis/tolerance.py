@@ -10,6 +10,9 @@
     wc = tol.worst_case(circuit, spec, metric, sim)           # one-at-a-time sensitivities, then the extreme corners
     se = tol.sensitivity(circuit, spec, metric, sim)          # d metric / d parameter, normalised (% metric per % parameter)
 
+``sim`` is the dict of transient arguments, or a function ``f(circuit)`` returning any result (``lambda c: c.op()``, ``lambda c: c.ac(freqs, source="V1")``, ``lambda c: c.loop_gain("VZ", freqs)``)
+that ``metric`` then reads: yield of a bias point, of a filter's corner frequency, of a loop's phase margin.
+
 A tolerance is a fraction (``0.05`` = 5 %, Gaussian with sigma = tol/3, truncated at +-tol... see ``dist``) or a tuple
 ``("uniform", tol)`` / ``("normal", tol)`` / ``("normal", tol, sigma_divisor)``.  Parameters are drawn independently;
 use ``groups=[("R1", "R2")]`` to make parts share one draw (matched resistors on one die).  ``workers > 1`` runs the
@@ -59,11 +62,15 @@ def _nominals(circuit, spec):
     return nom
 
 
+def _analyse(circuit, sim):
+    """Run one analysis on a circuit: ``sim`` is a dict of ``simulate`` arguments, or any callable ``f(circuit) -> result`` (an operating point, an AC sweep, a noise or loop-gain run ...)."""
+    return sim(circuit) if callable(sim) else circuit.simulate(**sim)
+
+
 def _run_one(factors):
     j = _JOB
     c = _apply(j["circuit"], factors, j["nominal"])
-    res = c.simulate(**j["sim"])
-    return float(j["metric"](res))
+    return float(j["metric"](_analyse(c, j["sim"])))
 
 
 def _map(circuit, nominal, metric, sim, factor_list, workers):
@@ -126,7 +133,7 @@ def monte_carlo(circuit, spec, metric, sim, n=100, seed=None, workers=1, limits=
                 shared[gid] = f[key]
         draws.append(f)
     vals = np.array(_map(circuit, nominal, metric, sim, draws, workers))
-    nom = float(metric(circuit.copy().simulate(**sim)))
+    nom = float(metric(_analyse(circuit.copy(), sim)))
     return MonteCarlo(vals, nom, draws, limits)
 
 

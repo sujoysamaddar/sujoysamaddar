@@ -132,6 +132,12 @@ BLOCK_TYPES = {
     "MAX": (ctl.MinMax, 1, None),
     "SR": (ctl.SRLatch, 1, 2),
     "DEADBAND": (ctl.DeadBand, 1, 1),
+    "ONDELAY": (ctl.OnDelay, 1, 1),
+    "OFFDELAY": (ctl.OffDelay, 1, 1),
+    "ONESHOT": (ctl.OneShot, 1, 1),
+    "COUNTER": (ctl.Counter, 1, None),
+    "MUX": (ctl.Mux, 1, None),
+    "PEAK": (ctl.PeakHold, 1, 1),
     "PCM": (ctl.PeakCurrentMode, 1, 2),
     "EXT": (ctl.External, 1, 0),
     "ADC": (eper.ADC, 1, 1),
@@ -1089,6 +1095,10 @@ def _parse_block(pos, kw):
         return cls(outs[0], outs[1], outs[2], ins[0], ins[1], ins[2], **params)
     if btype == "SR":
         return cls(outs[0], ins[0], ins[1], **params)
+    if btype == "COUNTER":
+        return cls(outs[0], ins[0], ins[1] if len(ins) > 1 else None, **params)
+    if btype == "MUX":
+        return cls(outs[0], ins[0], ins[1:], **params)
     if btype in ("SUM", "PRODUCT"):
         return cls(outs[0], ins, **params)
     if btype == "SVPWM":

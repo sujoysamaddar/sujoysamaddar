@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Control blocks `ONDELAY`, `OFFDELAY`, `ONESHOT`, `COUNTER`, `MUX`, `PEAK`.
 * Control blocks `PLL3` (three-phase SRF PLL), `MIN`, `MAX`, `SR` (latch), `DEADBAND`; `PLL` is now available from netlists.
 * Relay / contactor (`RLY` element) with coil dynamics and pull-in / drop-out hysteresis.
 * Result export and import (`to_pwl`, `to_npz`/`from_npz`, `from_csv`) and the `harm`, `hphase`, `ripple` measurements.

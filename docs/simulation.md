@@ -258,6 +258,19 @@ B8 DEADBAND y x width=0.5                        # zero inside +-width, shrunk t
 `vn` normalises the three-phase loop (use the nominal amplitude); the default gains give a 40 Hz bandwidth with damping 0.8. The output angle is one sample (`omega dt`) behind the input, as for any
 sampled PLL. `PLL` was already in the library but could not be placed from a netlist.
 
+### Timers, one-shot, counter, multiplexer, peak hold
+
+```
+B2 ONDELAY  y x delay=200u         # 1 only after x has been true for 200 us (debounce, trip filter, start-up sequencing); drops with x
+B3 OFFDELAY y x delay=300u         # rises with x and holds 1 for 300 us after it falls (fan overrun, ride-through)
+B4 ONESHOT  y x width=100u         # rising edge starts a fixed-width pulse; not retriggerable
+B5 COUNTER  n x [reset] [modulo=3] # counts rising edges; reset input clears it, modulo wraps it (divider / pulse skipper)
+B6 MUX      y sel a b c            # picks input number round(sel) (0-based, clamped)
+B7 PEAK     y x tau=5m             # peak detector: rises at once, decays with tau (tau=0 holds forever), never below x
+```
+
+Inputs above 0.5 are true. Timing is evaluated on the simulation steps, so delays and widths resolve to one step.
+
 ### Relays and contactors
 
 ```

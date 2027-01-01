@@ -883,6 +883,132 @@ class SRLatch(Block):
         return self.q
 
 
+class OnDelay(Block):
+    """On-delay timer: the output goes 1 only after the input (> 0.5) has been true for ``delay`` seconds and returns to 0 as soon as it drops (debounce, start-up sequencing, trip filters)."""
+
+    def __init__(self, out, inp, delay):
+        super().__init__(out, inp)
+        self.delay = float(delay)
+        if self.delay < 0:
+            raise ValueError("delay must be >= 0")
+
+    def init(self, ctx):
+        self.since = None
+
+    def step(self, u, ctx):
+        if u[0] > 0.5:
+            if self.since is None:
+                self.since = ctx.t
+            return 1.0 if ctx.t - self.since >= self.delay - 1e-12 else 0.0
+        self.since = None
+        return 0.0
+
+
+class OffDelay(Block):
+    """Off-delay timer: the output follows the input going up at once and holds 1 for ``delay`` seconds after the input (> 0.5) falls (fan overrun, hold-up, ride-through)."""
+
+    def __init__(self, out, inp, delay):
+        super().__init__(out, inp)
+        self.delay = float(delay)
+        if self.delay < 0:
+            raise ValueError("delay must be >= 0")
+
+    def init(self, ctx):
+        self.fell = None
+        self.y = 0.0
+
+    def step(self, u, ctx):
+        if u[0] > 0.5:
+            self.fell, self.y = None, 1.0
+        elif self.y > 0.5:
+            if self.fell is None:
+                self.fell = ctx.t
+            if ctx.t - self.fell >= self.delay - 1e-12:
+                self.y, self.fell = 0.0, None
+        return self.y
+
+
+class OneShot(Block):
+    """Monostable: a rising edge of the input (> 0.5) starts an output pulse of ``width`` seconds; the input is ignored while the pulse runs (not retriggerable)."""
+
+    def __init__(self, out, inp, width):
+        super().__init__(out, inp)
+        self.width = float(width)
+        if self.width <= 0:
+            raise ValueError("width must be > 0")
+
+    def init(self, ctx):
+        self.t_start, self.prev = None, False
+
+    def step(self, u, ctx):
+        hi = u[0] > 0.5
+        if hi and not self.prev and self.t_start is None:
+            self.t_start = ctx.t
+        self.prev = hi
+        if self.t_start is not None:
+            if ctx.t - self.t_start < self.width - 1e-12:
+                return 1.0
+            self.t_start = None
+        return 0.0
+
+
+class Counter(Block):
+    """Counts rising edges of the input (> 0.5); an optional second input resets it to zero and ``modulo`` wraps it (a frequency divider / pulse skipper)."""
+
+    def __init__(self, out, inp, reset=None, modulo=None):
+        super().__init__(out, [inp] + ([reset] if reset else []))
+        self.modulo = int(modulo) if modulo is not None else None
+        if self.modulo is not None and self.modulo < 1:
+            raise ValueError("modulo must be >= 1")
+
+    def init(self, ctx):
+        self.n, self.prev = 0, False
+
+    def step(self, u, ctx):
+        hi = u[0] > 0.5
+        if len(u) > 1 and u[1] > 0.5:
+            self.n = 0
+        elif hi and not self.prev:
+            self.n += 1
+            if self.modulo:
+                self.n %= self.modulo
+        self.prev = hi
+        return float(self.n)
+
+
+class Mux(Block):
+    """Selector: the first input is the index (rounded, clamped to the range) and the output is the input it picks among the rest."""
+
+    def __init__(self, out, sel, choices):
+        super().__init__(out, [sel] + list(choices))
+        if len(choices) < 2:
+            raise ValueError("a multiplexer needs at least two data inputs")
+
+    def step(self, u, ctx):
+        k = int(round(u[0]))
+        return u[1 + min(max(k, 0), len(u) - 2)]
+
+
+class PeakHold(Block):
+    """Peak detector: follows the input upwards at once and otherwise decays exponentially with time constant ``tau`` (like a diode charging a capacitor that discharges through a resistor),
+    never falling below the input; ``tau = 0`` holds the maximum forever."""
+
+    def __init__(self, out, inp, tau=0.0):
+        super().__init__(out, inp)
+        self.tau = float(tau)
+
+    def init(self, ctx):
+        self.y = None
+
+    def step(self, u, ctx):
+        x = u[0]
+        if self.y is None or x >= self.y:
+            self.y = x
+        elif self.tau > 0:
+            self.y = max(x, self.y * math.exp(-ctx.dt / self.tau))
+        return self.y
+
+
 class DeadBand(Block):
     """Dead zone: zero for |x| <= width, and x shrunk towards zero by ``width`` outside it (no jump at the edge)."""
 

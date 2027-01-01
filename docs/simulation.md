@@ -313,6 +313,17 @@ res.to_pwl("V(out)", "vout.txt", tscale=1e-3, t_start=5e-3, max_points=5000)   #
 `to_pwl` cuts the waveform from `t_start` (shifted to zero) and can thin it, so a settled converter output becomes the supply of the next stage. Two more measurement kinds read harmonics: `harm SIG F0 [N] [CYCLES]`
 is the amplitude of the N-th harmonic (`harm V(out) 50 3 2`) and `hphase` its phase; `ripple SIG` is the peak-to-peak value.
 
+### Three-phase transformer banks
+
+```
+T31 a b c a2 b2 c2 group=Dy11 vll1=11k vll2=400 n2=0 lm=50 llk=2m rp=0.05 rs=0.01 [isat= lsat= rc=] [n=] [n1=]
+```
+
+Three single-phase transformers (each with the magnetising and winding options of `T`) connected as a star or delta bank with the vector group `group` (`Yy0`, `Dd0`, `Yd1`, `Yd11`, `Dy1`, `Dy11`, `Yy6`, `Dd6`). The
+secondary line voltages lag (clock 1), lead (clock 11) or oppose (clock 6) the primary by 30 or 180 degrees for phase sequence a-b-c; the tests measure the displacement and the ratio of every group. Give the winding ratio
+`n` (Np / Ns), or the rated line voltages `vll1` and `vll2` and the star factor `sqrt 3` is applied for you. Star points are `n1` / `n2` (default: internal floating points; give `0` to ground one). A bank with a delta and no winding
+resistance or leakage would be a loop of ideal voltage sources, so a micro-ohm `rs` is added in that case.
+
 ### Multi-winding transformers
 
 ```

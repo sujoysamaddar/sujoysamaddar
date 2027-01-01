@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Three-phase transformer banks with vector groups (`T3` element, `ThreePhaseTransformer`).
 * `.step COMPONENT list ...` sweeps a component's value directly (no `.param` needed).
 * Temperature sweeps: `.temp -40 27 125` and `.step temp list ...`.
 * `.step` now sweeps AC, noise, operating-point and the other small-signal analyses from the command line (one block and one plot per value).

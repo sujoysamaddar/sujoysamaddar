@@ -817,6 +817,86 @@ class PLL(Block):
         return self.theta, w / (2 * math.pi)
 
 
+class PLL3(Block):
+    """Three-phase synchronous-reference-frame PLL.  Inputs: the three phase voltages a, b, c; outputs: theta (rad, wrapped to 0..2 pi), frequency (Hz) and vd.
+
+    Clarke transform ``alpha = a``, ``beta = (b - c) / sqrt(3)``, Park rotation by the estimated angle gives ``vd = V cos(theta_s - theta)`` and ``vq = V sin(theta_s - theta)``; a PI loop on
+    ``vq / vn`` drives it to zero, so at lock ``theta`` equals the phase angle of ``a`` for ``a = V cos(theta_s)`` and ``vd`` is the amplitude.  ``vn`` is the nominal amplitude that normalises the loop (default 1:
+    feed per-unit signals or set it), ``kp`` and ``ki`` (rad/s per unit, rad/s^2 per unit) default to a 40 Hz bandwidth, well damped.
+    """
+
+    def __init__(self, out_theta, out_freq, out_vd, a, b, c, f0=50.0, kp=None, ki=None, vn=1.0):
+        super().__init__([out_theta, out_freq, out_vd], [a, b, c])
+        self.f0, self.vn = float(f0), float(vn)
+        wn = 2 * math.pi * 40.0
+        self.kp = float(kp) if kp is not None else 2 * 0.8 * wn
+        self.ki = float(ki) if ki is not None else wn * wn
+        if self.f0 <= 0 or self.vn <= 0:
+            raise ValueError("f0 and vn must be > 0")
+
+    def init(self, ctx):
+        self.theta, self.xi = 0.0, 0.0
+
+    def step(self, u, ctx):
+        a, b, c = u
+        alpha, beta = a, (b - c) / math.sqrt(3.0)
+        vd = math.cos(self.theta) * alpha + math.sin(self.theta) * beta
+        vq = -math.sin(self.theta) * alpha + math.cos(self.theta) * beta
+        e = vq / self.vn
+        self.xi += self.ki * e * ctx.dt
+        w = 2 * math.pi * self.f0 + self.kp * e + self.xi
+        self.theta = (self.theta + w * ctx.dt) % (2 * math.pi)
+        return self.theta, w / (2 * math.pi), vd
+
+
+class MinMax(Block):
+    """Smallest (``op='min'``) or largest (``'max'``) of any number of inputs."""
+
+    def __init__(self, out, inputs, op="max"):
+        super().__init__(out, inputs)
+        if op not in ("min", "max"):
+            raise ValueError("op must be 'min' or 'max'")
+        self.op = op
+
+    def step(self, u, ctx):
+        return min(u) if self.op == "min" else max(u)
+
+
+class SRLatch(Block):
+    """Set-reset latch: inputs set and reset (> 0.5 is true); output 1 after a set, 0 after a reset, held otherwise; reset wins when both are true (``set_dominant=True`` reverses that)."""
+
+    def __init__(self, out, s, r, set_dominant=False, ic=0.0):
+        super().__init__(out, [s, r])
+        self.set_dominant, self.ic = bool(set_dominant), float(ic)
+
+    def init(self, ctx):
+        self.q = 1.0 if self.ic > 0.5 else 0.0
+
+    def step(self, u, ctx):
+        s, r = u[0] > 0.5, u[1] > 0.5
+        if s and r:
+            self.q = 1.0 if self.set_dominant else 0.0
+        elif s:
+            self.q = 1.0
+        elif r:
+            self.q = 0.0
+        return self.q
+
+
+class DeadBand(Block):
+    """Dead zone: zero for |x| <= width, and x shrunk towards zero by ``width`` outside it (no jump at the edge)."""
+
+    def __init__(self, out, inp, width=0.1):
+        super().__init__(out, inp)
+        self.width = float(width)
+        if self.width < 0:
+            raise ValueError("width must be >= 0")
+
+    def step(self, u, ctx):
+        x = u[0]
+        return 0.0 if abs(x) <= self.width else x - math.copysign(self.width, x)
+
+
 class LookupTable(Block):
     """Piecewise-linear table y = f(x) through the points (xs[k], ys[k]).
     Outside the table the output is held at the end value, or extended along

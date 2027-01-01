@@ -245,6 +245,19 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### More control blocks: PLL, min / max, latch, dead band
+
+```
+B4 PLL3 th f vd a b c f0=50 vn=325 [kp= ki=]      # three-phase SRF PLL: angle (rad), frequency (Hz), d-axis voltage; at lock th is the phase angle of a (a = V cos th)
+B2 PLL  th f v f0=50                              # single-phase PLL (quadrature detector with a half-cycle average)
+B5 MAX  y a b c   /   B6 MIN y a b                # largest / smallest of any number of inputs
+B7 SR   q set reset [set_dominant=1 ic=0]        # latch: reset wins when both are true unless set_dominant
+B8 DEADBAND y x width=0.5                        # zero inside +-width, shrunk towards zero by width outside it
+```
+
+`vn` normalises the three-phase loop (use the nominal amplitude); the default gains give a 40 Hz bandwidth with damping 0.8. The output angle is one sample (`omega dt`) behind the input, as for any
+sampled PLL. `PLL` was already in the library but could not be placed from a netlist.
+
 ### Relays and contactors
 
 ```

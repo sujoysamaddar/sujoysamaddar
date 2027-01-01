@@ -1225,3 +1225,43 @@ def test_relay_hysteresis_prevents_chatter_and_ac_contacts():
             dv.Relay("R", "c", "0", "a", "b", **bad)
     nl = parse("* r\nVC c 0 12\nRLY1 c 0 a 0 rcoil=120 lcoil=50m ipull=50m idrop=20m\nVL vl 0 24\nRL vl a 100\n.tran 20u 5m\n.end\n")
     assert nl.circuit.check() == [] and nl.run()["S(RLY1)"][-1] == 1.0
+
+
+# ------------------------------------------------------------------------------------------ PLL, min/max, latch, dead band blocks
+def test_three_phase_pll_locks_to_angle_frequency_and_amplitude():
+    def pll(freq=50.0, phase=30.0, f0=50.0, t_end=0.4):
+        text = (f"* pll\nB1 SINE a amp=325 freq={freq} phase={phase}\nB2 SINE b amp=325 freq={freq} phase={phase - 120}\nB3 SINE c amp=325 freq={freq} phase={phase + 120}\n"
+                f"B4 PLL3 th f vd a b c f0={f0} vn=325\nV1 x 0 1\nR1 x 0 1\n.tran 100u {t_end}\n.end\n")
+        return parse(text).run()
+    r = pll()
+    assert r["f"][-1] == pytest.approx(50.0, abs=1e-3) and r["vd"][-1] == pytest.approx(325.0, rel=1e-4)
+    th_s = (2 * math.pi * 50.0 * r.t[-1] + math.radians(30.0) - math.pi / 2) % (2 * math.pi)                # a = V sin(wt + 30 deg) = V cos(wt - 60 deg)
+    assert abs((r["th"][-1] - th_s + math.pi) % (2 * math.pi) - math.pi) < 2 * math.pi * 50.0 * 1e-4 * 1.05               # the output angle is the phase angle of a, one sample (omega dt) late
+    off = pll(freq=52.0)
+    assert off["f"][-1] == pytest.approx(52.0, abs=5e-3) and abs(off["f"][100] - 50.0) < 6.0 and abs(off["f"][2000] - 52.0) < 0.05     # it pulls in from a 2 Hz offset (about 4 Hz overshoot, settled by 0.2 s)
+    assert off["th"].min() >= 0.0 and off["th"].max() <= 2 * math.pi
+    with pytest.raises(ValueError):
+        parse("* p\nB1 CONST a value=1\nB2 CONST b value=1\nB3 CONST c value=1\nB4 PLL3 th f vd a b c f0=0\nV1 x 0 1\nR1 x 0 1\n.tran 1u 2u\n.end\n")
+    single = parse("* p\nB1 SINE v amp=1 freq=50\nB2 PLL th f v f0=50\nV1 x 0 1\nR1 x 0 1\n.tran 100u 0.5\n.end\n").run()
+    assert single["f"][-1] == pytest.approx(50.0, abs=0.05)                                                   # the single-phase PLL is now available from the netlist
+
+
+def test_min_max_sr_latch_and_deadband_blocks():
+    text = ("* b\nB1 SINE s amp=2 freq=100\nB2 CONST k value=0.5\nB3 MAX mx s k\nB4 MIN mn s k\nB5 DEADBAND db s width=0.5\n"
+            "B6 CONST hi value=1.5\nB7 COMPARATOR setp s hi\nB8 COMPARATOR rstp k s\nB9 SR q setp rstp\nV1 x 0 1\nR1 x 0 1\n.tran 10u 20m\n.end\n")
+    r = parse(text).run()
+    s = r["s"]
+    assert np.allclose(r["mx"], np.maximum(s, 0.5)) and np.allclose(r["mn"], np.minimum(s, 0.5))
+    assert np.allclose(r["db"], np.where(np.abs(s) <= 0.5, 0.0, s - np.sign(s) * 0.5)) and r["db"].max() == pytest.approx(1.5, rel=1e-3)
+    q = r["q"]
+    assert set(np.unique(q)) == {0.0, 1.0} and np.count_nonzero(np.diff(q) > 0) == 2 and np.count_nonzero(np.diff(q) < 0) == 2          # set above 1.5, reset below 0.5, held in between
+    on = s[q > 0.5]
+    assert on.min() < 1.5 and on.min() >= -1e-9                                                                                       # it stays set while the signal falls from 1.5 to 0.5
+    from openpe.controls import blocks as cb
+    both = cb.SRLatch("q", "s", "r")
+    both.init(type("C", (), {})())
+    assert both.step([1.0, 1.0], None) == 0.0 and cb.SRLatch("q", "s", "r", set_dominant=True).step([1.0, 1.0], None) in (0.0, 1.0)
+    with pytest.raises(ValueError):
+        cb.MinMax("o", ["a"], op="avg")
+    with pytest.raises(ValueError):
+        cb.DeadBand("o", "a", width=-1.0)

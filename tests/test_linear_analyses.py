@@ -1085,3 +1085,32 @@ def test_lte_with_nonlinear_devices_events_stops_and_errors():
         blk.simulate(1e-6, 1e-5, lte=True)
     nl = parse("* l\nV1 in 0 PULSE(0 5 3.3u 1n 1n 1 2)\nR1 in out 100\nC1 out 0 10n\n.tran 0.5u 10u lte=1 lte_rel=1e-4\n.end\n")
     assert nl.tran["lte"] is True and nl.tran["lte_rel"] == 1e-4 and nl.run().meta["stats"]["steps"] > 20
+
+
+# ------------------------------------------------------------------------------------------ saturable transformer and core loss
+def _xfmr(**kw):
+    from openpe.core.waveforms import Sine
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "s", "0", Sine(325.0, 50.0, 0.0)), pe.Resistor("RS", "s", "p", 0.5))
+    c.add(pe.Transformer("T1", "p", "0", "sec", "0", 1.0, lm=1.0, llk=5e-3, rp=0.1, **kw), pe.Resistor("RL", "sec", "0", 1e6))
+    return c
+
+
+def test_transformer_saturation_gives_inrush_and_core_loss_heats():
+    lin = _xfmr().simulate(20e-6, 0.2)
+    sat = _xfmr(isat=1.0).simulate(20e-6, 0.2)
+    i_lin, i_sat = np.abs(lin["I(RS)"]), np.abs(sat["I(RS)"])
+    assert i_lin.max() == pytest.approx(2 * 325.0 / (2 * math.pi * 50 * 1.0), rel=0.1)                           # linear core: the DC offset doubles the magnetising peak, nothing more
+    assert i_sat.max() > 4.0 * i_lin.max()                                                                        # the same switch-on into a saturating core: inrush
+    assert i_sat.max() > 5 * 1.0                                                                                 # many times the knee current
+    assert "T1_Lm" in sat.meta["element_types"] and sat.meta["element_types"]["T1_Lm"] == "SaturableInductor"
+    deep = _xfmr(isat=1.0, lsat=0.05).simulate(20e-6, 0.2)
+    assert np.abs(deep["I(RS)"]).max() > i_sat.max()                                                              # a lower saturated inductance draws more current
+    loss = _xfmr(rc=1e3).simulate(20e-6, 0.2)
+    p_core = loss.last(0.1).power("T1_Rc")
+    assert p_core == pytest.approx((325.0 / math.sqrt(2)) ** 2 / 1e3, rel=0.03)                                    # V_rms^2 / Rc
+    assert loss.last(0.1).power("T1_Rc") > 20 * _xfmr(rc=1e6).simulate(20e-6, 0.2).last(0.1).power("T1_Rc")
+    with pytest.raises(ValueError):
+        pe.Transformer("T", "a", "0", "b", "0", 1.0, isat=1.0)
+    nl = parse("* t\nV1 p 0 SIN(0 325 50)\nT1 p 0 s 0 1 lm=1 llk=5m isat=1 lsat=0.2 rc=10k\nRL s 0 1meg\n.tran 100u 20m\n.end\n")
+    assert nl.circuit.elements[1].isat == 1.0 and nl.circuit.elements[1].rc == 1e4 and nl.run()["I(V1)"] is not None

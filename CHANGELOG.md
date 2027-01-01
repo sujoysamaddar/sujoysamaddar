@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Transformer magnetising saturation (`isat`, `lsat`) and core loss (`rc`): inrush current and overexcitation.
 * Local-truncation-error transient step control (`lte=1`): step doubling with Richardson error estimate, output on the uniform `dt` grid.
 * Junction FET (`J`, models `NJF` / `PJF`).
 * Op-amp input voltage and current noise (`en`, `i_n`, with 1/f corners) in the noise analysis.

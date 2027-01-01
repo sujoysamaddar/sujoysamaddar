@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Relay / contactor (`RLY` element) with coil dynamics and pull-in / drop-out hysteresis.
 * Result export and import (`to_pwl`, `to_npz`/`from_npz`, `from_csv`) and the `harm`, `hphase`, `ripple` measurements.
 * Multi-winding transformer (`TM` element): any number of secondaries with ratios, winding resistance and leakage, shared saturating magnetising branch.
 * Transformer magnetising saturation (`isat`, `lsat`) and core loss (`rc`): inrush current and overexcitation.

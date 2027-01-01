@@ -12,6 +12,7 @@ import math
 
 import numpy as np
 
+from . import elements as el
 from .elements import Capacitor, Element, Resistor, _v, stamp_g, stamp_i
 
 K_BOLTZ = 1.380649e-23
@@ -173,6 +174,54 @@ class PNDiode(Element):
 def Zener(name, a, k, bv, ibv=1e-3, **kw):
     """Zener diode (anode a, cathode k) with breakdown voltage bv."""
     return PNDiode(name, a, k, bv=bv, ibv=ibv, **kw)
+
+
+# ---------------------------------------------------------------------------
+# Relay / contactor
+# ---------------------------------------------------------------------------
+class _RelayContact(el._Switching):
+    """The contact of a :class:`Relay`: closes when the coil current reaches ``i_pull`` and opens again when it falls to ``i_drop`` (hysteresis)."""
+
+    def __init__(self, name, a, b, coil, i_pull, i_drop, ron, roff):
+        super().__init__(name, a, b, ron, roff)
+        self.coil, self.i_pull, self.i_drop = coil, float(i_pull), float(i_drop)
+        self.kc = -1
+
+    def resolve(self, lookup):
+        coil = lookup(self.coil)
+        if not coil.br:
+            raise ValueError(f"{self.name}: the coil {self.coil!r} has no branch current")
+        self.kc = coil.br[0]
+
+    def violation(self, x, ctx):
+        i = abs(float(x[self.kc]))
+        if self.on:
+            return max(0.0, self.i_drop - i)
+        return max(0.0, i - self.i_pull)
+
+    def probes(self, x):
+        return {f"I({self.name})": self._i, f"S({self.name})": 1.0 if self.on else 0.0}
+
+
+class Relay(Element):
+    """Electromechanical relay / contactor: a coil (``rcoil`` in series with ``lcoil``) between ``c1`` and ``c2`` and a contact between ``a`` and ``b`` (on resistance ``ron``, off ``roff``).
+
+    The contact closes when the coil current reaches ``i_pull`` and opens when it falls to ``i_drop`` (below ``i_pull``), so it chatters neither on a noisy supply nor on a slow ramp and it
+    drops out later than it pulls in; the coil's inductance gives the operate time, its resistance the holding current.  Probes: ``I(RLY)`` contact current, ``S(RLY)`` (1 closed, 0 open),
+    ``I(RLY_coil)`` coil current.  Mechanical bounce and contact arcing are not modelled; the contact conducts in both directions, so AC loads work.
+    """
+
+    def __init__(self, name, c1, c2, a, b, rcoil=100.0, lcoil=50e-3, i_pull=40e-3, i_drop=20e-3, ron=10e-3, roff=1e9):
+        super().__init__(name, c1, c2, a, b)
+        if rcoil <= 0 or lcoil <= 0 or i_pull <= 0 or not 0 < i_drop < i_pull:
+            raise ValueError(f"{name}: need rcoil, lcoil > 0 and 0 < i_drop < i_pull")
+        self.rcoil, self.lcoil, self.i_pull, self.i_drop, self.ron, self.roff = map(float, (rcoil, lcoil, i_pull, i_drop, ron, roff))
+
+    def expand(self):
+        c1, c2, a, b = self.nodes
+        n = self.name
+        return [Resistor(f"{n}_Rc", c1, f"{n}#x", self.rcoil), el.Inductor(f"{n}_coil", f"{n}#x", c2, self.lcoil),
+                _RelayContact(n, a, b, f"{n}_coil", self.i_pull, self.i_drop, self.ron, self.roff)]
 
 
 # ---------------------------------------------------------------------------

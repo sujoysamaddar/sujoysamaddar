@@ -101,11 +101,37 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
       const ic = r.res.tran.signals["Ic(A1)"], peak = Math.max(...ic);
       assert(near(peak, 5.0e-3, 0.4e-3) && Math.min(...ic) < 1e-5, `optocoupler output current ${Math.min(...ic)} .. ${peak}`);
     }
+    if (name.startsWith("Surge clamp")) {
+      const i = r.res.tran.signals["I(MOV1)"], pk = Math.max(...i), vclamp = 300 * Math.pow(pk / 1e-3, 1 / 30);      // V = Vref (I / Iref)^(1/alpha)
+      assert(pk > 8 && pk < 11 && vclamp > 380 && vclamp < 430 && near(600 - 20 * pk, vclamp, 6), `the varistor clamps the 600 V surge to ${vclamp} V at ${pk} A`);
+      assert(/^MOV\d* .* vref=300 iref=1m alpha=30/m.test(r.text), "varistor netlist\n" + r.text);
+    }
+    if (name.startsWith("Matched transmission")) {
+      const v = r.res.tran.signals["V(out)"], t = r.res.tran.t, i = t.findIndex((x) => x > 0.5e-6), hi = Math.max(...v.slice(i));
+      assert(near(hi, 1.0, 0.05), `a matched line delivers half the 2 V source: ${hi}`);
+      assert(/^TL\d* .* z0=50 td=20n/m.test(r.text), "transmission-line netlist\n" + r.text);
+    }
     if (name.startsWith("Common")) {
       const vc = r.res.op.voltages["c"];
       assert(near(vc, 9.0, 0.3), `CE collector ${vc}`);
     }
   }
+
+  // ---- 1a. the protection / RF / three-phase parts emit the netlist lines the parser expects
+  const emitted = await page.evaluate(() => {
+    OpenPE.loadDoc(OpenPE.EXAMPLES["RC low-pass filter"]());
+    const out = {};
+    for (const t of ["MOV", "NTC", "VARCAP", "NJF", "RELAY", "TLINE", "XFMR3"]) {
+      const c = OpenPE.placeAt(t, 900, 600 + 0);
+      const nets = OpenPE.TYPES[t].emit(c, OpenPE.TYPES[t].pins.map((_, i) => "n" + i), c.props);
+      out[t] = nets;
+    }
+    return out;
+  });
+  assert(/^MOV\d* n0 n1 vref=300/.test(emitted.MOV[0]) && /^NTC\d* n0 n1 r25=10k b=3950$/.test(emitted.NTC[0]) && /^CV\d* n0 n1 c0=10p/.test(emitted.VARCAP[0]), JSON.stringify(emitted));
+  assert(/^J\d* n0 n1 n2 NJF vto=-2/.test(emitted.NJF[0]) && /^RLY\d* n0 n1 n2 n3 rcoil=100/.test(emitted.RELAY[0]) && /^TL\d* n0 n1 z0=50 td=5n$/.test(emitted.TLINE[0]), JSON.stringify(emitted));
+  assert(/^T3\d* n0 n1 n2 n3 n4 n5 group=Dy11 vll1=400 vll2=230 .* n2=0$/.test(emitted.XFMR3[0]), JSON.stringify(emitted));
+  console.log("new parts emit ok");
 
   // ---- 1b. the Measurement category is in the palette with every instrument
   const palette = await page.evaluate(() => ({

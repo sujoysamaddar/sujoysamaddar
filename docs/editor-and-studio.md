@@ -72,6 +72,8 @@ local server, which binds to `127.0.0.1` and only parses netlists.
   or touch. A grid-snapped ghost follows the cursor, and you can rotate it
   (`R`) or flip it (`F`) before dropping. Clicking a part instead arms
   click-to-place; hold `Shift` to place several.
+* **Newer simulator devices in the palette:** varistor (MOV), NTC / PTC thermistor, varactor, JFET, relay (coil and contact), transmission line and the three-phase transformer bank with its vector
+  group. Two examples use them: *Surge clamp (varistor)* and *Matched transmission line*.
 * **Drop on a wire:** drop a two-pin part (resistor, capacitor, diode, source, cable ...) on a wire, from the palette or by moving it, and the wire is cut and
   the part inserted in series, turned to fit the wire. The target wire lights up while you hover. A part that is already wired in is only moved.
 * **Favourites and My blocks:** hover a palette part and click its ☆, or drag it onto the dashed *drop a part here* strip, to pin it at the top of the palette.

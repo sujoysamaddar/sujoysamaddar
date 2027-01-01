@@ -418,6 +418,15 @@ const SYM = {
   sw: '<path d="M-30 0H-12M12 0H30M-12 0L10-9" class="st"/><circle cx="-12" r="2" class="fl"/><circle cx="12" r="2" class="fl"/>' +
       '<path d="M0-20V-6" class="st thin dash"/>',
   scr: '<path d="M-30 0H-8M8 0H30M8-9V9M8 3L10 8V20" class="st"/><path d="M-8-9V9L8 0Z" class="fl"/>',
+  mov: '<path d="M-30 0H-16M16 0H30" class="st"/><rect x="-16" y="-7" width="32" height="14" class="st"/><path d="M-12 12L12-12" class="st thin"/><path d="M12-12H8M12-12V-8" class="st thin"/>',
+  ntc: '<path d="M-30 0H-16M16 0H30" class="st"/><rect x="-16" y="-7" width="32" height="14" class="st"/><path d="M-12 12L12-12" class="st thin"/><text x="0" y="-12" text-anchor="middle" class="sym small">T</text>',
+  varcap: '<path d="M-30 0H-4M-4-11V11M4 0H30" class="st"/><path d="M4-11V11" class="st"/><path d="M-12 12L14-12" class="st thin"/><path d="M14-12H10M14-12V-8" class="st thin"/>',
+  jfet: '<path d="M-30 0H-8M-8-12V12M-8-9H10V-30M-8 9H10V30" class="st"/><path d="M-22 0L-14-4V4Z" class="fl"/>',
+  relay: '<path d="M-30-20H-12M-30 20H-12M30-20H18M30 20H18" class="st"/><rect x="-22" y="-14" width="14" height="28" class="st"/><path d="M-15-14V14" class="st thin"/>' +
+         '<path d="M18-20V-10M18 20V10M18-10L26 8" class="st"/><path d="M-4 0H14" class="st thin dash"/>',
+  tline: '<path d="M-30 0H-22M22 0H30" class="st"/><rect x="-22" y="-8" width="44" height="16" class="st"/><path d="M-22 0H22" class="st thin"/><path d="M-22 8H22" class="st thin"/>',
+  xfmr3: '<path d="M-30-24H-14M-30 0H-14M-30 24H-14M30-24H14M30 0H14M30 24H14" class="st"/><rect x="-14" y="-30" width="28" height="60" rx="3" class="st"/>' +
+         '<path d="M-8-22a4 4 0 0 1 0 8M-8 -14a4 4 0 0 1 0 8M-8 2a4 4 0 0 1 0 8M-8 10a4 4 0 0 1 0 8M8-22a4 4 0 0 0 0 8M8-14a4 4 0 0 0 0 8M8 2a4 4 0 0 0 0 8M8 10a4 4 0 0 0 0 8" class="st thin"/>',
   xfmr: '<path d="M-30-20H-12M-30 20H-12M30-20H12M30 20H12" class="st"/>' +
         '<path d="M-12-20a5 5 0 0 1 0 10a5 5 0 0 1 0 10a5 5 0 0 1 0 10a5 5 0 0 1 0 10" class="st"/>' +
         '<path d="M12-20a5 5 0 0 0 0 10a5 5 0 0 0 0 10a5 5 0 0 0 0 10a5 5 0 0 0 0 10" class="st"/>' +
@@ -494,6 +503,34 @@ const TYPES = {
     props: [["n", "Turns ratio Np/Ns", "2"], ["lm", "Magnetising L", "10m"], ["llk", "Leakage L", "0"]],
     show: (p) => `${p.n}:1`,
     emit: (c, N, p) => [`${nm(c, "T")} ${N[0]} ${N[1]} ${N[2]} ${N[3]} ${p.n}` + (parseVal(p.lm) ? ` lm=${p.lm}` : "") + (parseVal(p.llk) ? ` llk=${p.llk}` : "")] },
+  // ---------------- protection, sensors and RF devices
+  MOV: two({ cat: "Passive", title: "Varistor (MOV)", prefix: "MOV", svg: SYM.mov, bbox: [-30, -14, 30, 14],
+    props: [["vref", "Reference voltage (V)", "300"], ["iref", "Reference current (A)", "1m"], ["alpha", "Exponent alpha", "30"], ["plotI", "Plot current", "no", "yes|no"]],
+    show: (p) => `${p.vref}V`, emit: (c, N, p) => [`${nm(c, "MOV")} ${N[0]} ${N[1]} vref=${p.vref} iref=${p.iref} alpha=${p.alpha}`] }),
+  NTC: two({ cat: "Passive", title: "Thermistor (NTC / PTC)", prefix: "NTC", svg: SYM.ntc, bbox: [-30, -14, 30, 14],
+    props: [["kind", "Type", "NTC", "NTC|PTC"], ["r25", "R at 25 C", "10k"], ["b", "Beta (K)", "3950"], ["temp", "Fixed temperature (C, blank = circuit)", ""], ["plotI", "Plot current", "no", "yes|no"]],
+    show: (p) => `${p.kind} ${p.r25}`,
+    emit: (c, N, p) => [`${p.kind}${String(c.props.name).replace(/\s+/g, "").replace(/^(NTC|PTC)/i, "")} ${N[0]} ${N[1]} r25=${p.r25} b=${p.b}` + (p.temp !== "" ? ` temp=${p.temp}` : "")] }),
+  VARCAP: two({ cat: "Semiconductors", title: "Varactor (voltage-dependent C)", prefix: "CV", svg: SYM.varcap, bbox: [-30, -14, 30, 14],
+    props: [["c0", "Zero-bias capacitance", "10p"], ["vj", "Junction potential (V)", "0.7"], ["m", "Grading m", "0.5"]], show: (p) => p.c0,
+    emit: (c, N, p) => [`${nm(c, "CV")} ${N[0]} ${N[1]} c0=${p.c0} vj=${p.vj} m=${p.m}`] }),
+  NJF: { cat: "Semiconductors", title: "JFET (N or P channel)", prefix: "J", svg: SYM.jfet, bbox: [-30, -30, 14, 30], label: [22, -8],
+    pins: [P(10, -30, "D"), P(-30, 0, "G"), P(10, 30, "S")],
+    props: [["type", "Channel", "NJF", "NJF|PJF"], ["vto", "Pinch-off V", "-2"], ["beta", "beta (A/V2)", "1m"], ["lam", "Lambda", "0"], ["plotI", "Plot Id", "no", "yes|no"]], show: (p) => `${p.type} Vp=${p.vto}`,
+    emit: (c, N, p) => [`${nm(c, "J")} ${N[0]} ${N[1]} ${N[2]} ${p.type} vto=${p.vto} beta=${p.beta} lam=${p.lam}`] },
+  RELAY: { cat: "Passive", title: "Relay (coil and contact)", prefix: "RLY", svg: SYM.relay, bbox: [-30, -26, 30, 24], label: [0, -32],
+    pins: [P(-30, -20, "c1"), P(-30, 20, "c2"), P(30, -20, "a"), P(30, 20, "b")],
+    props: [["rcoil", "Coil resistance", "100"], ["lcoil", "Coil inductance", "50m"], ["ipull", "Pull-in current (A)", "40m"], ["idrop", "Drop-out current (A)", "20m"], ["ron", "Contact resistance", "10m"]],
+    show: (p) => `${p.ipull}A`,
+    emit: (c, N, p) => [`${nm(c, "RLY")} ${N[0]} ${N[1]} ${N[2]} ${N[3]} rcoil=${p.rcoil} lcoil=${p.lcoil} ipull=${p.ipull} idrop=${p.idrop} ron=${p.ron}`] },
+  TLINE: two({ cat: "Passive", title: "Transmission line", prefix: "TL", svg: SYM.tline, bbox: [-30, -12, 30, 12],
+    props: [["z0", "Z0 (ohm)", "50"], ["td", "Delay (s)", "5n"], ["r", "Loss R (ohm total)", "0"]], show: (p) => `${p.z0}Ω ${p.td}`,
+    emit: (c, N, p) => [`${nm(c, "TL")} ${N[0]} ${N[1]} z0=${p.z0} td=${p.td}` + (parseVal(p.r) ? ` r=${p.r}` : "")] }),
+  XFMR3: { cat: "Passive", title: "Three-phase transformer (vector group)", prefix: "T3", svg: SYM.xfmr3, bbox: [-30, -32, 30, 32], label: [0, -38],
+    pins: [P(-30, -24, "a"), P(-30, 0, "b"), P(-30, 24, "c"), P(30, -24, "a2"), P(30, 0, "b2"), P(30, 24, "c2")],
+    props: [["group", "Vector group", "Dyn11".replace("Dyn11", "Dy11"), "Yy0|Dd0|Yd1|Yd11|Dy1|Dy11|Yy6|Dd6"], ["vll1", "Primary line voltage", "400"], ["vll2", "Secondary line voltage", "230"], ["lm", "Magnetising L (per phase)", "10"], ["llk", "Leakage L (per phase)", "1m"], ["rs", "Winding R", "10m"], ["gnd2", "Ground secondary star", "yes", "yes|no"]],
+    show: (p) => p.group,
+    emit: (c, N, p) => [`${nm(c, "T3")} ${N[0]} ${N[1]} ${N[2]} ${N[3]} ${N[4]} ${N[5]} group=${p.group} vll1=${p.vll1} vll2=${p.vll2} lm=${p.lm} llk=${p.llk} rs=${p.rs}` + (p.gnd2 === "yes" && p.group.slice(1, 2) === "y" ? " n2=0" : "")] },
   // ---------------- sources
   V: vert({ cat: "Sources", title: "DC voltage", prefix: "V", svg: SYM.vdc, props: [["dc", "Voltage", "12"], ["ac", "AC magnitude", "0"], ["plotI", "Plot current", "no", "yes|no"], ["chgT", "Change at time", ""], ["chgV", "Change to", ""]],
     show: (p) => p.dc + "V", emit: (c, N, p) => [`${nm(c, "V")} ${N[0]} ${N[1]} DC ${p.dc}` + (parseVal(p.ac) ? ` AC ${p.ac}` : "")] }),
@@ -2310,6 +2347,28 @@ const EXAMPLES = {
     S.add("LABEL", 130, 170, 0, { net: "in" }); S.add("LABEL", 280, 170, 0, { net: "out" });
     S.add("PROBE", 160, 170); S.add("PROBE", 250, 170);
     return S.done({ tran: true, dt: "2u", tend: "4m", ac: true, acstart: "10", acstop: "1meg", acpts: "20", title: "RC low-pass" });
+  },
+  "Surge clamp (varistor)": () => {
+    const S = new Builder();
+    const v = S.add("VPULSE", 100, 230, 0, { v1: "0", v2: "600", freq: "1k", duty: "0.3" });
+    const r = S.add("R", 190, 200, 0, { value: "20" });
+    const m = S.add("MOV", 280, 230, 1, { vref: "300", iref: "1m", alpha: "30", plotI: "yes" });
+    S.add("GND", 100, 270); S.add("GND", 280, 270);
+    S.wire(v, 0, r, 0); S.wire(r, 1, m, 0);
+    S.wirePts([[100, 200], [160, 200]]);
+    S.add("LABEL", 240, 200, 0, { net: "out" });
+    return S.done({ tran: true, dt: "2u", tend: "2m", title: "Surge clamp (varistor)" });
+  },
+  "Matched transmission line": () => {
+    const S = new Builder();
+    const v = S.add("VPULSE", 100, 230, 0, { v1: "0", v2: "2", freq: "2meg", duty: "0.5" });
+    const rs = S.add("R", 180, 200, 0, { value: "50" });
+    const tl = S.add("TLINE", 280, 200, 0, { z0: "50", td: "20n" });
+    const rl = S.add("R", 370, 230, 1, { value: "50" });
+    S.add("GND", 100, 270); S.add("GND", 370, 270);
+    S.wire(v, 0, rs, 0); S.wire(rs, 1, tl, 0); S.wire(tl, 1, rl, 0);
+    S.add("LABEL", 340, 200, 0, { net: "out" });
+    return S.done({ tran: true, dt: "1n", tend: "2u", title: "Matched transmission line" });
   },
   "Measurement bench": () => {
     const S = new Builder();

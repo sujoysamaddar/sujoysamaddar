@@ -1538,3 +1538,15 @@ def test_nodeset_selects_the_state_of_a_bistable_circuit():
     lin = parse("* l\nV1 a 0 5\nR1 a b 1k\nR2 b 0 1k\n.nodeset V(b)=4\n.op\n.end\n").op()
     assert lin["V(b)"] == pytest.approx(2.5)                                                                                   # a linear circuit ignores it
     assert not any(".nodeset" in w for w in nl.warnings)
+
+
+# ------------------------------------------------------------------------------------------ lines the schematic editor emits for its newer parts
+def test_editor_part_netlist_lines_parse_and_simulate():
+    lines = ("V1 a 0 DC 10 SIN(0 10 50 0)\nMOV1 a 0 vref=300 iref=1m alpha=30\nNTC1 a b r25=10k b=3950\nPTC2 b 0 r25=100 b=3000 temp=40\nCV1 b c c0=10p vj=0.7 m=0.5\n"
+             "R9 c 0 1k\nJ1 d a 0 NJF vto=-2 beta=1m lam=0\nR8 e d 1k\nV2 e 0 5\nRLY1 a 0 x y rcoil=100 lcoil=50m ipull=40m idrop=20m ron=10m\nR7 x 0 1k\nTL1 a t z0=50 td=100u\nR6 t 0 50\n"
+             "G1 p q r 0 400 50\nT31 p q r s1 s2 s3 group=Dy11 vll1=400 vll2=230 lm=10 llk=1m rs=10m n2=0\nRa s1 0 10\nRb s2 0 10\nRc s3 0 10\n")
+    nl = parse("* editor parts\n" + lines + ".tran 20u 20m\n.end\n")
+    res = nl.run()
+    assert len(res.t) > 100
+    types = {type(e).__name__ for e in nl.circuit.elements}
+    assert {"Varistor", "Thermistor", "VarCap", "JFET", "Relay", "TransmissionLine"} <= types

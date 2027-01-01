@@ -527,6 +527,16 @@ Each port is a node (against ground) or a `(plus, minus)` pair. Column j of Z is
 reports mean, sigma, extremes, percentiles and the yield inside `limits`; `.worst` finds the corners that push the same metric each way (one-at-a-time sensitivities, then the extreme
 corners, assuming the metric is monotonic in each part). The metric is any `.measure` kind, evaluated over the `.window`. The Python API is `openpe.analysis.tolerance`.
 
+### Tolerance analysis over any analysis
+
+In a netlist with only an `.op` the metric is the signal itself: `.mc 200 V(out) R1=1% R2=1% limits=7.4,7.6` gives the yield of a bias point. From Python, `tolerance.monte_carlo` and `worst_case` accept
+a function in place of the transient settings, so the same machinery covers every analysis:
+
+```python
+tol.monte_carlo(rc, {"R1": 0.01, "C1": 0.10}, lambda a: a.bandwidth("V(out)"), lambda c: c.ac(freqs, source="V1"), n=200)     # corner frequency
+tol.monte_carlo(loop, {"C2": 0.2}, lambda g: g.phase_margin(), lambda c: c.loop_gain("VZ", freqs), n=100)                   # phase margin
+```
+
 ### Impedance, root locus and group delay
 
 ```python

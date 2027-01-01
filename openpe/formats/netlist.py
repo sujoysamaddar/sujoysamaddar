@@ -232,12 +232,21 @@ class Netlist:
     def _metric(self, words):
         from ..analysis.measures import measure
         w = self.window
+        if not self.tran:                                   # operating-point netlist: the metric is the signal itself, e.g. '.mc 200 V(out) R1=1%'
+            if len(words) != 1:
+                raise ValueError(f"an operating-point {words[0]!r} metric is just a signal such as V(out)")
+            return lambda res: float(res[words[0]])
+        if len(words) < 2:
+            raise ValueError("a transient metric needs a measurement kind, e.g. 'mean V(out)'")
 
         def metric(res):
             return measure(res.last(w) if w else res, list(words))
         return metric
 
     def _sim_kwargs(self):
+        if not self.tran:
+            opts = dict(self.options)
+            return lambda c: c.op(**opts)
         kw = dict(self.options)
         kw.update({k: v for k, v in self.tran.items() if not k.startswith("_")})
         return kw
@@ -403,7 +412,7 @@ def _tolerance_directive(d, tokens):
         n, words = int(words[0]), words[1:]
     else:
         n = 0
-    if len(words) < 2:
+    if len(words) < 1:
         raise ValueError(f"{d} needs a measurement, e.g. 'mean V(out)'")
     if not spec:
         raise ValueError(f"{d} needs at least one tolerance, e.g. R1=1%")

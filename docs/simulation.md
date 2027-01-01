@@ -245,6 +245,17 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Local-truncation-error step control
+
+```
+.tran 0.5u 10u lte=1 lte_rel=1e-3 lte_abs=1u        # python: circuit.simulate(0.5e-6, 10e-6, lte=True, lte_rel=1e-3)
+```
+
+`dt` is the output interval and the largest step; steps land on every output time and on scheduled `.change` times. Each step is solved once whole and once as two halves, the difference (Richardson estimate, divided by 3 for
+trapezoidal or 1 for backward Euler) is compared with `lte_rel * |x| + lte_abs`, and the step is halved and repeated until it passes (it doubles again after a very accurate one). The more accurate half-step solution is
+kept. A 5 V edge with a 1 ns rise inside a 0.5 us output step is resolved to 1.6 mV instead of 96 mV, a smooth RC response needs only a few extra steps, and `stats["lte_rejected"]` counts the rejections. It works with nonlinear devices
+and `.stop`, but not with control blocks (their sampling needs a fixed step; use `adaptive=1` for switching converters) or the hardware-in-the-loop hook.
+
 ### Junction FET
 
 ```

@@ -628,10 +628,14 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 models[nm] = (typ, mp)
             except ValueError as exc:
                 warnings.append(f"{exc}: model {tk[1] if len(tk) > 1 else '?'} skipped")
+        elif tk[0].lower() == ".temp" and len(tk) > 2:
+            steps.append(("temp", [parse_value(x) for x in tk[1:]]))          # '.temp -40 27 125': one run per temperature
         elif tk[0].lower() == ".step":
             a = [x for x in tk[1:] if x.lower() not in ("lin", "dec", "oct")]
+            if a and a[0].lower() == "temp":                                  # '.step temp list -40 27 125' or '.step temp -40 125 25'
+                a = ["param"] + a
             if len(a) < 4 or a[0].lower() != "param":
-                raise ValueError(".step supports: .step param NAME start stop step | .step param NAME list v1 v2 ...")
+                raise ValueError(".step supports: .step param NAME start stop step | .step param NAME list v1 v2 ... | .step temp list v1 v2 ...")
             if a[2].lower() == "list":
                 vals = [parse_value(x) for x in a[3:]]
             else:
@@ -1028,6 +1032,8 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 raise ValueError(f"unknown element type {head!r}")
         except (IndexError, KeyError, ValueError, TypeError) as exc:
             raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
+    if "temp" in overrides:                      # the value of a '.step temp' / multi-value '.temp' point wins over a plain '.temp'
+        temp_c = float(overrides["temp"])
     if temp_c is not None:
         c.set_temperature(temp_c, tnom)
     for e in c.elements:                       # '.ic V(n)=v': capacitors between the node and ground start charged to v

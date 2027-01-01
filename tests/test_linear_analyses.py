@@ -1341,3 +1341,44 @@ def test_igbt_tail_current_decays_and_adds_turn_off_loss():
     nl = parse("* t\nV1 a 0 10\nB1 CONST g value=1\nS1 a b g ron=10m tail=0.1 tail_tau=2u\nR1 b 0 1\n.tran 1u 10u\n.end\n")
     sw = next(e for e in nl.circuit.elements if e.name == "S1")
     assert sw.tail == 0.1 and sw.tail_tau == 2e-6
+
+
+# ------------------------------------------------------------------------------------------ voltage-dependent capacitor and MOSFET output capacitance
+def test_varcap_charge_probes_and_ac():
+    q_exact = lambda v: 1e-9 * 3.0 / 0.5 * ((1 + v / 3.0) ** 0.5 - 1)
+    c = pe.Circuit()
+    c.add(pe.CurrentSource("I1", "0", "a", 1e-3), dv.VarCap("CV1", "a", "0", 1e-9, vj=3.0, m=0.5), pe.Resistor("R", "a", "0", 1e9))
+    r = c.simulate(1e-9, 2e-6)
+    v = float(r["V(a)"][-1])
+    assert q_exact(v) == pytest.approx(1e-3 * 2e-6, rel=2e-3) and float(r["Q(CV1)"][-1]) == pytest.approx(q_exact(v), rel=1e-6)            # the charge delivered is q(v)
+    assert float(r["C(CV1)"][-1]) == pytest.approx(1e-9 / math.sqrt(1 + v / 3.0), rel=1e-6) and float(r["C(CV1)"][-1]) < 0.8e-9              # it falls as the voltage rises
+    lin = pe.Circuit()
+    lin.add(pe.CurrentSource("I1", "0", "a", 1e-3), pe.Capacitor("C1", "a", "0", 1e-9), pe.Resistor("R", "a", "0", 1e9))
+    assert float(lin.simulate(1e-9, 2e-6)["V(a)"][-1]) == pytest.approx(2.0, rel=1e-3) and v > 2.2                                           # a fixed 1 nF reaches 2 V for the same charge; the falling capacitance gets 2.33 V
+    ac = pe.Circuit()                                                                                            # RC low-pass with the capacitor biased at 2 V through the source resistor
+    ac.add(pe.VoltageSource("VS", "s", "0", 2.0, ac=1.0), pe.Resistor("RS", "s", "a", 1e3), dv.VarCap("CV1", "a", "0", 1e-9, vj=3.0, m=0.5))
+    f3 = ac.ac(np.logspace(4, 8, 200), source="VS").bandwidth("V(a)")
+    assert f3 == pytest.approx(1 / (2 * math.pi * 1e3 * 1e-9 / math.sqrt(1 + 2.0 / 3.0)), rel=0.04)
+    dc = pe.Circuit()
+    dc.add(pe.VoltageSource("V1", "a", "0", 5.0), dv.VarCap("CV1", "a", "0", 1e-9), pe.Resistor("R", "a", "0", 1e3))
+    assert dc.op()["V(a)"] == pytest.approx(5.0, rel=1e-9) and abs(dc.op()["I(CV1)"]) < 1e-12                       # open in DC
+    for bad in (dict(c0=0.0), dict(c0=1e-9, vj=0.0), dict(c0=1e-9, m=1.5)):
+        with pytest.raises(ValueError):
+            dv.VarCap("X", "a", "0", **bad)
+    nl = parse("* v\nI1 0 a 1m\nCV1 a 0 c0=1n vj=3 m=0.5\nR1 a 0 1meg\n.tran 2n 1u\n.end\n")
+    assert float(nl.run()["V(a)"][-1]) < 3.0 and nl.circuit.check() == []
+
+
+def test_switch_output_capacitance_slows_the_node_and_stores_energy():
+    def node(coss):
+        c = pe.Circuit()
+        c.add(pe.Constant("g", 0.0), pe.CurrentSource("I1", "0", "sw", 1.0), pe.Switch("S1", "sw", "0", "g", ron=1e-3, coss=coss, coss_vj=3.0, coss_m=0.5))
+        return c.simulate(0.2e-9, 100e-9)
+    none, with_c = node(0.0), node(500e-12)
+    assert float(none["V(sw)"][-1]) > 1e5                                                                        # no capacitance: 1 A into the off-state resistance only (1 Mohm)
+    v_end = float(with_c["V(sw)"][-1])
+    q_in = 1.0 * 100e-9
+    assert 1e-9 * 0 + 500e-12 * 3.0 / 0.5 * ((1 + v_end / 3.0) ** 0.5 - 1) == pytest.approx(q_in, rel=0.02)     # the node voltage follows the nonlinear charge q(v) = I t
+    assert 100.0 < v_end < 3.0 * (0.5 * q_in / (500e-12 * 3.0) + 1) ** 2 + 1                                       # more than the linear estimate: dv/dt rises as C falls
+    assert "S1_coss" in with_c.meta["element_types"] and with_c.meta["element_types"]["S1_coss"] == "VarCap"
+    assert parse("* s\nV1 a 0 10\nB1 CONST g value=0\nS1 a b g coss=200p coss_vj=4\nR1 b 0 1k\n.tran 1n 10n\n.end\n").run() is not None

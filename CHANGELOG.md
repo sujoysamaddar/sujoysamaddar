@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* Voltage-dependent capacitor (`CV`, `VarCap`) and a nonlinear output capacitance on switches (`coss`).
 * IGBT turn-off tail (`tail`, `tail_tau` on `Switch` / `S` lines).
 * Control blocks `ONDELAY`, `OFFDELAY`, `ONESHOT`, `COUNTER`, `MUX`, `PEAK`.
 * Control blocks `PLL3` (three-phase SRF PLL), `MIN`, `MAX`, `SR` (latch), `DEADBAND`; `PLL` is now available from netlists.

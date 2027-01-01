@@ -258,6 +258,17 @@ B8 DEADBAND y x width=0.5                        # zero inside +-width, shrunk t
 `vn` normalises the three-phase loop (use the nominal amplitude); the default gains give a 40 Hz bandwidth with damping 0.8. The output angle is one sample (`omega dt`) behind the input, as for any
 sampled PLL. `PLL` was already in the library but could not be placed from a netlist.
 
+### Voltage-dependent capacitors and MOSFET output capacitance
+
+```
+CV1 a b c0=1n vj=3 m=0.5 [fc=0.5]                 # C(v) = c0 / (1 + v/vj)^m, v from a to b: falls as a goes positive (varactor, Coss)
+S1 vd sw g ron=10m coss=300p coss_vj=3 coss_m=0.5  # a switch with its nonlinear drain-source capacitance across it
+```
+
+The capacitance of a power MOSFET's drain-source junction falls several-fold between 0 V and the bus voltage, which decides how fast a half-bridge node slews during the dead time and how much energy
+is needed to charge it (soft switching, ZVS). `VarCap` integrates the charge `q(v)` (backward Euler), so the charge delivered between two voltages is exact, and it contributes `C(v)` to the AC analysis. Probes
+`C(CV1)` and `Q(CV1)` give the present capacitance and stored charge. Gate capacitances (`cgs`, `cgd` of the level-1 MOSFET) remain linear.
+
 ### IGBT turn-off tail
 
 ```

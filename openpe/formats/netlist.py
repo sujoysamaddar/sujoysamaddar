@@ -865,6 +865,8 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 c.add(dv.RealInductor(head, pos[0], pos[1], parse_value(pos[2]), dcr=_num(kw.get("dcr", 0)), cp=_num(kw.get("cp", 0)), rp=_num(kw.get("rp", 0)), ic=_num(kw.get("ic", 0))))
             elif kind == "L":
                 c.add(el.Inductor(head, pos[0], pos[1], parse_value(pos[2]), _num(kw.get("ic", 0))))
+            elif head.upper().startswith("CV"):      # voltage-dependent capacitor: CV1 a b c0=1n vj=3 m=0.5 [fc=0.5]
+                c.add(dv.VarCap(head, pos[0], pos[1], **{k: _num(v) for k, v in kw.items()}))
             elif kind == "C" and ({"esr", "esl", "rleak"} & set(kw)):   # C1 a b 100u esr=20m esl=5n rleak=1meg
                 c.add(dv.RealCapacitor(head, pos[0], pos[1], parse_value(pos[2]), esr=_num(kw.get("esr", 0)), esl=_num(kw.get("esl", 0)), rleak=_num(kw.get("rleak", 0)), ic=_num(kw.get("ic", 0))))
             elif kind == "C":

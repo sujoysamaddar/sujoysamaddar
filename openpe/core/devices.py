@@ -177,6 +177,62 @@ def Zener(name, a, k, bv, ibv=1e-3, **kw):
 
 
 # ---------------------------------------------------------------------------
+# Voltage-dependent capacitor
+# ---------------------------------------------------------------------------
+class VarCap(Element):
+    """Nonlinear capacitor ``C(v) = c0 / (1 + v / vj)^m`` with ``v`` the voltage from ``a`` to ``b``: the capacitance *falls* as ``a`` goes positive (reverse bias of a junction whose cathode is ``a``), which is how
+    a varactor and the drain-source output capacitance of a power MOSFET behave (``m`` about 0.5, ``vj`` a few volts: several-fold between 0 V and the bus voltage), and it sets the dead time and the
+    soft-switching energy of a half bridge.  Below ``-fc * vj`` (forward) the curve continues linearly.  The charge ``q(v)`` is integrated with a backward-Euler companion model, so the charge drawn between two
+    voltages equals ``q(v2) - q(v1)`` exactly; in DC it is open and in AC it is ``C`` at the operating voltage.  Probes: ``I(name)``, ``C(name)`` (present capacitance), ``Q(name)`` (stored charge).
+    """
+    is_nonlinear = True
+
+    def __init__(self, name, a, b, c0, vj=0.7, m=0.5, fc=0.5):
+        super().__init__(name, a, b)
+        if c0 <= 0 or vj <= 0 or not 0 < m < 1 or not 0 < fc < 1:
+            raise ValueError(f"{name}: need c0 > 0, vj > 0, 0 < m < 1 and 0 < fc < 1")
+        self.c0, self.vj, self.m, self.fc = float(c0), float(vj), float(m), float(fc)
+        self._q_prev = 0.0
+        self._i = self._v = 0.0
+
+    def charge(self, v):
+        """(stored charge, capacitance) at voltage v: the junction depletion model evaluated at ``-v``."""
+        q, c = depletion_charge(-v, self.c0, self.vj, self.m, self.fc)
+        return -q, c
+
+    def init(self, ctx):
+        self._q_prev = 0.0
+
+    def stamp_nl(self, A, rhs, x, ctx):
+        if ctx.method == "dc" or ctx.dt <= 0:
+            return
+        v = self.voltage(x)
+        q, c = self.charge(v)
+        g = c / ctx.dt
+        a, b = self.idx
+        stamp_g(A, a, b, g)
+        stamp_i(rhs, a, b, (q - self._q_prev) / ctx.dt - g * v)
+
+    def stamp_ac(self, Y, rhs, w, ctx):
+        a, b = self.idx
+        stamp_g(Y, a, b, 1j * w * self.charge(self.voltage(ctx.x))[1])
+
+    def update(self, x, ctx):
+        v = self.voltage(x)
+        q = self.charge(v)[0]
+        self._i = (q - self._q_prev) / ctx.dt if ctx.method != "dc" and ctx.dt > 0 else 0.0
+        self._q_prev = q
+        self._v = v
+
+    def current(self, x):
+        return self._i
+
+    def probes(self, x):
+        q, c = self.charge(self._v)
+        return {f"I({self.name})": self._i, f"C({self.name})": c, f"Q({self.name})": q}
+
+
+# ---------------------------------------------------------------------------
 # Relay / contactor
 # ---------------------------------------------------------------------------
 class _RelayContact(el._Switching):

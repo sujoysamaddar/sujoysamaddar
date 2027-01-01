@@ -1515,3 +1515,26 @@ def test_three_phase_transformer_vector_groups_phase_shift_and_ratio():
             pe.ThreePhaseTransformer("T", "a", "b", "c", "a2", "b2", "c2", **bad)
     nl = parse("* t\nG1 a b c 0 400 50\nT31 a b c a2 b2 c2 group=Yd11 vll1=400 vll2=230 lm=10\nRa a2 0 100\nRb b2 0 100\nRc c2 0 100\n.tran 50u 0.08\n.end\n")
     assert nl.circuit.elements[1].group == "Yd11" and nl.run()["V(a2)"].max() > 100.0
+
+
+# ------------------------------------------------------------------------------------------ .nodeset
+_LATCH = ("* cmos latch\nVDD vdd 0 3\nMN1 q qb 0 NMOS vto=0.7 kp=2e-4\nMP1 q qb vdd PMOS vto=-0.7 kp=1e-4\nMN2 qb q 0 NMOS vto=0.7 kp=2e-4\nMP2 qb q vdd PMOS vto=-0.7 kp=1e-4\n"
+          "{ns}\n.op\n.tran 10n 100n init=op\n.end\n")
+
+
+def test_nodeset_selects_the_state_of_a_bistable_circuit():
+    nl = parse(_LATCH.format(ns=".nodeset V(q)=3 V(qb)=0"))
+    assert nl.sim_opts["nodeset"] == {"q": 3.0, "qb": 0.0}
+    hi = nl.op()
+    assert hi["V(q)"] == pytest.approx(3.0, abs=1e-3) and hi["V(qb)"] == pytest.approx(0.0, abs=1e-3)
+    lo = parse(_LATCH.format(ns=".nodeset V(q)=0 V(qb)=3")).op()
+    assert lo["V(q)"] == pytest.approx(0.0, abs=1e-3) and lo["V(qb)"] == pytest.approx(3.0, abs=1e-3)                          # the other stable state
+    none = parse(_LATCH.format(ns="")).op()
+    assert 0.5 < none["V(q)"] < 2.5 and none["V(q)"] == pytest.approx(none["V(qb)"], abs=1e-6)                                  # without it the symmetric (metastable) point is found
+    run = parse(_LATCH.format(ns=".nodeset V(q)=3 V(qb)=0")).run()
+    assert run["V(q)"][-1] == pytest.approx(3.0, abs=1e-3) and run["V(qb)"][-1] == pytest.approx(0.0, abs=1e-3)                  # a transient started from the operating point stays in the chosen state
+    with pytest.raises(ValueError, match="unknown node"):
+        parse(_LATCH.format(ns=".nodeset V(zz)=1")).op()
+    lin = parse("* l\nV1 a 0 5\nR1 a b 1k\nR2 b 0 1k\n.nodeset V(b)=4\n.op\n.end\n").op()
+    assert lin["V(b)"] == pytest.approx(2.5)                                                                                   # a linear circuit ignores it
+    assert not any(".nodeset" in w for w in nl.warnings)

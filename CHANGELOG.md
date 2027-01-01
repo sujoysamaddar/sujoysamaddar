@@ -18,6 +18,7 @@ development cannot push tags), so entries after 0.3.0 are listed under *Unreleas
 * Hardware- / software-in-the-loop, FMI 2.0 controller FMUs (export and import), 2-D magnetic field solver.
 
 ### Simulator
+* `.nodeset` (pull-then-release DC solve) to select one state of a bistable circuit.
 * Three-phase transformer banks with vector groups (`T3` element, `ThreePhaseTransformer`).
 * `.step COMPONENT list ...` sweeps a component's value directly (no `.param` needed).
 * Temperature sweeps: `.temp -40 27 125` and `.step temp list ...`.

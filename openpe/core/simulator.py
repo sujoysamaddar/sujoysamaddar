@@ -65,7 +65,7 @@ class Simulator:
     def __init__(self, circuit, dt, t_end, method="trap", record_every=1,
                  t_record_start=0.0, max_iter=50, damp_switching=True,
                  cache_size=4096, record=None, gmin=1e-12, initial="ic",
-                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9, adaptive=False, event_tol=2.5e-3, min_seg=0.02, banks=True, bank_min=8, sparse_min=100, stop_when=None, lte=False, lte_rel=1e-3, lte_abs=1e-6):
+                 nr_max=100, reltol=1e-4, vntol=1e-6, abstol=1e-9, adaptive=False, event_tol=2.5e-3, min_seg=0.02, banks=True, bank_min=8, sparse_min=100, stop_when=None, lte=False, lte_rel=1e-3, lte_abs=1e-6, nodeset=None):
         if method not in ("trap", "be"):
             raise ValueError("method must be 'trap' or 'be'")
         self.circuit = circuit.copy()
@@ -85,6 +85,8 @@ class Simulator:
         self.use_banks, self.bank_min = bool(banks), int(bank_min)
         self.sparse_min = int(sparse_min)
         self.lte, self.lte_rel, self.lte_abs = bool(lte), float(lte_rel), float(lte_abs)
+        self._ns_stamps = None
+        self.nodeset = dict(nodeset or {})        # {node: volts}: starting guess of the DC operating point (selects one state of a bistable circuit)
         self.stop_when = _parse_stop(stop_when)    # [(signal, op, level)]: the run ends the first step any condition holds
         self._sparse_used = False
         import importlib.util
@@ -264,6 +266,10 @@ class Simulator:
             for e in self.nonlinear:
                 e.limited = False
                 e.stamp_nl(A, rhs, x, ctx)
+            if self._ns_stamps:
+                for i_, v_ in self._ns_stamps:
+                    A[i_, i_] += 1.0
+                    rhs[i_] += v_
             try:
                 xn = np.linalg.solve(A, rhs)
             except np.linalg.LinAlgError as exc:
@@ -493,6 +499,9 @@ class Simulator:
         """DC solution (capacitors open, inductors shorted) with source
         stepping as a fallback for hard-to-converge nonlinear circuits."""
         ctx.method = "dc"
+        for n_ in self.nodeset:
+            if n_ not in self.node_index:
+                raise ValueError(f".nodeset: unknown node {n_!r}")
         guess = self._x_guess.copy()
         # DC solutions are cheap: use 1000x tighter Newton tolerances
         saved = self.reltol, self._atol
@@ -503,6 +512,16 @@ class Simulator:
             self.reltol, self._atol = saved
 
     def _dc_solve_inner(self, ctx, guess):
+        if self.nodeset and self.nonlinear:           # SPICE .nodeset: a first pass with the listed nodes pulled to their values (1 S), then a free solution started from it
+            self._ns_stamps = [(self.node_index[n_], float(v_)) for n_, v_ in self.nodeset.items()]
+            try:
+                x0, _, ok0 = self._solve(ctx)
+            finally:
+                self._ns_stamps = None
+            if ok0:
+                self._x_guess = x0
+                for e in self.nonlinear:
+                    e.limited = False
         x, key, ok = self._solve(ctx)
         if not ok and self.nonlinear:
             self._x_guess = np.zeros(self.size)

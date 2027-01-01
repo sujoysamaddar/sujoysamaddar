@@ -482,6 +482,8 @@ class Switch(_Switching):
     gate        : control signal name; device is on while signal > 0.5
     body_diode  : add an anti-parallel diode (b -> a), as in a MOSFET or an
                   IGBT module
+    coss, coss_vj, coss_m : output capacitance ``coss / (1 - v/coss_vj)^coss_m`` across the switch (see ``VarCap``), the
+                  nonlinear drain-source capacitance of a power MOSFET (0 = none)
     tail, tail_tau : IGBT turn-off tail: after the gate turns it off, a current of
                   ``tail`` x (current just before turn-off) keeps flowing from a to b and decays
                   with time constant ``tail_tau`` (a few hundred nanoseconds to microseconds).
@@ -490,8 +492,9 @@ class Switch(_Switching):
     """
 
     def __init__(self, name, a, b, gate, ron=1e-3, roff=1e6, body_diode=False, vf_diode=0.0,
-                 vf=0.0, eon=0.0, eoff=0.0, vref=1.0, iref=1.0, erec=0.0, tail=0.0, tail_tau=1e-6):
+                 vf=0.0, eon=0.0, eoff=0.0, vref=1.0, iref=1.0, erec=0.0, tail=0.0, tail_tau=1e-6, coss=0.0, coss_vj=3.0, coss_m=0.5):
         super().__init__(name, a, b, ron, roff, vf, eon=eon, eoff=eoff, vref=vref, iref=iref)
+        self.coss, self.coss_vj, self.coss_m = float(coss), float(coss_vj), float(coss_m)   # output capacitance at zero volts: a VarCap a-b
         self.tail, self.tail_tau = float(tail), float(tail_tau)
         if self.tail < 0 or self.tail_tau <= 0:
             raise ValueError(f"{name}: tail must be >= 0 and tail_tau > 0")
@@ -503,6 +506,9 @@ class Switch(_Switching):
 
     def expand(self):
         out = [self]
+        if self.coss:
+            from .devices import VarCap
+            out.append(VarCap(f"{self.name}_coss", self.nodes[0], self.nodes[1], self.coss, self.coss_vj, self.coss_m))
         if self.body_diode:
             out.append(Diode(f"{self.name}_D", self.nodes[1], self.nodes[0],
                              ron=self.ron, roff=self.roff, vf=self.vf_diode, erec=self.erec,

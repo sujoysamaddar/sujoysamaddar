@@ -258,6 +258,16 @@ B8 DEADBAND y x width=0.5                        # zero inside +-width, shrunk t
 `vn` normalises the three-phase loop (use the nominal amplitude); the default gains give a 40 Hz bandwidth with damping 0.8. The output angle is one sample (`omega dt`) behind the input, as for any
 sampled PLL. `PLL` was already in the library but could not be placed from a netlist.
 
+### IGBT turn-off tail
+
+```
+S1 vd sw g ron=10m vf=1.0 body_diode=1 tail=0.2 tail_tau=1u      # python: Switch(..., tail=0.2, tail_tau=1e-6)
+```
+
+After the gate turns a `Switch` off, a tail current `tail x I_off x exp(-t / tail_tau)` keeps flowing through it (from `a` to `b`) against the blocking voltage: the charge left in the IGBT's base. `I(S1)` shows it and
+`v i` integrates to the extra turn-off loss, about `Vdc x tail x I_off x tail_tau` (the tests agree within 8 %). It enters only the right-hand side, so the
+cached matrices are unchanged and simulations run at the same speed. The tail is not added to the `eoff` energy table (use one or the other), and it flows even if the voltage reverses.
+
 ### Timers, one-shot, counter, multiplexer, peak hold
 
 ```

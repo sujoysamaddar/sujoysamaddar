@@ -1462,3 +1462,24 @@ def test_temperature_steps_from_the_netlist(capsys, tmp_path):
     assert "--- temp = 0 ---" in out and "--- temp = 100 ---" in out
     one = parse("* d\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(IS=1e-14 N=1)\n.temp 85\n.op\n.end\n")
     assert one.steps == [] and one.circuit.temp_c == 85.0                                                                   # a single value is still a plain temperature
+
+
+# ------------------------------------------------------------------------------------------ .step over component values
+def test_step_over_component_values_and_unknown_names(capsys, tmp_path):
+    from openpe.cli import main
+    text = ("* d\nV1 in 0 10\nR1 in out 1k\nR2 out 0 1k\nC1 out 0 1u\n.step R2 list 1k 3k\n.step V1 5 15 5\n.window 5m\n.tran 10u 20m\n"
+            ".measure vout = mean V(out)\n.end\n")
+    header, rows, _ = parse(text).step_table()
+    assert header == ["R2 x V1", "vout"] and len(rows) == 6
+    for (r2, v1), vout in ((r[0], r[1]) for r in rows):
+        assert vout == pytest.approx(v1 * r2 / (1e3 + r2), rel=5e-3)                                                      # the divider for every combination
+    assert parse("* d\nV1 in 0 10\nR1 in out 1k\nR2 out 0 1k\n.step R2 1k 3k 1k\n.tran 10u 1m\n.measure v = mean V(out)\n.end\n").step_table()[1][2][0] == pytest.approx(3000.0)
+    with pytest.raises(ValueError, match="no .param and no component"):
+        parse("* d\nV1 in 0 10\nR1 in out 1k\nR2 out 0 1k\n.step R9 list 1k 2k\n.tran 10u 1m\n.end\n").step_table()
+    mixed = parse("* d\n.param RV=1k\nV1 in 0 10\nR1 in out {RV}\nR2 out 0 1k\n.step param RV list 1k 3k\n.step R2 list 1k 2k\n.tran 10u 5m\n.window 2m\n.measure v = mean V(out)\n.end\n").step_table()
+    assert len(mixed[1]) == 4 and mixed[1][1][1] == pytest.approx(10 * 2e3 / 3e3, rel=5e-3)                                  # a .param step and a component step together
+    f = tmp_path / "c.net"
+    f.write_text("* rc\nV1 in 0 DC 0 AC 1\nR1 in out 1k\nC1 out 0 100n\n.step C1 list 100n 200n\n.ac dec 10 10 1meg\n.end\n")
+    assert main(["run", str(f)]) == 0
+    out = capsys.readouterr().out
+    assert "--- C1 = 1e-07 ---" in out and "high 1591 Hz" in out and "high 795.7 Hz" in out

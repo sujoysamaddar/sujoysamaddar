@@ -632,10 +632,10 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
             steps.append(("temp", [parse_value(x) for x in tk[1:]]))          # '.temp -40 27 125': one run per temperature
         elif tk[0].lower() == ".step":
             a = [x for x in tk[1:] if x.lower() not in ("lin", "dec", "oct")]
-            if a and a[0].lower() == "temp":                                  # '.step temp list -40 27 125' or '.step temp -40 125 25'
+            if a and a[0].lower() != "param":                                 # '.step temp list ...', '.step R1 list 1k 2k 3k' or '.step R1 1k 10k 3k': a temperature or a component value
                 a = ["param"] + a
             if len(a) < 4 or a[0].lower() != "param":
-                raise ValueError(".step supports: .step param NAME start stop step | .step param NAME list v1 v2 ... | .step temp list v1 v2 ...")
+                raise ValueError(".step supports: .step param NAME start stop step | .step param NAME list v1 v2 ... | .step temp list v1 v2 ... | .step COMPONENT list v1 v2 ...")
             if a[2].lower() == "list":
                 vals = [parse_value(x) for x in a[3:]]
             else:
@@ -651,6 +651,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
     c = Circuit(title or "netlist")
     tran, plots, measures, analyses, meters = {}, [], [], [], []
     ic_nodes = {}
+    consumed = set()
     temp_c = None
     tnom = 27.0
     sim_opts = {}
@@ -708,6 +709,7 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                     for t in re.findall(r"(\w+)\s*=\s*(\{[^{}]*\}|\S+)", " ".join(tok[1:])):
                         k, v = t
                         if k in overrides:
+                            consumed.add(k)
                             params[k] = repr(overrides[k])
                         else:
                             v = v.strip("{}")
@@ -1032,6 +1034,12 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 raise ValueError(f"unknown element type {head!r}")
         except (IndexError, KeyError, ValueError, TypeError) as exc:
             raise ValueError(f"netlist line {lineno}: {ln!r}: {exc}") from exc
+    for k_, v_ in overrides.items():            # '.step R1 list 1k 2k': a step name that is not a .param is a component (or control block) whose value is replaced
+        if k_ != "temp" and k_ not in consumed:
+            try:
+                c.set_value(k_, float(v_))
+            except (KeyError, ValueError, TypeError) as exc:
+                raise ValueError(f".step {k_}: there is no .param and no component or block with that name ({exc})") from exc
     if "temp" in overrides:                      # the value of a '.step temp' / multi-value '.temp' point wins over a plain '.temp'
         temp_c = float(overrides["temp"])
     if temp_c is not None:

@@ -470,6 +470,9 @@ A `.step` also sweeps the other analyses: with `.ac`, `.noise`, `.op`, `.tf`, `.
 and a column per `.measure`, writes it to CSV and overlays the first plotted signal of every run. From Python: `nl.step_table(workers=4)` returns `(header, rows, runs)` and
 `nl.run_steps(workers=4)` the raw `{value: Results}`.
 
+`.step` can also name a component or control block directly, as in LTspice: `.step R2 list 1k 2k 3k` or `.step V1 5 15 5` replaces that component's value for each point (a `.param` with the same name
+wins; a name that is neither raises an error when the sweep runs).
+
 Several values sweep the temperature: `.temp -40 27 125` or `.step temp list -40 27 125` / `.step temp -40 125 55` run the netlist once per temperature (a table of the `.measure` values against `temp`
 for a transient, one block per value for the other analyses, and a Cartesian product with other `.step` lines).
 

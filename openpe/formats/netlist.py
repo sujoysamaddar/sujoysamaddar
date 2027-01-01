@@ -936,6 +936,12 @@ def parse(text, title=None, _subckts=None, _overrides=None, _nostep=False, base_
                 c.add(el.Thyristor(head, pos[0], pos[1], pos[2], **{k: _num(v) for k, v in kw.items()}))
             elif head.upper().startswith("TL"):     # lossless transmission line: TL1 p1 p2 z0=50 td=5n  (a plain 'T' is the transformer)
                 c.add(dv.TransmissionLine(head, pos[0], pos[1], **{k: _num(v) for k, v in kw.items()}))
+            elif head.upper().startswith("TM"):     # multi-winding: TM1 p1 p2 w1=a,b,n[,rs,llk] w2=c,d,n lm= llk= rp= isat= lsat= rc=
+                wins = []
+                for key in sorted((k for k in kw if re.fullmatch(r"w\d+", k)), key=lambda s: int(s[1:])):
+                    parts = kw[key].split(",")
+                    wins.append((parts[0], parts[1], parse_value(parts[2])) + tuple(parse_value(x) for x in parts[3:]))
+                c.add(el.MultiWindingTransformer(head, pos[0], pos[1], wins, **{k: _num(v) for k, v in kw.items() if k in ("lm", "llk", "rp", "isat", "lsat", "rc")}))
             elif kind == "T":
                 c.add(el.Transformer(head, *pos[:4], parse_value(pos[4]), **{k: _num(v) for k, v in kw.items()}))
             elif kind == "K":

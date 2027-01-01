@@ -1114,3 +1114,33 @@ def test_transformer_saturation_gives_inrush_and_core_loss_heats():
         pe.Transformer("T", "a", "0", "b", "0", 1.0, isat=1.0)
     nl = parse("* t\nV1 p 0 SIN(0 325 50)\nT1 p 0 s 0 1 lm=1 llk=5m isat=1 lsat=0.2 rc=10k\nRL s 0 1meg\n.tran 100u 20m\n.end\n")
     assert nl.circuit.elements[1].isat == 1.0 and nl.circuit.elements[1].rc == 1e4 and nl.run()["I(V1)"] is not None
+
+
+# ------------------------------------------------------------------------------------------ multi-winding transformer
+def test_multi_winding_transformer_ratios_balance_and_centre_tap():
+    from openpe.core.waveforms import Sine
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "p", "0", Sine(100.0, 1000.0)))
+    c.add(pe.MultiWindingTransformer("TM1", "p", "0", [("a", "0", 5.0), ("b", "0", 2.0), ("c", "0", 1.0)], lm=1.0))
+    c.add(pe.Resistor("RA", "a", "0", 10.0), pe.Resistor("RB", "b", "0", 25.0), pe.Resistor("RC", "c", "0", 50.0))
+    r = c.simulate(5e-6, 4e-3)
+    w = r.last(2e-3)
+    assert w["V(a)"].max() == pytest.approx(20.0, rel=1e-3) and w["V(b)"].max() == pytest.approx(50.0, rel=1e-3) and w["V(c)"].max() == pytest.approx(100.0, rel=1e-3)
+    ip = w["I(V1)"]
+    expect = (w["V(a)"] / 10.0) / 5.0 + (w["V(b)"] / 25.0) / 2.0 + (w["V(c)"] / 50.0) / 1.0                    # ampere-turns: the primary carries the sum of the reflected secondary currents
+    assert np.abs(np.abs(ip) - np.abs(expect)).max() < 0.02 * np.abs(expect).max() + 0.01
+    assert w.power("V1") == pytest.approx(-sum(w.power(n) for n in ("RA", "RB", "RC")), rel=0.02)
+    ct = pe.Circuit()                                                                                          # centre-tapped full-wave rectifier: two diodes, one transformer
+    ct.add(pe.VoltageSource("V1", "p", "0", Sine(170.0, 50.0)), pe.MultiWindingTransformer("TM1", "p", "0", [("a", "ct", 5.0), ("ct", "b", 5.0)], lm=5.0))
+    ct.add(pe.Resistor("RG", "ct", "0", 1e-3), pe.PNDiode("D1", "a", "out"), pe.PNDiode("D2", "b", "out"), pe.Resistor("RL", "out", "0", 20.0), pe.Capacitor("C1", "out", "0", 2e-3))
+    rr = ct.simulate(20e-6, 0.2).last(0.1)
+    assert 28.0 < rr["V(out)"].mean() < 33.3 and rr["V(out)"].max() < 34.0 and rr["V(out)"].max() - rr["V(out)"].min() < 6.0     # 34 V peak per half less the diode drop; both half cycles charge the capacitor (100 Hz ripple)
+    rs = pe.Circuit()
+    rs.add(pe.VoltageSource("V1", "p", "0", Sine(100.0, 1000.0)), pe.MultiWindingTransformer("TM1", "p", "0", [("a", "0", 2.0, 0.5, 1e-4)], lm=1.0, rp=0.1), pe.Resistor("RA", "a", "0", 10.0))
+    assert rs.simulate(5e-6, 4e-3).last(2e-3)["V(a)"].max() < 50.0 * 0.99                                      # winding resistance and leakage drop some voltage under load
+    assert pe.MultiWindingTransformer("X", "p", "0", [("a", "0", 2.0)], lm=1.0, isat=1.0).isat == 1.0
+    for bad in (dict(windings=[]), dict(windings=[("a", "0")]), dict(windings=[("a", "0", -1.0)]), dict(windings=[("a", "0", 1.0)], isat=1.0)):
+        with pytest.raises(ValueError):
+            pe.MultiWindingTransformer("X", "p", "0", **bad)
+    nl = parse("* m\nV1 p 0 SIN(0 100 1k)\nTM1 p 0 w1=a,0,5 w2=b,0,2,0.1,10u lm=1 isat=2\nRA a 0 10\nRB b 0 10\n.tran 5u 2m\n.end\n")
+    assert len(nl.circuit.elements[1].windings) == 2 and nl.circuit.check() == [] and nl.run()["V(a)"].max() > 15.0

@@ -590,6 +590,63 @@ class Transformer(Element):
         return out
 
 
+class MultiWindingTransformer(Element):
+    """Transformer with one primary and any number of secondaries (centre-tapped rectifier, push-pull, flyback with a bias winding, isolated multi-output supply).
+
+    ``windings`` is a list of ``(a, b, n)`` or ``(a, b, n, rs, llk)``: the secondary nodes with the turns ratio ``n = Np / Ns`` (dot on ``a``) and optionally that winding's
+    resistance and leakage inductance.  The magnetising branch (``lm`` with ``isat`` / ``lsat`` saturation, ``rc`` core loss) and the primary ``rp`` / ``llk`` are shared exactly as in
+    :class:`Transformer`; every secondary is an ideal transformer across the primary magnetising node, so ampere-turns balance holds for any combination of loads.
+    A centre-tapped secondary is two windings sharing the centre node.
+    """
+
+    def __init__(self, name, p1, p2, windings, lm=None, llk=None, rp=None, isat=None, lsat=None, rc=None):
+        if not windings:
+            raise ValueError(f"{name}: give at least one secondary winding")
+        norm = []
+        for w in windings:
+            w = tuple(w)
+            if len(w) not in (3, 5):
+                raise ValueError(f"{name}: a winding is (a, b, n) or (a, b, n, rs, llk)")
+            a, b, n = w[:3]
+            if float(n) <= 0:
+                raise ValueError(f"{name}: turns ratios must be > 0")
+            norm.append((str(a), str(b), float(n), float(w[3]) if len(w) == 5 else 0.0, float(w[4]) if len(w) == 5 else 0.0))
+        super().__init__(name, p1, p2, *[x for w in norm for x in w[:2]])
+        self.windings = norm
+        self.lm, self.llk, self.rp, self.isat, self.lsat, self.rc = lm, llk, rp, isat, lsat, rc
+        if (isat or rc) and not lm:
+            raise ValueError(f"{name}: isat and rc describe the magnetising branch: give lm as well")
+
+    def expand(self):
+        p1, p2 = self.nodes[:2]
+        n = self.name
+        out, pin = [], p1
+        if self.rp:
+            out.append(Resistor(f"{n}_Rp", pin, f"{n}_np1", self.rp))
+            pin = f"{n}_np1"
+        if self.llk:
+            out.append(Inductor(f"{n}_Llk", pin, f"{n}_np2", self.llk))
+            pin = f"{n}_np2"
+        if self.lm:
+            if self.isat:
+                from .devices import SaturableInductor
+                out.append(SaturableInductor(f"{n}_Lm", pin, p2, self.lm, self.isat, lsat=self.lsat))
+            else:
+                out.append(Inductor(f"{n}_Lm", pin, p2, self.lm))
+            if self.rc:
+                out.append(Resistor(f"{n}_Rc", pin, p2, self.rc))
+        for k, (a, b, ratio, rs, llk) in enumerate(self.windings, 1):
+            tip = a
+            if rs:
+                out.append(Resistor(f"{n}_Rs{k}", a, f"{n}_s{k}r", rs))
+                tip = f"{n}_s{k}r"
+            if llk:
+                out.append(Inductor(f"{n}_Ls{k}", tip, f"{n}_s{k}l", llk))
+                tip = f"{n}_s{k}l"
+            out.append(IdealTransformer(f"{n}_W{k}", pin, p2, tip, b, ratio))
+        return out
+
+
 # ---------------------------------------------------------------------------
 # Electrical machine (motor drive module)
 # ---------------------------------------------------------------------------

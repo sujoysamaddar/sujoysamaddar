@@ -245,6 +245,17 @@ A `.model D(...)` diode (and `PNDiode`) accepts the SPICE charge parameters `TT`
 (the `I(D)` probe is the terminal current including it); `CJO` is the voltage-dependent depletion capacitance `cjo / (1 - v/vj)^m`, linearised above `fc * vj`. Both use a backward-Euler companion
 model and enter the AC small-signal admittance (`tt g + C(v)`). Before this, `CJO` in a diode `.model` was read as a fixed capacitance; BJT and MOSFET models still map it to one.
 
+### Multi-winding transformers
+
+```
+TM1 p 0 w1=a,ct,5 w2=ct,b,5 lm=5 llk=1m rp=0.1 isat=3          # centre-tapped secondary: two windings sharing the node ct
+TM2 pri 0 w1=s1,0,4,20m,10u w2=s2,0,1,5m,2u lm=1m               # w<k>=a,b,n[,rs,llk]: secondary nodes, turns ratio Np/Ns (dot on a), winding resistance and leakage
+```
+
+One primary and any number of secondaries: each secondary is an ideal transformer across the shared magnetising node, so ampere-turns balance whatever the loads, and the magnetising branch (`lm`, `isat`, `lsat`, `rc`) and
+the primary `rp` / `llk` behave as in the two-winding `T` element. Centre-tapped rectifiers, push-pull stages, flybacks with a bias winding and isolated multi-output supplies follow. Coupling between individual secondaries is
+through the common core only (their leakage inductances are independent); `MultiWindingTransformer` in `openpe.core.elements` is the Python class.
+
 ### Transformer saturation and core loss
 
 ```

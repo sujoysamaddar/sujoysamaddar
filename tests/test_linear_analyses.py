@@ -1265,3 +1265,45 @@ def test_min_max_sr_latch_and_deadband_blocks():
         cb.MinMax("o", ["a"], op="avg")
     with pytest.raises(ValueError):
         cb.DeadBand("o", "a", width=-1.0)
+
+
+# ------------------------------------------------------------------------------------------ timers, one-shot, counter, multiplexer, peak hold
+def _blocks(body, t_end=5e-3, dt=5e-6):
+    return parse(f"* b\n{body}\nV1 x 0 1\nR1 x 0 1\n.tran {dt} {t_end}\n.end\n").run()
+
+
+def _edges(r, name, rising=True):
+    d = np.diff(np.asarray(r[name]))
+    return r.t[1:][d > 0.5] if rising else r.t[1:][d < -0.5]
+
+
+def test_timer_blocks_on_delay_off_delay_and_one_shot():
+    r = _blocks("B1 SQUARE clk freq=1k duty=0.5\nB2 ONDELAY od clk delay=200u\nB3 OFFDELAY fd clk delay=300u\nB4 ONESHOT os clk width=100u\nB5 ONESHOT long clk width=2m")
+    up_clk, dn_clk = _edges(r, "clk"), _edges(r, "clk", False)
+    up_od = _edges(r, "od")
+    assert np.allclose(up_od[1:4], up_clk[0:3] + 200e-6, atol=1.5e-5) and abs(up_od[0] - 200e-6) < 1.5e-5              # on-delay: the output rises 200 us after each input rising edge (the first one after the initial high)
+    assert np.allclose(_edges(r, "od", False)[:3], dn_clk[:3], atol=1.5e-5)                              # and falls with the input
+    assert np.allclose(_edges(r, "fd")[0:3], up_clk[0:3], atol=1.5e-5)                                    # off-delay: rises with the input
+    assert np.allclose(_edges(r, "fd", False)[:3], dn_clk[:3] + 300e-6, atol=1.5e-5)                      # and holds 300 us after it falls
+    rise_os, fall_os = _edges(r, "os"), _edges(r, "os", False)
+    assert abs(fall_os[0] - 100e-6) < 1.5e-5 and np.allclose(fall_os[1:len(rise_os) + 1] - rise_os[:len(fall_os) - 1], 100e-6, atol=1.5e-5)      # a fixed width regardless of the input width
+    assert len(_edges(r, "long")) == 1 and np.count_nonzero(r["long"] > 0.5) * 5e-6 == pytest.approx(2 * 2e-3, rel=0.05)     # not retriggerable: two 2 ms pulses in 5 ms, the 1 kHz edges inside them are ignored
+    short = _blocks("B1 SQUARE clk freq=1k duty=0.1\nB2 ONDELAY od clk delay=200u")
+    assert short["od"].max() == 0.0                                                                      # a 100 us input never outlasts a 200 us delay: debounced
+    with pytest.raises(ValueError):
+        _blocks("B1 CONST a value=1\nB2 ONESHOT o a width=0")
+
+
+def test_counter_mux_and_peak_hold_blocks():
+    r = _blocks("B1 SQUARE clk freq=1k duty=0.5\nB2 COUNTER n clk\nB3 COUNTER m clk modulo=3\nB4 SQUARE rst freq=200 duty=0.01\nB5 COUNTER z clk rst")
+    assert r["n"][-1] == 6.0 and set(np.unique(r["m"])) == {0.0, 1.0, 2.0} and np.all(np.diff(r["n"]) >= 0) and r["z"].max() < r["n"].max() + 1e-9
+    assert r["z"][-1] <= 1.0                                                                             # a reset every 5 ms clears it
+    mux = _blocks("B1 RAMP s slope=800\nB2 CONST a value=10\nB3 CONST b value=20\nB4 CONST c value=30\nB5 MUX y s a b c")
+    assert mux["y"][0] == 10.0 and mux["y"][-1] == 30.0 and set(np.unique(mux["y"])) == {10.0, 20.0, 30.0}                       # the index rounds and clamps
+    pk = _blocks("B1 SINE s amp=1 freq=100\nB2 PEAK hold s\nB3 PEAK dec s tau=5m", t_end=40e-3)
+    assert pk["hold"][-1] == pytest.approx(1.0, abs=2e-3) and np.all(np.diff(pk["hold"]) >= -1e-12)                      # holds the maximum
+    assert 0.15 < pk["dec"][-1] < 1.0 and 0.15 < pk["dec"][4000:].min() < 0.8                                                # the decaying detector droops between peaks and is recharged by each one
+    with pytest.raises(ValueError):
+        _blocks("B1 CONST a value=1\nB2 MUX y a a")
+    with pytest.raises(ValueError):
+        _blocks("B1 CONST a value=1\nB2 COUNTER n a modulo=0")

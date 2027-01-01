@@ -1420,3 +1420,22 @@ def test_monte_carlo_and_worst_case_over_operating_point_ac_and_loop_gain(capsys
              pe.VCVS("E2", "e2", "0", "a", "0", 1.0), pe.Resistor("R2", "e2", "b", 1e3), pe.Capacitor("C2", "b", "0", 1.59e-9), pe.VoltageSource("VZ", "fb", "b", 0.0))
     pm = tol.monte_carlo(loop, {"C2": 0.2}, lambda g: g.phase_margin(), lambda c: c.loop_gain("VZ", np.logspace(0, 7, 300)), n=25, seed=2)
     assert 10 < pm.values.min() and pm.values.max() < 30 and pm.values.std() > 0.1                               # the phase margin of the two-pole loop spreads with C2
+
+
+# ------------------------------------------------------------------------------------------ .step over non-transient analyses
+def test_step_sweeps_ac_noise_and_operating_point_analyses_from_the_cli(capsys, tmp_path):
+    from openpe.cli import main
+    f = tmp_path / "s.net"
+    f.write_text("* rc\n.param RV=1k\nV1 in 0 DC 0 AC 1\nR1 in out {RV}\nC1 out 0 100n\n.step param RV list 1k 2k\n.ac dec 10 10 1meg\n.noise V(out) dec 5 10 1meg source=V1\n.tf V(out) V1\n.end\n")
+    assert main(["run", str(f)]) == 0
+    out = capsys.readouterr().out
+    assert out.count("--- RV = ") == 2 and "--- RV = 1000 ---" in out and "--- RV = 2000 ---" in out
+    blocks = out.split("--- RV = 2000 ---")
+    assert "high 1591 Hz" in blocks[0] and "high 795.7 Hz" in blocks[1]                                             # 1 / (2 pi R C) for each value
+    assert blocks[0].count("Noise at V(out)") == 1 and blocks[1].count("transfer function") == 1
+    g = tmp_path / "plain.net"
+    g.write_text("* rc\nV1 in 0 DC 0 AC 1\nR1 in out 1k\nC1 out 0 100n\n.ac dec 10 10 1meg\n.plot V(out)\n.end\n")
+    assert main(["run", str(g), "--plot", str(tmp_path / "ac.png")]) == 0
+    assert "---" not in capsys.readouterr().out and (tmp_path / "ac_ac.png").exists()                              # unchanged without .step
+    assert main(["run", str(f), "--plot", str(tmp_path / "st.png")]) == 0
+    assert (tmp_path / "st_step0_ac.png").exists() and (tmp_path / "st_step1_ac.png").exists()                         # one plot per step value

@@ -1307,3 +1307,37 @@ def test_counter_mux_and_peak_hold_blocks():
         _blocks("B1 CONST a value=1\nB2 MUX y a a")
     with pytest.raises(ValueError):
         _blocks("B1 CONST a value=1\nB2 COUNTER n a modulo=0")
+
+
+# ------------------------------------------------------------------------------------------ IGBT turn-off tail
+def _chopper(tail, tau=1e-6, t_end=2.2e-5):
+    c = pe.Circuit()
+    c.add(pe.Constant("d", 0.5), pe.PWM("g", "d", freq=20e3))
+    c.add(pe.VoltageSource("VD", "vd", "0", 100.0), pe.Switch("S1", "vd", "sw", "g", ron=10e-3, body_diode=True, tail=tail, tail_tau=tau), pe.Diode("D1", "0", "sw", ron=10e-3))
+    c.add(pe.Inductor("L1", "sw", "o", 1e-3, ic=10.0), pe.Resistor("RL", "o", "0", 0.01), pe.Capacitor("C1", "o", "0", 1e-3))
+    return c.simulate(20e-9, t_end)
+
+
+def test_igbt_tail_current_decays_and_adds_turn_off_loss():
+    plain, tailed = _chopper(0.0), _chopper(0.2)
+    k = int(np.nonzero(np.diff((tailed["g"] > 0.5).astype(int)) < 0)[0][0])
+    i_off = float(tailed["I(S1)"][k])
+    assert float(plain["I(S1)"][k + 5]) < 1e-3 * i_off                                                        # an ideal switch stops at once
+    t_after = tailed.t[k + 1:] - tailed.t[k + 1]
+    tail = tailed["I(S1)"][k + 1:]
+    for tt in (0.5e-6, 1e-6, 2e-6):
+        j = int(np.searchsorted(t_after, tt))
+        assert tail[j] == pytest.approx(0.2 * i_off * math.exp(-tt / 1e-6), rel=0.05)                        # tail x I_off x exp(-t / tau)
+    e_tail = float(np.trapezoid(tailed.voltage_across("S1")[k + 1:] * tail, t_after) if hasattr(np, "trapezoid") else np.trapz(tailed.voltage_across("S1")[k + 1:] * tail, t_after))
+    assert e_tail == pytest.approx(100.0 * 0.2 * i_off * 1e-6, rel=0.08)                                       # ~ Vdc x tail x I_off x tau of extra loss
+    e_plain = float(np.trapezoid(plain.voltage_across("S1")[k + 1:] * plain["I(S1)"][k + 1:], plain.t[k + 1:] - plain.t[k + 1]) if hasattr(np, "trapezoid")
+                    else np.trapz(plain.voltage_across("S1")[k + 1:] * plain["I(S1)"][k + 1:], plain.t[k + 1:] - plain.t[k + 1]))
+    assert e_plain < 0.01 * e_tail
+    long = _chopper(0.2, tau=3e-6)
+    assert float(long["I(S1)"][k + 100]) > float(tailed["I(S1)"][k + 100])                                  # a longer tau decays slower
+    for bad in (dict(tail=-0.1), dict(tail=0.1, tail_tau=0.0)):
+        with pytest.raises(ValueError):
+            pe.Switch("S", "a", "b", "g", **bad)
+    nl = parse("* t\nV1 a 0 10\nB1 CONST g value=1\nS1 a b g ron=10m tail=0.1 tail_tau=2u\nR1 b 0 1\n.tran 1u 10u\n.end\n")
+    sw = next(e for e in nl.circuit.elements if e.name == "S1")
+    assert sw.tail == 0.1 and sw.tail_tau == 2e-6

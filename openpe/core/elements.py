@@ -12,6 +12,8 @@ node to its second node *through the element* (passive sign convention), so
 v*i > 0 means power absorbed.  For sources this means delivered power is
 negative.
 """
+import math
+
 import numpy as np
 
 from .batterymodel import cell_ocv
@@ -480,11 +482,20 @@ class Switch(_Switching):
     gate        : control signal name; device is on while signal > 0.5
     body_diode  : add an anti-parallel diode (b -> a), as in a MOSFET or an
                   IGBT module
+    tail, tail_tau : IGBT turn-off tail: after the gate turns it off, a current of
+                  ``tail`` x (current just before turn-off) keeps flowing from a to b and decays
+                  with time constant ``tail_tau`` (a few hundred nanoseconds to microseconds).
+                  It flows against the blocking voltage, so it adds turn-off loss
+                  (about Vdc x tail x Ioff x tail_tau) without changing the matrices.
     """
 
     def __init__(self, name, a, b, gate, ron=1e-3, roff=1e6, body_diode=False, vf_diode=0.0,
-                 vf=0.0, eon=0.0, eoff=0.0, vref=1.0, iref=1.0, erec=0.0):
+                 vf=0.0, eon=0.0, eoff=0.0, vref=1.0, iref=1.0, erec=0.0, tail=0.0, tail_tau=1e-6):
         super().__init__(name, a, b, ron, roff, vf, eon=eon, eoff=eoff, vref=vref, iref=iref)
+        self.tail, self.tail_tau = float(tail), float(tail_tau)
+        if self.tail < 0 or self.tail_tau <= 0:
+            raise ValueError(f"{name}: tail must be >= 0 and tail_tau > 0")
+        self._t_off, self._i_off, self._i_tail = None, 0.0, 0.0
         self.gate = gate
         self.body_diode = body_diode
         self.vf_diode = vf_diode
@@ -497,6 +508,25 @@ class Switch(_Switching):
                              ron=self.ron, roff=self.roff, vf=self.vf_diode, erec=self.erec,
                              vref=self.vref, iref=self.iref))
         return out
+
+    def stamp_b(self, rhs, ctx):
+        super().stamp_b(rhs, ctx)
+        self._i_tail = 0.0
+        if self.tail and not self.on and self._t_off is not None:
+            i_t = self.tail * self._i_off * math.exp(-(ctx.t - self._t_off) / self.tail_tau)
+            if abs(i_t) > 1e-12 * max(abs(self._i_off), 1e-30):
+                self._i_tail = i_t
+                stamp_i(rhs, self.idx[0], self.idx[1], i_t)
+
+    def _current(self, x):
+        return super()._current(x) + (self._i_tail if not self.on else 0.0)
+
+    def update(self, x, ctx):
+        if self.tail and self._was_on and not self.on:                      # turned off in this step: remember the current that was flowing
+            self._t_off, self._i_off = ctx.t - ctx.dt, max(self._i_prev, 0.0)
+        elif self.on:
+            self._t_off = None
+        super().update(x, ctx)
 
     def set_gate(self, ctx):
         self.on = ctx.signals[self.gate] > 0.5

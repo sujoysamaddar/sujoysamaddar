@@ -1439,3 +1439,26 @@ def test_step_sweeps_ac_noise_and_operating_point_analyses_from_the_cli(capsys, 
     assert "---" not in capsys.readouterr().out and (tmp_path / "ac_ac.png").exists()                              # unchanged without .step
     assert main(["run", str(f), "--plot", str(tmp_path / "st.png")]) == 0
     assert (tmp_path / "st_step0_ac.png").exists() and (tmp_path / "st_step1_ac.png").exists()                         # one plot per step value
+
+
+# ------------------------------------------------------------------------------------------ temperature sweeps
+def test_temperature_steps_from_the_netlist(capsys, tmp_path):
+    from openpe.cli import main
+    base = "* d\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(IS=1e-14 N=1)\n{x}\n.tran 1u 10u\n.measure vd = mean V(d)\n.end\n"
+    tables = [parse(base.format(x=x)).step_table() for x in (".temp -40 27 125", ".step temp list -40 27 125", ".step param temp list -40 27 125")]
+    for header, rows, _ in tables:
+        assert header == ["temp", "vd"] and [r[0] for r in rows] == [-40.0, 27.0, 125.0]
+        vd = [r[1] for r in rows]
+        assert vd[0] > vd[1] > vd[2] and (vd[0] - vd[2]) / 165.0 == pytest.approx(1.7e-3, rel=0.2)                        # about -1.7 mV/K for a diode at this current
+    assert np.allclose([r[1] for r in tables[0][1]], [r[1] for r in tables[1][1]])
+    rng = parse(base.format(x=".step temp -40 125 55")).step_table()
+    assert [round(float(r[0]), 6) for r in rng[1]] == [-40.0, 15.0, 70.0, 125.0]
+    both = parse(base.format(x=".param RV=1k\n.step param RV list 1k 2k\n.temp 27 85")).step_table()
+    assert len(both[1]) == 4 and both[0][0].startswith("RV") and "temp" in both[0][0]
+    f = tmp_path / "t.net"
+    f.write_text("* d\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(IS=1e-14 N=1)\n.temp 0 100\n.op\n.end\n")
+    assert main(["run", str(f)]) == 0
+    out = capsys.readouterr().out
+    assert "--- temp = 0 ---" in out and "--- temp = 100 ---" in out
+    one = parse("* d\nV1 in 0 5\nR1 in d 1k\nD1 d 0 DM\n.model DM D(IS=1e-14 N=1)\n.temp 85\n.op\n.end\n")
+    assert one.steps == [] and one.circuit.temp_c == 85.0                                                                   # a single value is still a plain temperature

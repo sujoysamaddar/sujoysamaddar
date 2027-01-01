@@ -20,6 +20,9 @@ A measurement is a list such as ``["max", "V(out)"]`` or the same text,
     cross SIG LEVEL [rise|fall] [N]  time of the N-th crossing (default 1st, either direction), linear interpolation
     at SIG TIME                      value of the signal at a time
     maxat SIG / minat SIG            time at which the maximum / minimum occurs
+    harm SIG F0 [N] [CYCLES]         amplitude of the N-th harmonic of F0 (N = 1: the fundamental) over the last CYCLES cycles
+    hphase SIG F0 [N] [CYCLES]       its phase in degrees (sine reference)
+    ripple SIG                       peak-to-peak value (the same as pp)
 
 Named and derived measurements (``.measure NAME = ...``, see :func:`evaluate`): ``.measure pout = mean P(RL)`` names a measurement and ``.measure eff = pout / pin`` is an expression of
 earlier names, numbers, ``+ - * / **``, parentheses and ``abs sqrt log log10 exp min max``.
@@ -29,7 +32,7 @@ import numpy as np
 from ..core.units import parse_value
 
 KINDS = ("mean", "rms", "min", "max", "pp", "final", "thd", "rise", "delay", "overshoot", "peaktime",
-         "settle", "power", "eff", "freq", "period", "duty", "integ", "cross", "at", "maxat", "minat")
+         "settle", "power", "eff", "freq", "period", "duty", "integ", "cross", "at", "maxat", "minat", "harm", "hphase", "ripple")
 _STEP = {"rise": "rise_time", "delay": "delay_time", "overshoot": "overshoot_pct",
          "peaktime": "peak_time", "settle": "settling_time"}
 
@@ -68,6 +71,13 @@ def measure(res, spec):
         if len(spec) < 3:
             raise ValueError("eff needs an output element and an input source: 'eff Rload Vin'")
         return res.efficiency(sig, spec[2])
+    if kind == "ripple":
+        return res.ripple(sig)
+    if kind in ("harm", "hphase"):
+        if len(spec) < 3:
+            raise ValueError(f"{kind} needs the fundamental frequency: '{kind} V(out) 50 [n] [cycles]'")
+        amp, ph = res.harmonic(sig, parse_value(spec[2]), int(spec[3]) if len(spec) > 3 else 1, cycles=int(spec[4]) if len(spec) > 4 else 1)
+        return amp if kind == "harm" else ph
     if kind in ("freq", "period", "duty", "integ", "cross", "at", "maxat", "minat"):
         return _waveform_measure(res, kind, sig, spec[2:])
     t_step = parse_value(spec[2]) if len(spec) > 2 else None

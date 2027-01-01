@@ -1144,3 +1144,44 @@ def test_multi_winding_transformer_ratios_balance_and_centre_tap():
             pe.MultiWindingTransformer("X", "p", "0", **bad)
     nl = parse("* m\nV1 p 0 SIN(0 100 1k)\nTM1 p 0 w1=a,0,5 w2=b,0,2,0.1,10u lm=1 isat=2\nRA a 0 10\nRB b 0 10\n.tran 5u 2m\n.end\n")
     assert len(nl.circuit.elements[1].windings) == 2 and nl.circuit.check() == [] and nl.run()["V(a)"].max() > 15.0
+
+
+# ------------------------------------------------------------------------------------------ result export / import and harmonic measures
+def test_results_export_import_round_trips_and_feeds_pwl(tmp_path):
+    from openpe.core.results import Results
+    from openpe.core.waveforms import PWL, Sine
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "a", "0", Sine(2.0, 1e3)), pe.Resistor("R", "a", "b", 1e3), pe.Capacitor("C", "b", "0", 1e-7))
+    r = c.simulate(2e-6, 4e-3)
+    r.to_csv(str(tmp_path / "r.csv"), ["V(a)", "V(b)"])
+    back = Results.from_csv(str(tmp_path / "r.csv"))
+    assert back.names == ["V(a)", "V(b)"] and np.allclose(back["V(b)"], r["V(b)"], rtol=1e-8, atol=1e-9) and np.allclose(back.t, r.t)
+    r.to_npz(str(tmp_path / "r.npz"), ["V(a)", "V(b)"])
+    z = Results.from_npz(str(tmp_path / "r.npz"))
+    assert np.array_equal(z["V(a)"], r["V(a)"]) and z.names == ["V(a)", "V(b)"]
+    r.to_pwl("V(b)", str(tmp_path / "vb.txt"), tscale=1e-3, t_start=1e-3)
+    w = PWL.from_csv(str(tmp_path / "vb.txt"), tscale=1e-3)
+    assert w(0.5e-3) == pytest.approx(float(np.interp(1.5e-3, r.t, r["V(b)"])), abs=1e-6)                        # shifted to start at zero
+    r.to_pwl("V(b)", str(tmp_path / "thin.txt"), max_points=100)
+    assert len([ln for ln in (tmp_path / "thin.txt").read_text().splitlines() if not ln.startswith("*")]) <= 100
+    nl = parse(f"* replay\nV2 x 0 PWL(file={tmp_path / 'vb.txt'} tscale=1m)\nR2 x 0 1k\n.tran 2u 2m\n.end\n")
+    assert np.allclose(nl.run()["V(x)"][100], float(np.interp(0.2e-3 + 1e-3, r.t, r["V(b)"])), atol=5e-3)
+    (tmp_path / "bad.csv").write_text("a,b\n1,2\n")
+    with pytest.raises(ValueError):
+        Results.from_csv(str(tmp_path / "bad.csv"))
+
+
+def test_harmonic_and_ripple_measures():
+    from openpe.analysis.measures import measure
+    from openpe.core.waveforms import Sine
+    c = pe.Circuit()
+    c.add(pe.VoltageSource("V1", "a", "0", Sine(1.0, 1e3)), pe.VoltageSource("V3", "b", "a", Sine(0.2, 3e3, 90.0)), pe.Resistor("R", "b", "0", 100.0))
+    r = c.simulate(2e-6, 5e-3)
+    assert measure(r, "harm V(b) 1k 1 2") == pytest.approx(1.0, abs=2e-3) and measure(r, "harm V(b) 1k 3 2") == pytest.approx(0.2, abs=2e-3)
+    assert measure(r, "harm V(b) 1k 2 2") < 2e-3 and abs(measure(r, "hphase V(b) 1k 1 2")) < 1.0 and measure(r, "ripple V(b)") == pytest.approx(measure(r, "pp V(b)"))
+    with pytest.raises(ValueError):
+        measure(r, "harm V(b)")
+    nl = parse("* h\nV1 a 0 SIN(0 1 1k)\nR1 a 0 1k\n.tran 2u 3m\n.measure h1 = harm V(a) 1k 1 2\n.measure gain = h1 / 2\n.end\n")
+    from openpe.analysis.measures import evaluate
+    vals = evaluate(nl.run(), nl.measures)
+    assert vals["h1"] == pytest.approx(1.0, abs=2e-3) and vals["gain"] == pytest.approx(0.5, abs=2e-3)
